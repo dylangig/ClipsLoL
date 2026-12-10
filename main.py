@@ -411,9 +411,38 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
             render_graficos._ENCODER_ARGS_MAP.get('libx264', ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21']),
         )
     )
+    usar_radar = bool(cfg_render.get('camara_dirigida', globals().get('CAMARA_DIRIGIDA', True)))
+    seguir_dano = bool(cfg_render.get('radar_seguir_dano', globals().get('RADAR_SEGUIR_DANO', True)))
+    crop_x_expr = None
+    _rc_mod = globals().get('radar_camara')
+    if usar_radar and _rc_mod is not None and callable(getattr(_rc_mod, 'obtener_trayectoria_clip', None)):
+        try:
+            momentos_rel = []
+            for _clave_ev in ('ultimo_evento_clave', 'ultimo_evento', 'ultimo_evento_ts',
+                              'fin_evento', 'evento_final', 'last_key_event'):
+                _val_ev = corte.get(_clave_ev)
+                if _val_ev is not None:
+                    try:
+                        _t_rel = float(_val_ev) - inicio
+                        if 0.0 <= _t_rel <= duracion:
+                            momentos_rel.append(_t_rel)
+                        break
+                    except (TypeError, ValueError):
+                        pass
+            puntos = _rc_mod.obtener_trayectoria_clip(
+                video_path, inicio, fin,
+                momentos_rel=momentos_rel or None,
+                seguir_dano=seguir_dano,
+            )
+            if puntos:
+                crop_x_expr = _rc_mod.trayectoria_a_expresion_ffmpeg(puntos)
+                print(f"🎯 Radar de cámara activo ({len(puntos)} puntos clave) para '{titulo}'.")
+        except Exception as e_rad:
+            print(f"⚠️ Radar de cámara falló en '{titulo}' (usando encuadre estático): {e_rad}")
+            crop_x_expr = None
     cmd = [
         ffmpeg_bin, '-y', '-ss', f'{inicio:.3f}', '-i', str(video_path), '-t', f'{duracion:.3f}',
-        '-filter_complex', filtro_ffmpeg(config=cfg_render),
+        '-filter_complex', filtro_ffmpeg(config=cfg_render, crop_x_expr=crop_x_expr),
         '-map', '[vout]', '-map', '0:a:0?', '-ac', '2', '-loglevel', 'error',
         *encoder_args, '-c:a', 'aac', '-b:a', '192k', str(tmp_path),
     ]
@@ -1257,7 +1286,9 @@ def procesar_vod(entry: dict) -> list:
     except Exception:
         pass
     try:
-        cortes = seleccionar_top_clips(cortes)
+        _top_n_cfg = int(config_get(_cfg_tope, 'top_n_clips', 0) or 0)
+        _score_min_cfg = float(config_get(_cfg_tope, 'score_minimo', 6.2) or 6.2)
+        cortes = seleccionar_top_clips(cortes, top_n=_top_n_cfg, score_minimo=_score_min_cfg)
     except Exception:
         pass
     try:

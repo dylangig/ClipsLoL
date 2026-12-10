@@ -1,647 +1,0 @@
-📋 Cola secuencial detectada con 2 VOD(s). Procesando de uno en uno.
-
-🎬 Procesando VOD: 2026-12-02 01-55-56.mp4
-🎮 Consultando Riot API para 'BFG naruto13#3114'...
-🕒 Ventana del VOD [nombre OBS (2026-12-02 01:55:56)]: 2026-12-02 01:55:56 → 2026-12-02 05:38:56
-⚠️ La RIOT_API_KEY es inválida o expiró (vence cada 24h). Generá una nueva en https://developer.riotgames.com/ -> Continuando con respaldo Whisper/IA.
-🎙️ Transcribiendo audio con whisper.cpp (GPU Vulkan, modelo ggml-large-v3-turbo.bin)...
-   ⏳ Transcripción [parte 1/8]:   6%      ⏳ Transcripción [parte 1/8]:  10%      ⏳ Transcripción [parte 1/8]:  15%      ⏳ Transcripción [parte 1/8]:  20%      ⏳ Transcripción [parte 1/8]:  25%      ⏳ Transcripción [parte 1/8]:  30%      ⏳ Transcripción [parte 1/8]:  36%      ⏳ Transcripción [parte 1/8]:  40%      ⏳ Transcripción [parte 1/8]:  45%      ⏳ Transcripción [parte 1/8]:  51%      ⏳ Transcripción [parte 1/8]:  56%      ⏳ Transcripción [parte 1/8]:  61%      ⏳ Transcripción [parte 1/8]:  65%      ⏳ Transcripción [parte 1/8]:  70%      ⏳ Transcripción [parte 1/8]:  75%      ⏳ Transcripción [parte 1/8]:  80%      ⏳ Transcripción [parte 1/8]:  85%      ⏳ Transcripción [parte 1/8]:  90%      ⏳ Transcripción [parte 1/8]:  95%      ⏳ Transcripción [parte 1/8]: 100%      ✅ Parte 1/8 lista.            
-   ⏳ Transcripción [parte 2/8]:   6%      ⏳ Transcripción [parte 2/8]:  11%      ⏳ Transcripción [parte 2/8]:  16%      ⏳ Transcripción [parte 2/8]:  21%      ⏳ Transcripción [parte 2/8]:  25%      ⏳ Transcripción [parte 2/8]:  30%      ⏳ Transcripción [parte 2/8]:  35%      ⏳ Transcripción [parte 2/8]:  40%      ⏳ Transcripción [parte 2/8]:  46%      ⏳ Transcripción [parte 2/8]:  51%      ⏳ Transcripción [parte 2/8]:  55%      ⏳ Transcripción [parte 2/8]:  60%      ⏳ Transcripción [parte 2/8]:  65%      ⏳ Transcripción [parte 2/8]:  71%      ⏳ Transcripción [parte 2/8]:  76%      ⏳ Transcripción [parte 2/8]:  81%      ⏳ Transcripción [parte 2/8]:  85%      ⏳ Transcripción [parte 2/8]:  90%      ⏳ Transcripción [parte 2/8]:  95%      ⏳ Transcripción [parte 2/8]: 100%      ✅ Parte 2/8 lista.            
-   ⏳ Transcripción [parte 3/8]:   6%      ⏳ Transcripción [parte 3/8]:  11%      ⏳ Transcripción [parte 3/8]:  16%      ⏳ Transcripción [parte 3/8]:  20%      ⏳ Transcripción [parte 3/8]:  25%      ⏳ Transcripción [parte 3/8]:  30%      ⏳ Transcripción [parte 3/8]:  35%      ⏳ Transcripción [parte 3/8]:  40%      ⏳ Transcripción [parte 3/8]:  46%      ⏳ Transcripción [parte 3/8]:  51%      ⏳ Transcripción [parte 3/8]:  56%      ⏳ Transcripción [parte 3/8]:  60%      ⏳ Transcripción [parte 3/8]:  65%      ⏳ Transcripción [parte 3/8]:  70%      ⏳ Transcripción [parte 3/8]:  75%      ⏳ Transcripción [parte 3/8]:  81%      ⏳ Transcripción [parte 3/8]:  85%      ⏳ Transcripción [parte 3/8]:  90%      ⏳ Transcripción [parte 3/8]:  96%      ⏳ Transcripción [parte 3/8]: 100%      ✅ Parte 3/8 lista.            
-   ⏳ Transcripción [parte 4/8]:   5%      ⏳ Transcripción [parte 4/8]:  10%      ⏳ Transcripción [parte 4/8]:  15%      ⏳ Transcripción [parte 4/8]:  20%      ⏳ Transcripción [parte 4/8]:  26%      ⏳ Transcripción [parte 4/8]:  31%      ⏳ Transcripción [parte 4/8]:  36%      ⏳ Transcripción [parte 4/8]:  41%      ⏳ Transcripción [parte 4/8]:  46%      ⏳ Transcripción [parte 4/8]:  51%      ⏳ Transcripción [parte 4/8]:  55%      ⏳ Transcripción [parte 4/8]:  60%      ⏳ Transcripción [parte 4/8]:  65%      ⏳ Transcripción [parte 4/8]:  70%      ⏳ Transcripción [parte 4/8]:  75%      ⏳ Transcripción [parte 4/8]:  80%      ⏳ Transcripción [parte 4/8]:  85%      ⏳ Transcripción [parte 4/8]:  90%      ⏳ Transcripción [parte 4/8]:  96%      ⏳ Transcripción [parte 4/8]: 100%      ✅ Parte 4/8 lista.            
-   ⏳ Transcripción [parte 5/8]:   6%      ⏳ Transcripción [parte 5/8]:  11%      ⏳ Transcripción [parte 5/8]:  15%      ⏳ Transcripción [parte 5/8]:  20%      ⏳ Transcripción [parte 5/8]:  25%      ⏳ Transcripción [parte 5/8]:  30%      ⏳ Transcripción [parte 5/8]:  35%      ⏳ Transcripción [parte 5/8]:  41%      ⏳ Transcripción [parte 5/8]:  46%      ⏳ Transcripción [parte 5/8]:  50%      ⏳ Transcripción [parte 5/8]:  55%      ⏳ Transcripción [parte 5/8]:  60%      ⏳ Transcripción [parte 5/8]:  65%      ⏳ Transcripción [parte 5/8]:  71%      ⏳ Transcripción [parte 5/8]:  76%      ⏳ Transcripción [parte 5/8]:  81%      ⏳ Transcripción [parte 5/8]:  86%      ⏳ Transcripción [parte 5/8]:  90%      ⏳ Transcripción [parte 5/8]:  95%      ⏳ Transcripción [parte 5/8]: 100%      ✅ Parte 5/8 lista.            
-   ⏳ Transcripción [parte 6/8]:   6%      ⏳ Transcripción [parte 6/8]:  11%      ⏳ Transcripción [parte 6/8]:  16%      ⏳ Transcripción [parte 6/8]:  21%      ⏳ Transcripción [parte 6/8]:  26%      ⏳ Transcripción [parte 6/8]:  30%      ⏳ Transcripción [parte 6/8]:  35%      ⏳ Transcripción [parte 6/8]:  40%      ⏳ Transcripción [parte 6/8]:  45%      ⏳ Transcripción [parte 6/8]:  51%      ⏳ Transcripción [parte 6/8]:  56%      ⏳ Transcripción [parte 6/8]:  61%      ⏳ Transcripción [parte 6/8]:  66%      ⏳ Transcripción [parte 6/8]:  70%      ⏳ Transcripción [parte 6/8]:  75%      ⏳ Transcripción [parte 6/8]:  80%      ⏳ Transcripción [parte 6/8]:  86%      ⏳ Transcripción [parte 6/8]:  90%      ⏳ Transcripción [parte 6/8]:  95%      ⏳ Transcripción [parte 6/8]: 100%      ✅ Parte 6/8 lista.            
-   ⏳ Transcripción [parte 7/8]:   5%      ⏳ Transcripción [parte 7/8]:  10%      ⏳ Transcripción [parte 7/8]:  15%      ⏳ Transcripción [parte 7/8]:  21%      ⏳ Transcripción [parte 7/8]:  26%      ⏳ Transcripción [parte 7/8]:  31%      ⏳ Transcripción [parte 7/8]:  36%      ⏳ Transcripción [parte 7/8]:  40%      ⏳ Transcripción [parte 7/8]:  45%      ⏳ Transcripción [parte 7/8]:  51%      ⏳ Transcripción [parte 7/8]:  56%      ⏳ Transcripción [parte 7/8]:  61%      ⏳ Transcripción [parte 7/8]:  66%      ⏳ Transcripción [parte 7/8]:  71%      ⏳ Transcripción [parte 7/8]:  76%      ⏳ Transcripción [parte 7/8]:  80%      ⏳ Transcripción [parte 7/8]:  85%      ⏳ Transcripción [parte 7/8]:  91%      ⏳ Transcripción [parte 7/8]:  96%      ⏳ Transcripción [parte 7/8]: 100%      ✅ Parte 7/8 lista.            
-   ⏳ Transcripción [parte 8/8]:   7%      ⏳ Transcripción [parte 8/8]:  11%      ⏳ Transcripción [parte 8/8]:  15%      ⏳ Transcripción [parte 8/8]:  22%      ⏳ Transcripción [parte 8/8]:  26%      ⏳ Transcripción [parte 8/8]:  30%      ⏳ Transcripción [parte 8/8]:  38%      ⏳ Transcripción [parte 8/8]:  41%      ⏳ Transcripción [parte 8/8]:  45%      ⏳ Transcripción [parte 8/8]:  53%      ⏳ Transcripción [parte 8/8]:  56%      ⏳ Transcripción [parte 8/8]:  60%      ⏳ Transcripción [parte 8/8]:  68%      ⏳ Transcripción [parte 8/8]:  72%      ⏳ Transcripción [parte 8/8]:  75%      ⏳ Transcripción [parte 8/8]:  83%      ⏳ Transcripción [parte 8/8]:  87%      ⏳ Transcripción [parte 8/8]:  90%      ⏳ Transcripción [parte 8/8]:  98%      ⏳ Transcripción [parte 8/8]: 100%      ✅ Parte 8/8 lista.            
-
-✅ Transcripción completada (whisper.cpp, 8 partes, 3818 bloques): 2026-12-02 01-55-56.srt
-🧹 51 bloque(s) de subtítulo repetido(s) eliminados (loop de alucinación).
-⏱️ Transcripción: 20 min 29 s para 3 h 43 min 00 s de video (10.9x tiempo real)
-🔊 Analizando picos de audio con ffmpeg (sin tokens)...
-   ⏳ Audio: 00:00:00      ⏳ Audio: 00:10:00      ⏳ Audio: 00:20:00      ⏳ Audio: 00:30:00      ⏳ Audio: 00:40:00      ⏳ Audio: 00:50:00      ⏳ Audio: 01:00:00      ⏳ Audio: 01:10:00      ⏳ Audio: 01:20:00      ⏳ Audio: 01:30:00      ⏳ Audio: 01:40:00      ⏳ Audio: 01:50:00      ⏳ Audio: 02:00:00      ⏳ Audio: 02:10:00      ⏳ Audio: 02:20:00      ⏳ Audio: 02:30:00      ⏳ Audio: 02:40:00      ⏳ Audio: 02:50:00      ⏳ Audio: 03:00:00      ⏳ Audio: 03:10:00      ⏳ Audio: 03:20:00      ⏳ Audio: 03:30:00      ⏳ Audio: 03:40:00   
-✅ Perfil de audio listo (13381 s).
-⏱️ Análisis de audio: 16 s
-🎯 56 candidato(s) detectados por audio/texto en 3.7 h de VOD (en vez de mandar el VOD completo a la IA).
-🤖 candidatos 1/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (24.6s)
-🤖 candidatos 2/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (23.0s)
-🤖 candidatos 3/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (20.1s)
-🤖 candidatos 4/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (21.7s)
-🤖 candidatos 5/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (22.5s)
-🤖 candidatos 6/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (14.8s)
-⏱️ Juicio de texto: 2 min 07 s
-👁️ Visión: verificando 45 de 56 candidato(s) (grillas de 6 capturas, no el VOD completo)...
-   🖼️ Preparando grilla 1/45...   🖼️ Preparando grilla 2/45...   🖼️ Preparando grilla 3/45...   🖼️ Preparando grilla 4/45...   🖼️ Preparando grilla 5/45...   🖼️ Preparando grilla 6/45...   🖼️ Preparando grilla 7/45...   🖼️ Preparando grilla 8/45...   🖼️ Preparando grilla 9/45...   🖼️ Preparando grilla 10/45...   🖼️ Preparando grilla 11/45...   🖼️ Preparando grilla 12/45...   🖼️ Preparando grilla 13/45...   🖼️ Preparando grilla 14/45...   🖼️ Preparando grilla 15/45...   🖼️ Preparando grilla 16/45...   🖼️ Preparando grilla 17/45...   🖼️ Preparando grilla 18/45...   🖼️ Preparando grilla 19/45...   🖼️ Preparando grilla 20/45...   🖼️ Preparando grilla 21/45...   🖼️ Preparando grilla 22/45...   🖼️ Preparando grilla 23/45...   🖼️ Preparando grilla 24/45...   🖼️ Preparando grilla 25/45...   🖼️ Preparando grilla 26/45...   🖼️ Preparando grilla 27/45...   🖼️ Preparando grilla 28/45...   🖼️ Preparando grilla 29/45...   🖼️ Preparando grilla 30/45...   🖼️ Preparando grilla 31/45...   🖼️ Preparando grilla 32/45...   🖼️ Preparando grilla 33/45...   🖼️ Preparando grilla 34/45...   🖼️ Preparando grilla 35/45...   🖼️ Preparando grilla 36/45...   🖼️ Preparando grilla 37/45...   🖼️ Preparando grilla 38/45...   🖼️ Preparando grilla 39/45...   🖼️ Preparando grilla 40/45...   🖼️ Preparando grilla 41/45...   🖼️ Preparando grilla 42/45...   🖼️ Preparando grilla 43/45...   🖼️ Preparando grilla 44/45...   🖼️ Preparando grilla 45/45...
-⚠️ gemini/gemini-3.5-flash: límite de uso alcanzado (429). Pausa de 10 min para este modelo.
-🤖 visión 1/12 → gemini/gemini-3.5-flash-lite (3.9s)
-🤖 visión 2/12 → gemini/gemini-3.5-flash-lite (4.9s)
-🤖 visión 3/12 → gemini/gemini-3.5-flash-lite (5.9s)
-🤖 visión 4/12 → gemini/gemini-3.5-flash-lite (5.0s)
-⏳ gemini/gemini-3.5-flash-lite: esperando 41s para no pasar el límite por minuto...🤖 visión 5/12 → gemini/gemini-3.5-flash-lite (4.4s)
-🤖 visión 6/12 → gemini/gemini-3.5-flash-lite (4.6s)
-🤖 visión 7/12 → gemini/gemini-3.5-flash-lite (7.3s)
-🤖 visión 8/12 → gemini/gemini-3.5-flash-lite (5.3s)
-⏳ gemini/gemini-3.5-flash-lite: esperando 39s para no pasar el límite por minuto...🤖 visión 9/12 → gemini/gemini-3.5-flash-lite (3.9s)
-⏳ gemini/gemini-3.5-flash-lite: esperando 1s para no pasar el límite por minuto...🤖 visión 10/12 → gemini/gemini-3.5-flash-lite (6.3s)
-🤖 visión 11/12 → gemini/gemini-3.5-flash-lite (5.3s)
-🤖 visión 12/12 → gemini/gemini-3.5-flash-lite (2.8s)
-⏱️ Visión: 4 min 39 s
-🗑️ Descartado por texto (no es gameplay): minuto 00:02:07
-   🧾 00:17:10 texto=4 visión=2 → 2.0 'Revisando objetos'
-   🧾 00:19:05 texto=9 visión=1 → 2.0 'Comprando items en base'
-   🧾 00:20:56 texto=6 visión=2 → 3.0 'Mirando la tabla de posiciones'
-   🧾 00:22:14 texto=8 visión=7 → 6.0 'Pelea intensa bajo torre'
-   🧾 00:23:34 texto=7 visión=3 → 3.0 'Defendiendo la base con todo'
-   🧾 00:25:01 texto=5 visión=2 → 3.0 'Comentarios y jugadas en la Grieta'
-   🧾 00:30:32 texto=3 visión=2 → 3.0 'Analizando la partida en la línea'
-   🧾 00:34:56 texto=2 visión=1 → 3.0 'Reacción en caliente'
-🗑️ Descartado por texto (no es gameplay): minuto 01:04:51
-   🧾 01:24:10 texto=3 visión=2 → 3.0 'Recorriendo la jungla y líneas'
-   🧾 01:25:48 texto=8 visión=5 → 4.0 'Rotación y control de objetivos'
-   🧾 01:27:52 texto=2 visión=4 → 3.0 'Acción en la línea superior'
-   🧾 01:29:21 texto=4 visión=2 → 2.0 'Revisando estadísticas y posición'
-   🧾 01:30:16 texto=1 visión=4 → 3.0 'Kill rápida en la Grieta'
-   🧾 01:31:52 texto=3 visión=5 → 4.0 'Asegurando al dragón'
-   🧾 01:33:59 texto=9 visión=4 → 4.0 'Tirando torre enemiga'
-   🧾 01:34:48 texto=4 visión=3 → 3.0 'Armando los objetos en la tienda'
-   🧾 01:38:23 texto=2 visión=6 → 5.0 'Asegurando el dragón en equipo'
-🗑️ Descartado por visión (resultado): minuto 01:39:33
-🗑️ Descartado por visión (resultado): minuto 01:39:55
-🗑️ Descartado por visión (menu): minuto 01:41:00
-🗑️ Descartado por texto (no es gameplay): minuto 01:47:20
-   🧾 01:52:27 texto=3 visión=2 → 3.0 'Caminando por la Grieta'
-   🧾 02:01:21 texto=4 visión=8 → 7.0 '¡Pelea ganada y ACE en la Grieta!'
-   🧾 02:09:52 texto=7 visión=2 → 2.0 'Caminando por la jungla'
-   🧾 02:11:30 texto=2 visión=6 → 5.0 'Tirando la torre enemiga'
-   🧾 02:13:45 texto=3 visión=7 → 6.0 'Exterminio y ofensiva en la línea superior'
-   🧾 02:16:29 texto=2 visión=3 → 3.0 'Farmeo tranquilo en la línea superior'
-   🧾 02:20:15 texto=8 visión=8 → 6.0 'Teamfight caótica en la línea'
-🗑️ Descartado por visión (menu): minuto 02:21:38
-🗑️ Descartado por texto (no es gameplay): minuto 02:24:45
-🗑️ Descartado por texto (no es gameplay): minuto 02:27:48
-   🧾 02:37:49 texto=8 visión=7 → 7.0 '¡Tremenda pelea en la jungla!'
-   🧾 02:38:41 texto=7 visión=3 → 3.0 'Acción en la jungla'
-   🧾 02:44:46 texto=3 visión=5 → 5.0 'Acción y eliminación en la línea superior'
-   🧾 02:45:15 texto=9 visión=2 → 3.0 'Revisando el marcador'
-   🧾 02:47:00 texto=4 visión=2 → 3.0 'Caminando por la jungla'
-   🧾 02:48:18 texto=3 visión=2 → 3.0 'Armando objetos en tienda'
-   🧾 02:50:18 texto=6 visión=5 → 5.0 '¡Caída de torreta enemiga!'
-🗑️ Descartado por visión (menu): minuto 02:53:43
-🗑️ Descartado por visión (champ_select): minuto 02:55:55
-   🧾 02:58:36 texto=4 visión=3 → 4.0 '¡Se formó la gozadera!'
-   🧾 02:59:50 texto=5 visión=2 → 3.0 'Qué aburrido jugar contra un Urgot'
-   🧾 03:01:58 texto=3 visión=4 → 3.0 'Intercambio en la toplane'
-   🧾 03:02:57 texto=4 visión=2 → 2.0 'Momento de charla y compras en la tienda'
-   🧾 03:06:30 texto=8 visión=2 → 2.0 'Caminando y farmeando en solitario'
-   🧾 03:07:17 texto=9 visión=6 → 6.0 'Pelea rápida en el río'
-   🧾 03:16:24 texto=8 visión=2 → 3.0 'Armando objetos en plena partida'
-🗑️ Descartado por texto (no es gameplay): minuto 03:20:46
-🗑️ Descartado por texto (no es gameplay): minuto 03:23:27
-🗑️ Descartado por texto (no es gameplay): minuto 03:25:35
-🗑️ Descartado por texto (no es gameplay): minuto 03:28:09
-🗑️ Descartado por texto (no es gameplay): minuto 03:31:01
-   🧾 03:38:17 texto=9 visión=3 → 3.0 'Comprando items en base'
-🗑️ Descartado por texto (no es gameplay): minuto 03:42:16
-♻️ Solapamiento detectado (gap +24.0s < 25s) entre 'Acción y eliminación en la línea superior' y 'Revisando el marcador'
-   ✨ Conservando el anterior por mayor/igual score (5 >= 3)
-🗑️ Descartado por score bajo (2/10): 'Revisando objetos'
-🗑️ Descartado por score bajo (2/10): 'Comprando items en base'
-🗑️ Descartado por score bajo (3/10): 'Mirando la tabla de posiciones'
-🗑️ Descartado por score bajo (3/10): 'Defendiendo la base con todo'
-🗑️ Descartado por score bajo (3/10): 'Comentarios y jugadas en la Grieta'
-🗑️ Descartado por score bajo (3/10): 'Analizando la partida en la línea'
-🗑️ Descartado por score bajo (3/10): 'Reacción en caliente'
-🗑️ Descartado por score bajo (3/10): 'Recorriendo la jungla y líneas'
-🗑️ Descartado por score bajo (4/10): 'Rotación y control de objetivos'
-🗑️ Descartado por score bajo (3/10): 'Acción en la línea superior'
-🗑️ Descartado por score bajo (2/10): 'Revisando estadísticas y posición'
-🗑️ Descartado por score bajo (3/10): 'Kill rápida en la Grieta'
-🗑️ Descartado por score bajo (4/10): 'Asegurando al dragón'
-🗑️ Descartado por score bajo (4/10): 'Tirando torre enemiga'
-🗑️ Descartado por score bajo (3/10): 'Armando los objetos en la tienda'
-🗑️ Descartado por score bajo (3/10): 'Caminando por la Grieta'
-🗑️ Descartado por score bajo (2/10): 'Caminando por la jungla'
-🗑️ Descartado por score bajo (3/10): 'Farmeo tranquilo en la línea superior'
-🗑️ Descartado por score bajo (3/10): 'Acción en la jungla'
-🗑️ Descartado por score bajo (3/10): 'Caminando por la jungla'
-🗑️ Descartado por score bajo (3/10): 'Armando objetos en tienda'
-🗑️ Descartado por score bajo (4/10): '¡Se formó la gozadera!'
-🗑️ Descartado por score bajo (3/10): 'Qué aburrido jugar contra un Urgot'
-🗑️ Descartado por score bajo (3/10): 'Intercambio en la toplane'
-🗑️ Descartado por score bajo (2/10): 'Momento de charla y compras en la tienda'
-🗑️ Descartado por score bajo (2/10): 'Caminando y farmeando en solitario'
-🗑️ Descartado por score bajo (3/10): 'Armando objetos en plena partida'
-🗑️ Descartado por score bajo (3/10): 'Comprando items en base'
-➕ Solo 2 clip(s) superan el score 7; se completan hasta 8 con los mejores que tengan al menos 5 (mínimo 2 por hora).
-✂️ Candidatos → 8 clip(s) final(es) [scores: 6.0, 5.0, 7.0, 5.0, 6.0, 6.0, 7.0, 6.0]
-🎬 Zoom desactivado (ZOOM_ACTIVO=0): clips con encuadre fijo.
-🤖 corte id=0 → gemini/gemini-3.5-flash-lite (3.4s)
-🤖 corte id=1 → gemini/gemini-3.5-flash-lite (2.2s)
-🤖 corte id=2 → gemini/gemini-3.5-flash-lite (2.1s)
-🤖 corte id=3 → gemini/gemini-3.5-flash-lite (2.8s)
-⏳ gemini/gemini-3.5-flash-lite: esperando 50s para no pasar el límite por minuto...🤖 corte id=4 → gemini/gemini-3.5-flash-lite (3.4s)
-🤖 corte id=5 → gemini/gemini-3.5-flash-lite (2.2s)
-⛔ gemini/gemini-3.5-flash-lite: cupo diario de pedidos agotado (18/18). Se salta hoy.
-⚠️ gemini/gemini-3.8-flash: HTTP 503 [{ "error": { "code": 503, "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", "status": "UNAVAILABLE" } } ]
-⚠️ gemini/gemini-3.8-flash: HTTP 503 [{ "error": { "code": 503, "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", "status": "UNAVAILABLE" } } ]
-🤖 corte id=6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (5.1s)
-🤖 corte id=7 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (3.1s)
-✂️ Corte: 'Pelea intensa bajo torre' → 00:21:58 - 00:22:27 (29 s, Arranca antes de la pelea bajo torre y termina cuando cierra el comentario y la risa sobre la jugada.)
-✂️ Corte: 'Asegurando el dragón en equipo' → 01:38:01 - 01:38:33 (32 s, Arranca en la preparación previa al dragón y termina cuando cierra el comentario tras asegurar el objetivo.)
-✂️ Corte: '¡Pelea ganada y ACE en la Grieta!' → 02:00:59 - 02:01:38 (39 s, Arranca anticipando la jugada y termina cuando cierra el comentario sobre el final de la pelea.)
-✂️ Corte: 'Tirando la torre enemiga' → 02:11:08 - 02:11:49 (41 s, Arranca en la destrucción de la torre y termina cuando cierra el comentario sobre el novato y la tienda.)
-✂️ Corte: 'Exterminio y ofensiva en la línea superi' → 02:13:26 - 02:13:53 (27 s, Arranca con los comentarios sobre la jugada previa y termina tras la charla posterior al exterminio.)
-✂️ Corte: 'Teamfight caótica en la línea' → 02:19:53 - 02:20:38 (45 s, Arranca cuando anticipa la jugada con el grito y termina cuando cierra el comentario sobre los rivales.)
-✂️ Corte: '¡Tremenda pelea en la jungla!' → 02:37:27 - 02:38:10 (43 s, Arranca cuando anticipa la jugada en la jungla y termina después de comentar la pelea.)
-✂️ Corte: 'Pelea rápida en el río' → 03:06:58 - 03:07:34 (35 s, Arranca cuando anticipa la pelea y termina cuando cierra el comentario sobre la misma.)
-⏱️ Corte por visión: 3 min 18 s para 8 jugada(s).
-🎞️  [██░░░░░░░░░░░░░░░░░░] 12% - Clip 1/8: 'Pelea intensa bajo torre'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmpt26nlgea\segmento.mp4
-Duración: 29.35 s
-FPS análisis: 15
-Cuadros analizados: 440
-Barras detectadas (acumulado por cuadro): yo=345, aliado=1218, enemigo=517
-Eventos de daño: 48
-Saltos de cámara: 3
-Cuadros con acción fuera de ventana visible: 16 (3.6%)
-Tiempo de análisis: 11.09 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 1 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (2.5s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 1s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 1s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 2s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 2s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 3s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 3s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 4s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 4s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 5s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 5s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 6s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 6s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 7s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 7s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 8s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 8s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 9s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 9s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 10s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 10s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 11s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 11s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 12s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 12s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 13s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 13s⏱️  Renderizando clip 'Pelea_intensa_bajo_torre' (h264_amf)... 14s
-✅ Clip 'Pelea_intensa_bajo_torre' generado en 13.5s
-✅ Clip generado: video.mp4 (00:21:58 - 00:22:27) | Subtítulos: subtitulos.srt | metadata.txt
-🎞️  [█████░░░░░░░░░░░░░░░] 25% - Clip 2/8: 'Asegurando el dragón en equipo'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmpuvht_n1z\segmento.mp4
-Duración: 32.15 s
-FPS análisis: 15
-Cuadros analizados: 482
-Barras detectadas (acumulado por cuadro): yo=6, aliado=1788, enemigo=1238
-Eventos de daño: 151
-Saltos de cámara: 1
-Cuadros con acción fuera de ventana visible: 15 (3.1%)
-Tiempo de análisis: 10.98 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 4 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (4.0s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 1s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 1s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 2s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 2s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 3s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 3s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 4s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 4s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 5s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 5s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 6s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 6s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 7s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 7s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 8s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 8s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 9s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 9s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 10s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 10s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 11s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 11s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 12s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 12s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 13s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 13s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 14s⏱️  Renderizando clip 'Asegurando_el_dragón_en_equipo' (h264_amf)... 14s
-✅ Clip 'Asegurando_el_dragón_en_equipo' generado en 14.0s
-✅ Clip generado: video.mp4 (01:38:01 - 01:38:33) | Subtítulos: subtitulos.srt | metadata.txt
-🎞️  [███████░░░░░░░░░░░░░] 37% - Clip 3/8: '¡Pelea ganada y ACE en la Grieta!'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmp_u2l76xq\segmento.mp4
-Duración: 39.12 s
-FPS análisis: 15
-Cuadros analizados: 587
-Barras detectadas (acumulado por cuadro): yo=81, aliado=585, enemigo=553
-Eventos de daño: 22
-Saltos de cámara: 9
-Cuadros con acción fuera de ventana visible: 2 (0.3%)
-Tiempo de análisis: 10.29 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 3 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (12.8s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 1s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 1s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 2s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 2s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 3s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 3s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 4s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 4s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 5s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 5s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 6s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 6s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 7s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 7s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 8s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 8s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 9s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 9s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 10s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 10s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 11s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 11s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 12s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 12s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 13s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 13s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 14s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 14s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 15s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 15s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 16s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 16s⏱️  Renderizando clip 'Pelea_ganada_y_ACE_en_la_Grieta' (h264_amf)... 17s
-✅ Clip 'Pelea_ganada_y_ACE_en_la_Grieta' generado en 16.5s
-✅ Clip generado: video.mp4 (02:00:59 - 02:01:38) | Subtítulos: subtitulos.srt | metadata.txt
-🎞️  [██████████░░░░░░░░░░] 50% - Clip 4/8: 'Tirando la torre enemiga'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmpdwe6lmvs\segmento.mp4
-Duración: 40.70 s
-FPS análisis: 15
-Cuadros analizados: 611
-Barras detectadas (acumulado por cuadro): yo=513, aliado=821, enemigo=349
-Eventos de daño: 14
-Saltos de cámara: 8
-Cuadros con acción fuera de ventana visible: 1 (0.2%)
-Tiempo de análisis: 12.92 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 3 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (12.3s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 1s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 1s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 2s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 2s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 3s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 3s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 4s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 4s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 5s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 5s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 6s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 6s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 7s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 7s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 8s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 8s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 9s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 9s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 10s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 10s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 11s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 11s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 12s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 12s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 13s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 13s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 14s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 14s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 15s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 15s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 16s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 16s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 17s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 17s⏱️  Renderizando clip 'Tirando_la_torre_enemiga' (h264_amf)... 18s
-✅ Clip 'Tirando_la_torre_enemiga' generado en 17.5s
-✅ Clip generado: video.mp4 (02:11:08 - 02:11:49) | Subtítulos: subtitulos.srt | metadata.txt
-🎞️  [████████████░░░░░░░░] 62% - Clip 5/8: 'Exterminio y ofensiva en la línea superior'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmpz2uaxm8x\segmento.mp4
-Duración: 27.07 s
-FPS análisis: 15
-Cuadros analizados: 406
-Barras detectadas (acumulado por cuadro): yo=26, aliado=471, enemigo=796
-Eventos de daño: 57
-Saltos de cámara: 3
-Cuadros con acción fuera de ventana visible: 13 (3.2%)
-Tiempo de análisis: 8.50 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 3 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (5.3s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 1s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 1s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 2s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 2s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 3s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 3s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 4s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 4s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 5s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 5s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 6s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 6s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 7s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 7s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 8s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 8s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 9s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 9s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 10s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 10s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 11s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 11s⏱️  Renderizando clip 'Exterminio_y_ofensiva_en_la_línea_superior' (h264_amf)... 12s
-✅ Clip 'Exterminio_y_ofensiva_en_la_línea_superior' generado en 11.5s
-✅ Clip generado: video.mp4 (02:13:26 - 02:13:53) | Subtítulos: subtitulos.srt | metadata.txt
-🎞️  [███████████████░░░░░] 75% - Clip 6/8: 'Teamfight caótica en la línea'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmpgf1m15ci\segmento.mp4
-Duración: 45.00 s
-FPS análisis: 15
-Cuadros analizados: 675
-Barras detectadas (acumulado por cuadro): yo=671, aliado=2266, enemigo=1377
-Eventos de daño: 143
-Saltos de cámara: 12
-Cuadros con acción fuera de ventana visible: 33 (4.9%)
-Tiempo de análisis: 17.34 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 5 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (10.8s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 1s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 1s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 2s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 2s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 3s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 3s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 4s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 4s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 5s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 5s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 6s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 6s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 7s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 7s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 8s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 8s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 9s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 9s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 10s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 10s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 11s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 11s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 12s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 12s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 13s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 13s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 14s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 14s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 15s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 15s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 16s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 16s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 17s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 17s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 18s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 18s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 19s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 19s⏱️  Renderizando clip 'Teamfight_caótica_en_la_línea' (h264_amf)... 20s
-✅ Clip 'Teamfight_caótica_en_la_línea' generado en 19.5s
-✅ Clip generado: video.mp4 (02:19:53 - 02:20:38) | Subtítulos: subtitulos.srt | metadata.txt
-🎞️  [█████████████████░░░] 87% - Clip 7/8: '¡Tremenda pelea en la jungla!'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmph608aejj\segmento.mp4
-Duración: 42.78 s
-FPS análisis: 15
-Cuadros analizados: 642
-Barras detectadas (acumulado por cuadro): yo=561, aliado=1487, enemigo=764
-Eventos de daño: 107
-Saltos de cámara: 4
-Cuadros con acción fuera de ventana visible: 34 (5.3%)
-Tiempo de análisis: 14.22 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 1 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (12.0s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 1s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 1s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 2s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 2s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 3s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 3s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 4s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 4s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 5s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 5s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 6s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 6s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 7s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 7s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 8s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 8s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 9s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 9s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 10s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 10s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 11s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 11s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 12s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 12s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 13s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 13s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 14s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 14s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 15s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 15s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 16s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 16s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 17s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 17s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 18s⏱️  Renderizando clip 'Tremenda_pelea_en_la_jungla' (h264_amf)... 18s
-✅ Clip 'Tremenda_pelea_en_la_jungla' generado en 18.0s
-✅ Clip generado: video.mp4 (02:37:27 - 02:38:10) | Subtítulos: subtitulos.srt | metadata.txt
-🎞️  [████████████████████] 100% - Clip 8/8: 'Pelea rápida en el río'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmpyk81nb90\segmento.mp4
-Duración: 35.35 s
-FPS análisis: 15
-Cuadros analizados: 530
-Barras detectadas (acumulado por cuadro): yo=455, aliado=1140, enemigo=735
-Eventos de daño: 91
-Saltos de cámara: 6
-Cuadros con acción fuera de ventana visible: 4 (0.8%)
-Tiempo de análisis: 12.14 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 6 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (9.3s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 1s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 1s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 2s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 2s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 3s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 3s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 4s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 4s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 5s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 5s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 6s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 6s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 7s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 7s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 8s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 8s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 9s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 9s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 10s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 10s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 11s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 11s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 12s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 12s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 13s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 13s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 14s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 14s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 15s⏱️  Renderizando clip 'Pelea_rápida_en_el_río' (h264_amf)... 15s
-✅ Clip 'Pelea_rápida_en_el_río' generado en 15.0s
-✅ Clip generado: video.mp4 (03:06:58 - 03:07:34) | Subtítulos: subtitulos.srt | metadata.txt
-⏱️ VOD completo: 38 min 41 s
-
-🎬 Procesando VOD: 2026-12-02 18-29-57.mp4
-🎮 Consultando Riot API para 'BFG naruto13#3114'...
-🕒 Ventana del VOD [nombre OBS (2026-12-02 18:29:57)]: 2026-12-02 18:29:57 → 2026-12-02 22:23:43
-⚠️ La RIOT_API_KEY es inválida o expiró (vence cada 24h). Generá una nueva en https://developer.riotgames.com/ -> Continuando con respaldo Whisper/IA.
-🎙️ Transcribiendo audio con whisper.cpp (GPU Vulkan, modelo ggml-large-v3-turbo.bin)...
-   ⏳ Transcripción [parte 1/8]:   6%      ⏳ Transcripción [parte 1/8]:  11%      ⏳ Transcripción [parte 1/8]:  15%      ⏳ Transcripción [parte 1/8]:  20%      ⏳ Transcripción [parte 1/8]:  25%      ⏳ Transcripción [parte 1/8]:  30%      ⏳ Transcripción [parte 1/8]:  35%      ⏳ Transcripción [parte 1/8]:  41%      ⏳ Transcripción [parte 1/8]:  46%      ⏳ Transcripción [parte 1/8]:  51%      ⏳ Transcripción [parte 1/8]:  56%      ⏳ Transcripción [parte 1/8]:  60%      ⏳ Transcripción [parte 1/8]:  66%      ⏳ Transcripción [parte 1/8]:  71%      ⏳ Transcripción [parte 1/8]:  76%      ⏳ Transcripción [parte 1/8]:  80%      ⏳ Transcripción [parte 1/8]:  85%      ⏳ Transcripción [parte 1/8]:  90%      ⏳ Transcripción [parte 1/8]:  95%      ⏳ Transcripción [parte 1/8]: 100%      ✅ Parte 1/8 lista.            
-   ⏳ Transcripción [parte 2/8]:   5%      ⏳ Transcripción [parte 2/8]:  11%      ⏳ Transcripción [parte 2/8]:  16%      ⏳ Transcripción [parte 2/8]:  21%      ⏳ Transcripción [parte 2/8]:  26%      ⏳ Transcripción [parte 2/8]:  31%      ⏳ Transcripción [parte 2/8]:  36%      ⏳ Transcripción [parte 2/8]:  40%      ⏳ Transcripción [parte 2/8]:  45%      ⏳ Transcripción [parte 2/8]:  50%      ⏳ Transcripción [parte 2/8]:  55%      ⏳ Transcripción [parte 2/8]:  60%      ⏳ Transcripción [parte 2/8]:  65%      ⏳ Transcripción [parte 2/8]:  70%      ⏳ Transcripción [parte 2/8]:  75%      ⏳ Transcripción [parte 2/8]:  80%      ⏳ Transcripción [parte 2/8]:  85%      ⏳ Transcripción [parte 2/8]:  90%      ⏳ Transcripción [parte 2/8]:  95%      ⏳ Transcripción [parte 2/8]: 100%      ✅ Parte 2/8 lista.            
-   ⏳ Transcripción [parte 3/8]:   6%      ⏳ Transcripción [parte 3/8]:  11%      ⏳ Transcripción [parte 3/8]:  16%      ⏳ Transcripción [parte 3/8]:  21%      ⏳ Transcripción [parte 3/8]:  26%      ⏳ Transcripción [parte 3/8]:  31%      ⏳ Transcripción [parte 3/8]:  36%      ⏳ Transcripción [parte 3/8]:  41%      ⏳ Transcripción [parte 3/8]:  46%      ⏳ Transcripción [parte 3/8]:  50%      ⏳ Transcripción [parte 3/8]:  55%      ⏳ Transcripción [parte 3/8]:  60%      ⏳ Transcripción [parte 3/8]:  65%      ⏳ Transcripción [parte 3/8]:  70%      ⏳ Transcripción [parte 3/8]:  75%      ⏳ Transcripción [parte 3/8]:  80%      ⏳ Transcripción [parte 3/8]:  86%      ⏳ Transcripción [parte 3/8]:  90%      ⏳ Transcripción [parte 3/8]:  95%      ⏳ Transcripción [parte 3/8]: 100%      ✅ Parte 3/8 lista.            
-   ⏳ Transcripción [parte 4/8]:   6%      ⏳ Transcripción [parte 4/8]:  11%      ⏳ Transcripción [parte 4/8]:  16%      ⏳ Transcripción [parte 4/8]:  21%      ⏳ Transcripción [parte 4/8]:  25%      ⏳ Transcripción [parte 4/8]:  30%      ⏳ Transcripción [parte 4/8]:  35%      ⏳ Transcripción [parte 4/8]:  40%      ⏳ Transcripción [parte 4/8]:  45%      ⏳ Transcripción [parte 4/8]:  51%      ⏳ Transcripción [parte 4/8]:  56%      ⏳ Transcripción [parte 4/8]:  61%      ⏳ Transcripción [parte 4/8]:  66%      ⏳ Transcripción [parte 4/8]:  70%      ⏳ Transcripción [parte 4/8]:  76%      ⏳ Transcripción [parte 4/8]:  81%      ⏳ Transcripción [parte 4/8]:  86%      ⏳ Transcripción [parte 4/8]:  91%      ⏳ Transcripción [parte 4/8]:  95%      ⏳ Transcripción [parte 4/8]: 100%      ✅ Parte 4/8 lista.            
-   ⏳ Transcripción [parte 5/8]:   5%      ⏳ Transcripción [parte 5/8]:  11%      ⏳ Transcripción [parte 5/8]:  16%      ⏳ Transcripción [parte 5/8]:  21%      ⏳ Transcripción [parte 5/8]:  25%      ⏳ Transcripción [parte 5/8]:  30%      ⏳ Transcripción [parte 5/8]:  35%      ⏳ Transcripción [parte 5/8]:  41%      ⏳ Transcripción [parte 5/8]:  46%      ⏳ Transcripción [parte 5/8]:  50%      ⏳ Transcripción [parte 5/8]:  55%      ⏳ Transcripción [parte 5/8]:  61%      ⏳ Transcripción [parte 5/8]:  66%      ⏳ Transcripción [parte 5/8]:  71%      ⏳ Transcripción [parte 5/8]:  76%      ⏳ Transcripción [parte 5/8]:  80%      ⏳ Transcripción [parte 5/8]:  85%      ⏳ Transcripción [parte 5/8]:  91%      ⏳ Transcripción [parte 5/8]:  96%      ⏳ Transcripción [parte 5/8]: 100%      ✅ Parte 5/8 lista.            
-   ⏳ Transcripción [parte 6/8]:   6%      ⏳ Transcripción [parte 6/8]:  11%      ⏳ Transcripción [parte 6/8]:  15%      ⏳ Transcripción [parte 6/8]:  20%      ⏳ Transcripción [parte 6/8]:  25%      ⏳ Transcripción [parte 6/8]:  30%      ⏳ Transcripción [parte 6/8]:  35%      ⏳ Transcripción [parte 6/8]:  40%      ⏳ Transcripción [parte 6/8]:  46%      ⏳ Transcripción [parte 6/8]:  51%      ⏳ Transcripción [parte 6/8]:  56%      ⏳ Transcripción [parte 6/8]:  60%      ⏳ Transcripción [parte 6/8]:  65%      ⏳ Transcripción [parte 6/8]:  70%      ⏳ Transcripción [parte 6/8]:  75%      ⏳ Transcripción [parte 6/8]:  80%      ⏳ Transcripción [parte 6/8]:  85%      ⏳ Transcripción [parte 6/8]:  91%      ⏳ Transcripción [parte 6/8]:  96%      ⏳ Transcripción [parte 6/8]: 100%      ✅ Parte 6/8 lista.            
-   ⏳ Transcripción [parte 7/8]:   5%      ⏳ Transcripción [parte 7/8]:  11%      ⏳ Transcripción [parte 7/8]:  16%      ⏳ Transcripción [parte 7/8]:  20%      ⏳ Transcripción [parte 7/8]:  25%      ⏳ Transcripción [parte 7/8]:  30%      ⏳ Transcripción [parte 7/8]:  35%      ⏳ Transcripción [parte 7/8]:  41%      ⏳ Transcripción [parte 7/8]:  45%      ⏳ Transcripción [parte 7/8]:  50%      ⏳ Transcripción [parte 7/8]:  55%      ⏳ Transcripción [parte 7/8]:  60%      ⏳ Transcripción [parte 7/8]:  65%      ⏳ Transcripción [parte 7/8]:  70%      ⏳ Transcripción [parte 7/8]:  75%      ⏳ Transcripción [parte 7/8]:  80%      ⏳ Transcripción [parte 7/8]:  85%      ⏳ Transcripción [parte 7/8]:  90%      ⏳ Transcripción [parte 7/8]:  95%      ⏳ Transcripción [parte 7/8]: 100%      ✅ Parte 7/8 lista.            
-   ⏳ Transcripción [parte 8/8]:   5%      ⏳ Transcripción [parte 8/8]:  11%      ⏳ Transcripción [parte 8/8]:  15%      ⏳ Transcripción [parte 8/8]:  21%      ⏳ Transcripción [parte 8/8]:  25%      ⏳ Transcripción [parte 8/8]:  31%      ⏳ Transcripción [parte 8/8]:  36%      ⏳ Transcripción [parte 8/8]:  41%      ⏳ Transcripción [parte 8/8]:  45%      ⏳ Transcripción [parte 8/8]:  51%      ⏳ Transcripción [parte 8/8]:  56%      ⏳ Transcripción [parte 8/8]:  60%      ⏳ Transcripción [parte 8/8]:  65%      ⏳ Transcripción [parte 8/8]:  71%      ⏳ Transcripción [parte 8/8]:  75%      ⏳ Transcripción [parte 8/8]:  81%      ⏳ Transcripción [parte 8/8]:  85%      ⏳ Transcripción [parte 8/8]:  92%      ⏳ Transcripción [parte 8/8]:  95%      ⏳ Transcripción [parte 8/8]: 100%      ✅ Parte 8/8 lista.            
-
-✅ Transcripción completada (whisper.cpp, 8 partes, 2376 bloques): 2026-12-02 18-29-57.srt
-🧹 107 bloque(s) de subtítulo repetido(s) eliminados (loop de alucinación).
-⏱️ Transcripción: 17 min 45 s para 3 h 53 min 46 s de video (13.2x tiempo real)
-🔊 Analizando picos de audio con ffmpeg (sin tokens)...
-   ⏳ Audio: 00:00:00      ⏳ Audio: 00:10:00      ⏳ Audio: 00:20:00      ⏳ Audio: 00:30:00      ⏳ Audio: 00:40:00      ⏳ Audio: 00:50:00      ⏳ Audio: 01:00:00      ⏳ Audio: 01:10:00      ⏳ Audio: 01:20:00      ⏳ Audio: 01:30:00      ⏳ Audio: 01:40:00      ⏳ Audio: 01:50:00      ⏳ Audio: 02:00:00      ⏳ Audio: 02:10:00      ⏳ Audio: 02:20:00      ⏳ Audio: 02:30:00      ⏳ Audio: 02:40:00      ⏳ Audio: 02:50:00      ⏳ Audio: 03:00:00      ⏳ Audio: 03:10:00      ⏳ Audio: 03:20:00      ⏳ Audio: 03:30:00      ⏳ Audio: 03:40:00      ⏳ Audio: 03:50:00   
-✅ Perfil de audio listo (14027 s).
-⏱️ Análisis de audio: 17 s
-🎯 58 candidato(s) detectados por audio/texto en 3.9 h de VOD (en vez de mandar el VOD completo a la IA).
-🤖 candidatos 1/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (33.6s)
-🤖 candidatos 2/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (13.8s)
-🤖 candidatos 3/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (27.8s)
-🤖 candidatos 4/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (13.1s)
-🤖 candidatos 5/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (13.4s)
-🤖 candidatos 6/6 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (11.7s)
-⏱️ Juicio de texto: 1 min 53 s
-👁️ Visión: verificando 45 de 58 candidato(s) (grillas de 6 capturas, no el VOD completo)...
-   🖼️ Preparando grilla 1/45...   🖼️ Preparando grilla 2/45...   🖼️ Preparando grilla 3/45...   🖼️ Preparando grilla 4/45...   🖼️ Preparando grilla 5/45...   🖼️ Preparando grilla 6/45...   🖼️ Preparando grilla 7/45...   🖼️ Preparando grilla 8/45...   🖼️ Preparando grilla 9/45...   🖼️ Preparando grilla 10/45...   🖼️ Preparando grilla 11/45...   🖼️ Preparando grilla 12/45...   🖼️ Preparando grilla 13/45...   🖼️ Preparando grilla 14/45...   🖼️ Preparando grilla 15/45...   🖼️ Preparando grilla 16/45...   🖼️ Preparando grilla 17/45...   🖼️ Preparando grilla 18/45...   🖼️ Preparando grilla 19/45...   🖼️ Preparando grilla 20/45...   🖼️ Preparando grilla 21/45...   🖼️ Preparando grilla 22/45...   🖼️ Preparando grilla 23/45...   🖼️ Preparando grilla 24/45...   🖼️ Preparando grilla 25/45...   🖼️ Preparando grilla 26/45...   🖼️ Preparando grilla 27/45...   🖼️ Preparando grilla 28/45...   🖼️ Preparando grilla 29/45...   🖼️ Preparando grilla 30/45...   🖼️ Preparando grilla 31/45...   🖼️ Preparando grilla 32/45...   🖼️ Preparando grilla 33/45...   🖼️ Preparando grilla 34/45...   🖼️ Preparando grilla 35/45...   🖼️ Preparando grilla 36/45...   🖼️ Preparando grilla 37/45...   🖼️ Preparando grilla 38/45...   🖼️ Preparando grilla 39/45...   🖼️ Preparando grilla 40/45...   🖼️ Preparando grilla 41/45...   🖼️ Preparando grilla 42/45...   🖼️ Preparando grilla 43/45...   🖼️ Preparando grilla 44/45...   🖼️ Preparando grilla 45/45...
-⚠️ gemini/gemini-3.5-flash: HTTP 503 [{ "error": { "code": 503, "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", "status": "UNAVAILABLE" } } ]
-⚠️ gemini/gemini-3.5-flash: HTTP 503 [{ "error": { "code": 503, "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", "status": "UNAVAILABLE" } } ]
-⚠️ gemini/gemini-3.8-flash: TimeoutError: The read operation timed out
-🤖 visión 1/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (11.2s)
-⚠️ gemini/gemini-3.5-flash: HTTP 503 [{ "error": { "code": 503, "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", "status": "UNAVAILABLE" } } ]
-⚠️ gemini/gemini-3.5-flash: límite de uso alcanzado (429). Pausa de 10 min para este modelo.
-🤖 visión 2/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (12.1s)
-🤖 visión 3/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (9.9s)
-🤖 visión 4/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (9.4s)
-🤖 visión 5/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (7.0s)
-🤖 visión 6/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (15.0s)
-🤖 visión 7/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (10.8s)
-🤖 visión 8/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (9.7s)
-🤖 visión 9/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (10.4s)
-🤖 visión 10/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (7.9s)
-🤖 visión 11/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (6.9s)
-🤖 visión 12/12 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (3.9s)
-⏱️ Visión: 6 min 35 s
-   🧾 00:09:41 texto=3 visión=2 → 2.0 'El junglero del streamer muere'
-   🧾 00:13:00 texto=2 visión=2 → 2.0 'Farmeo y charla'
-   🧾 00:14:10 texto=3 visión=2 → 2.0 'Roles cambiados'
-   🧾 00:16:27 texto=4 visión=8 → 8.0 'Doble kill bajo su propia torre'
-   🧾 00:31:54 texto=2 visión=2 → 2.0 'Comentario sobre la partida'
-🗑️ Descartado por visión (menu): minuto 00:41:20
-   🧾 00:47:34 texto=9 visión=3 → 2.0 'Aparece el Baron Nashor'
-🗑️ Descartado por texto (no es gameplay): minuto 00:54:28
-🗑️ Descartado por texto (no es gameplay): minuto 00:59:16
-   🧾 01:01:13 texto=10 visión=6 → 5.0 'Mata al enemigo bajo su torre'
-   🧾 01:12:05 texto=3 visión=4 → 4.0 'Casi me matan'
-   🧾 01:15:20 texto=2 visión=2 → 2.0 'Jugador frustrado'
-   🧾 01:29:46 texto=4 visión=2 → 2.0 'Jugador explica su juego'
-   🧾 01:31:28 texto=7 visión=4 → 4.0 'Pequeña pelea en el río'
-   🧾 01:33:50 texto=3 visión=1 → 1.0 'Jugador molesto'
-   🧾 01:35:56 texto=2 visión=4 → 4.0 'Mata al dragón'
-   🧾 01:38:32 texto=3 visión=2 → 2.0 'Revisa su equipo'
-   🧾 01:42:16 texto=8 visión=3 → 3.0 'Apurado en la línea'
-   🧾 01:44:23 texto=2 visión=2 → 2.0 'Se queja de algo'
-   🧾 01:50:57 texto=6 visión=6 → 6.0 'Mata al Barón'
-   🧾 01:52:40 texto=3 visión=2 → 2.0 'Farm en bot'
-🗑️ Descartado por visión (champ_select): minuto 02:00:22
-   🧾 02:00:50 texto=1 visión=7 → 7.0 'Baron Nashor para mi equipo'
-   🧾 02:01:15 texto=1 visión=3 → 3.0 'Dragon aparecido'
-   🧾 02:01:52 texto=2 visión=4 → 3.0 'Se roba objetivo'
-🗑️ Descartado por texto (no es gameplay): minuto 02:05:58
-   🧾 02:09:45 texto=3 visión=5 → 4.0 'Pelea en equipo intensa'
-   🧾 02:11:43 texto=8 visión=2 → 2.0 'El streamer analiza su juego'
-   🧾 02:14:19 texto=9 visión=5 → 4.0 'Mata a un enemigo en el río'
-   🧾 02:18:46 texto=3 visión=2 → 2.0 'Duda en el juego'
-🗑️ Descartado por visión (otro): minuto 02:32:33
-   🧾 02:48:25 texto=3 visión=2 → 2.0 'Hablando con el chat'
-   🧾 02:50:31 texto=7 visión=3 → 3.0 'El streamer habla con otro jugador'
-   🧾 03:02:04 texto=2 visión=2 → 2.0 'Jugador hablando por teléfono'
-🗑️ Descartado por visión (otro): minuto 03:03:06
-🗑️ Descartado por texto (no es gameplay): minuto 03:05:18
-🗑️ Descartado por visión (otro): minuto 03:08:52
-   🧾 03:15:00 texto=9 visión=4 → 4.0 'Le roban el Dragon al enemigo'
-🗑️ Descartado por visión (menu): minuto 03:15:40
-🗑️ Descartado por visión (menu): minuto 03:16:08
-🗑️ Descartado por visión (menu): minuto 03:17:24
-🗑️ Descartado por visión (menu): minuto 03:18:57
-🗑️ Descartado por visión (menu): minuto 03:20:40
-🗑️ Descartado por visión (menu): minuto 03:21:29
-🗑️ Descartado por visión (menu): minuto 03:23:28
-🗑️ Descartado por visión (menu): minuto 03:25:05
-🗑️ Descartado por visión (menu): minuto 03:26:10
-🗑️ Descartado por visión (menu): minuto 03:27:08
-   🧾 03:28:05 texto=9 visión=2 → 2.0 'El streamer se queja'
-🗑️ Descartado por texto (no es gameplay): minuto 03:32:21
-🗑️ Descartado por texto (no es gameplay): minuto 03:32:56
-🗑️ Descartado por texto (no es gameplay): minuto 03:35:40
-🗑️ Descartado por texto (no es gameplay): minuto 03:36:27
-🗑️ Descartado por texto (no es gameplay): minuto 03:39:18
-🗑️ Descartado por texto (no es gameplay): minuto 03:41:07
-🗑️ Descartado por texto (no es gameplay): minuto 03:46:15
-🗑️ Descartado por texto (no es gameplay): minuto 03:52:15
-🗑️ Descartado por texto (no es gameplay): minuto 03:53:22
-♻️ Solapamiento detectado (gap +20.0s < 25s) entre 'Baron Nashor para mi equipo' y 'Dragon aparecido'
-   ✨ Conservando el anterior por mayor/igual score (7 >= 3)
-🗑️ Descartado por score bajo (2/10): 'El junglero del streamer muere'
-🗑️ Descartado por score bajo (2/10): 'Farmeo y charla'
-🗑️ Descartado por score bajo (2/10): 'Roles cambiados'
-🗑️ Descartado por score bajo (2/10): 'Comentario sobre la partida'
-🗑️ Descartado por score bajo (2/10): 'Aparece el Baron Nashor'
-🗑️ Descartado por score bajo (4/10): 'Casi me matan'
-🗑️ Descartado por score bajo (2/10): 'Jugador frustrado'
-🗑️ Descartado por score bajo (2/10): 'Jugador explica su juego'
-🗑️ Descartado por score bajo (4/10): 'Pequeña pelea en el río'
-🗑️ Descartado por score bajo (1/10): 'Jugador molesto'
-🗑️ Descartado por score bajo (4/10): 'Mata al dragón'
-🗑️ Descartado por score bajo (2/10): 'Revisa su equipo'
-🗑️ Descartado por score bajo (3/10): 'Apurado en la línea'
-🗑️ Descartado por score bajo (2/10): 'Se queja de algo'
-🗑️ Descartado por score bajo (2/10): 'Farm en bot'
-🗑️ Descartado por score bajo (3/10): 'Se roba objetivo'
-🗑️ Descartado por score bajo (4/10): 'Pelea en equipo intensa'
-🗑️ Descartado por score bajo (2/10): 'El streamer analiza su juego'
-🗑️ Descartado por score bajo (4/10): 'Mata a un enemigo en el río'
-🗑️ Descartado por score bajo (2/10): 'Duda en el juego'
-🗑️ Descartado por score bajo (2/10): 'Hablando con el chat'
-🗑️ Descartado por score bajo (3/10): 'El streamer habla con otro jugador'
-🗑️ Descartado por score bajo (2/10): 'Jugador hablando por teléfono'
-🗑️ Descartado por score bajo (4/10): 'Le roban el Dragon al enemigo'
-🗑️ Descartado por score bajo (2/10): 'El streamer se queja'
-➕ Solo 2 clip(s) superan el score 7; se completan hasta 4 con los mejores que tengan al menos 5 (mínimo 2 por hora).
-✂️ Candidatos → 4 clip(s) final(es) [scores: 8.0, 5.0, 6.0, 7.0]
-🎬 Zoom desactivado (ZOOM_ACTIVO=0): clips con encuadre fijo.
-⚠️ gemini/gemini-3.8-flash: HTTP 503 [{ "error": { "code": 503, "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", "status": "UNAVAILABLE" } } ]
-⚠️ gemini/gemini-3.8-flash: HTTP 503 [{ "error": { "code": 503, "message": "This model is currently experiencing high demand. Spikes in demand are usually temporary. Please try again later.", "status": "UNAVAILABLE" } } ]
-🤖 corte id=0 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (1.8s)
-🤖 corte id=1 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (1.8s)
-🤖 corte id=2 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (1.8s)
-🤖 corte id=3 → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (1.8s)
-✂️ Corte: 'Doble kill bajo su propia torre' → 00:16:11 - 00:16:44 (33 s, Arranca cuando anticipa la jugada y termina después de comentar la doble kill.)
-✂️ Corte: 'Mata al enemigo bajo su torre' → 01:00:57 - 01:01:26 (29 s, Arranca en la rotación previa y termina cuando cierra el comentario de la kill.)
-✂️ Corte: 'Mata al Barón' → 01:50:41 - 01:51:19 (38 s, Arranca cuando anticipa la toma del Barón y termina cuando comenta la kill.)
-✂️ Corte: 'Baron Nashor para mi equipo' → 02:00:28 - 02:00:54 (26 s, Arranca con el equipo propio posicionándose para el Baron y termina cuando se asegura el objetivo.)
-⏱️ Corte por visión: 1 min 04 s para 4 jugada(s).
-🎞️  [█████░░░░░░░░░░░░░░░] 25% - Clip 1/4: 'Doble kill bajo su propia torre'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmpdqu_n9q4\segmento.mp4
-Duración: 33.12 s
-FPS análisis: 15
-Cuadros analizados: 497
-Barras detectadas (acumulado por cuadro): yo=169, aliado=304, enemigo=518
-Eventos de daño: 48
-Saltos de cámara: 3
-Cuadros con acción fuera de ventana visible: 3 (0.6%)
-Tiempo de análisis: 11.24 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 3 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (28.2s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 1s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 1s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 2s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 2s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 3s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 3s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 4s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 4s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 5s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 5s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 6s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 6s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 7s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 7s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 8s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 8s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 9s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 9s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 10s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 10s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 11s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 11s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 12s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 12s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 13s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 13s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 14s⏱️  Renderizando clip 'Doble_kill_bajo_su_propia_torre' (h264_amf)... 14s
-✅ Clip 'Doble_kill_bajo_su_propia_torre' generado en 14.0s
-✅ Clip generado: video.mp4 (00:16:11 - 00:16:44) | Subtítulos: subtitulos.srt | metadata.txt
-🎞️  [██████████░░░░░░░░░░] 50% - Clip 2/4: 'Mata al enemigo bajo su torre'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmpq1y7nizg\segmento.mp4
-Duración: 29.35 s
-FPS análisis: 15
-Cuadros analizados: 440
-Barras detectadas (acumulado por cuadro): yo=362, aliado=968, enemigo=739
-Eventos de daño: 103
-Saltos de cámara: 7
-Cuadros con acción fuera de ventana visible: 34 (7.7%)
-Tiempo de análisis: 10.81 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 3 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (6.0s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 1s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 1s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 2s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 2s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 3s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 3s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 4s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 4s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 5s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 5s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 6s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 6s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 7s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 7s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 8s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 8s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 9s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 9s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 10s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 10s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 11s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 11s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 12s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 12s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 13s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 13s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 14s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 14s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 15s⏱️  Renderizando clip 'Mata_al_enemigo_bajo_su_torre' (h264_amf)... 15s
-✅ Clip 'Mata_al_enemigo_bajo_su_torre' generado en 15.0s
-✅ Clip generado: video.mp4 (01:00:57 - 01:01:26) | Subtítulos: subtitulos.srt | metadata.txt
-🎞️  [███████████████░░░░░] 75% - Clip 3/4: 'Mata al Barón'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmpoxypm8ls\segmento.mp4
-Duración: 37.72 s
-FPS análisis: 15
-Cuadros analizados: 566
-Barras detectadas (acumulado por cuadro): yo=442, aliado=807, enemigo=226
-Eventos de daño: 25
-Saltos de cámara: 16
-Cuadros con acción fuera de ventana visible: 2 (0.4%)
-Tiempo de análisis: 12.67 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 3 puntos clave.
-🤖 subtitulos → cloudflare/@cf/meta/llama-4-scout-17b-16e-instruct (2.5s)
-📝 Subtítulos .ass generados: subtitulos.ass
-⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 1s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 1s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 2s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 2s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 3s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 3s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 4s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 4s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 5s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 5s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 6s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 6s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 7s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 7s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 8s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 8s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 9s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 9s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 10s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 10s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 11s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 11s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 12s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 12s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 13s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 13s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 14s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 14s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 15s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 15s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 16s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 16s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 17s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 17s⏱️  Renderizando clip 'Mata_al_Barón' (h264_amf)... 18s
-✅ Clip 'Mata_al_Barón' generado en 17.5s
-✅ Clip generado: video.mp4 (01:50:41 - 01:51:19) | Subtítulos: subtitulos.srt | metadata.txt
-🎞️  [████████████████████] 100% - Clip 4/4: 'Baron Nashor para mi equipo'
-🔍 Zoom desactivado (ZOOM_ACTIVO=0): encuadre fijo.
-=== Radar de cámara — resumen ===
-Video: C:\Users\Dylan\AppData\Local\Temp\tmpg6kihd20\segmento.mp4
-Duración: 25.72 s
-FPS análisis: 15
-Cuadros analizados: 386
-Barras detectadas (acumulado por cuadro): yo=8, aliado=536, enemigo=268
-Eventos de daño: 31
-Saltos de cámara: 5
-Cuadros con acción fuera de ventana visible: 0 (0.0%)
-Tiempo de análisis: 8.83 s
-
-Parámetros usados:
-  ESCALA_ANALISIS = 0.5
-  ANCHO_VENTANA = 820
-  UMBRAL_DANO = 0.03
-  SALTOS_UMBRAL_PX = 180
-  ANTICIPACION_S = 0.75
-  DURACION_MOVIMIENTO_S = 0.35
-  MANTENER_S = 2.5
-  DURACION_VUELTA_S = 0.8
-🎥 Cámara dirigida activa: 3 puntos clave.
-⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 1s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 1s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 2s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 2s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 3s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 3s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 4s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 4s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 5s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 5s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 6s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 6s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 7s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 7s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 8s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 8s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 9s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 9s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 10s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 10s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 11s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 11s⏱️  Renderizando clip 'Baron_Nashor_para_mi_equipo' (h264_amf)... 12s
-✅ Clip 'Baron_Nashor_para_mi_equipo' generado en 11.5s
-✅ Clip generado: video.mp4 (02:00:28 - 02:00:54) | Subtítulos: subtitulos.srt | metadata.txt
-⏱️ VOD completo: 31 min 13 s
-
-📊 Uso de IA hoy (cupos gratuitos):
-   • cloudflare: 41 pedidos, 136771/180000 tokens
-   • gemini/gemini-3.5-flash-lite: 18/18 pedidos, 79151 tokens
-
-🎉 ¡Proceso terminado! Revisa la carpeta 'Clips_Listos'.

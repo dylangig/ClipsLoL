@@ -23,7 +23,12 @@ def test_pipeline_wiring(tmp_path, monkeypatch):
 
     clips_dir = tmp_path / "Clips_Listos"
     clips_dir.mkdir()
+    eventos_dir = tmp_path / "Eventos_LoL"
+    eventos_dir.mkdir()
     monkeypatch.setattr(main, "CLIPS_DIR", clips_dir)
+    monkeypatch.setattr(main, "EVENTOS_LOL_DIR", eventos_dir)
+    monkeypatch.setattr(main, "EVENTOS_DIR", eventos_dir)
+    monkeypatch.setenv("EVENTOS_DIR", str(eventos_dir))
     monkeypatch.setattr(main, "resolver_carpeta_vod", lambda p, mover=True: Path(p).parent)
     monkeypatch.setattr(main, "buscar_srt", lambda *a, **k: None)
     monkeypatch.setattr(main, "cargar_cortes_cache", lambda *a, **k: [{"inicio": 0.0, "fin": 2.0, "titulo": "jugada", "score": 9.0}])

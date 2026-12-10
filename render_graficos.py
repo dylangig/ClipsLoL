@@ -581,7 +581,7 @@ def _crop_constante(nombre, default):
         return default
 
 
-def construir_filtro_layout(*a, layout=None, ass_path=None, **kw):
+def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **kw):
     """Construye un filter_complex robusto para el layout vertical 1080x1920.
 
     Puntos clave:
@@ -677,11 +677,27 @@ def construir_filtro_layout(*a, layout=None, ass_path=None, **kw):
     altura_game = OUTPUT_H - upper_h
     if altura_game <= 0:
         altura_game = OUTPUT_H
-    partes.append(
-        f"[game_src]crop={game_crop},"
-        f"scale=1080:{altura_game}:force_original_aspect_ratio=increase,"
-        f"crop=1080:{altura_game}[game_block]"
-    )
+    expr_limpia = str(crop_x_expr).strip().replace("'", "") if crop_x_expr else ""
+    if expr_limpia:
+        ancho_v = 820
+        alto_v = int(globals().get("GAME_H", 972))
+        try:
+            import radar_camara as _rc
+            ancho_v = int(getattr(_rc, "ANCHO_VENTANA", 820))
+        except Exception:
+            pass
+        partes.append(
+            f"[game_src]crop={game_crop},"
+            f"crop={ancho_v}:{alto_v}:'{expr_limpia}':0,"
+            f"scale=1080:{altura_game}:force_original_aspect_ratio=increase,"
+            f"crop=1080:{altura_game}[game_block]"
+        )
+    else:
+        partes.append(
+            f"[game_src]crop={game_crop},"
+            f"scale=1080:{altura_game}:force_original_aspect_ratio=increase,"
+            f"crop=1080:{altura_game}[game_block]"
+        )
     if upper_h > 0:
         partes.append(f"[{actual}][game_block]vstack=inputs=2[vtmp]")
         partes.append("[vtmp]scale=1080:1920[vout]")
@@ -778,8 +794,9 @@ def construir_comando_ffmpeg_overlays(video_entrada, salida, hook_png=None, cta_
     last = "0:v"
     idx = 1
     if quemar_gancho and hook_png:
-        parts.append(f"[{last}][{idx}:v]overlay=0:0:enable='between(t,0,2.5)':format=auto[v1]")
-        last = "v1"
+        out_lbl = "v1" if (quemar_cta and cta_png) else "vout"
+        parts.append(f"[{last}][{idx}:v]overlay=0:0:enable='between(t,0,2.5)':format=auto[{out_lbl}]")
+        last = out_lbl
         idx += 1
     if quemar_cta and cta_png:
         if last == "0:v":

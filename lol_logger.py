@@ -69,8 +69,16 @@ def _datos_jugadores(url_base: str) -> tuple[str, list[dict]]:
     try:
         valor = _get("activeplayername", url_base)
         yo = str(valor) if not isinstance(valor, dict) else str(valor.get("name", ""))
+        yo = yo.strip()
     except (OSError, ValueError):
         pass
+    if not yo:
+        try:
+            ap = _get("activeplayer", url_base)
+            if isinstance(ap, dict):
+                yo = str(ap.get("riotId") or ap.get("riotIdGameName") or ap.get("summonerName") or "").strip()
+        except (OSError, ValueError):
+            pass
     try:
         lista = _get("playerlist", url_base)
         for j in lista if isinstance(lista, list) else []:
@@ -121,6 +129,9 @@ def _abrir_partida(carpeta: Path, t_poll: float, game_time: float, stats: dict, 
             elif d.get("tipo") == "fin":
                 terminada = True
         yo = yo or meta_previa.get("jugador", "")
+        if not jugadores:
+            jugadores = meta_previa.get("jugadores") or []
+        inicio_epoch = float(meta_previa.get("inicio_epoch") or inicio_epoch)
         print(f"\n🔁 Retomando el registro de la partida en curso → {ruta.name} ({len(vistos)} eventos ya guardados)")
         archivo = open(ruta, "a", encoding="utf-8")
     else:
@@ -140,8 +151,19 @@ def _abrir_partida(carpeta: Path, t_poll: float, game_time: float, stats: dict, 
             f"{yo or '(sin identificar)'} ({campeon_yo or '?'})",
             flush=True,
         )
-    return {"archivo": archivo, "ruta": ruta, "vistos": vistos, "yo": nombre_base(yo), "terminada": terminada,
-            "ultimo_game_time": game_time}
+    return {
+        "archivo": archivo,
+        "ruta": ruta,
+        "vistos": vistos,
+        "yo": nombre_base(yo),
+        "jugador": yo,
+        "jugadores": jugadores,
+        "inicio_epoch": inicio_epoch,
+        "modo": stats.get("gameMode", ""),
+        "meta_completa": bool(yo and jugadores),
+        "terminada": terminada,
+        "ultimo_game_time": game_time,
+    }
 
 
 def _registrar(partida: dict, ev: dict, epoch: float) -> None:
@@ -210,6 +232,34 @@ def ejecutar(detener: threading.Event | None = None, carpeta: Path = EVENTOS_DIR
             if partida is None or game_time < partida["ultimo_game_time"] - 5:
                 _cerrar(partida)
                 partida = _abrir_partida(carpeta, t_poll, game_time, stats, url_base)
+            elif not partida.get("meta_completa") and not partida["archivo"].closed:
+                # Si la partida arrancó en pantalla de carga, activeplayername/playerlist
+                # pueden haber llegado vacíos al inicio: reintentar hasta completarlos.
+                yo_n, jugs_n = _datos_jugadores(url_base)
+                yo_final = yo_n or partida.get("jugador", "")
+                jugs_final = jugs_n or partida.get("jugadores", [])
+                cambio = (yo_final != partida.get("jugador", "")) or (bool(jugs_final) and not partida.get("jugadores"))
+                if cambio:
+                    partida["jugador"] = yo_final
+                    partida["yo"] = nombre_base(yo_final)
+                    partida["jugadores"] = jugs_final
+                    partida["meta_completa"] = bool(yo_final and jugs_final)
+                    meta_upd = {
+                        "tipo": "meta",
+                        "version": 1,
+                        "inicio_epoch": partida["inicio_epoch"],
+                        "jugador": yo_final,
+                        "modo": partida.get("modo", ""),
+                        "jugadores": jugs_final,
+                    }
+                    partida["archivo"].write(json.dumps(meta_upd, ensure_ascii=False) + "\n")
+                    partida["archivo"].flush()
+                    yb = nombre_base(yo_final)
+                    champ_y = next(
+                        (j.get("campeon") for j in jugs_final if yb and yb in j.get("nombres", [])),
+                        "",
+                    )
+                    print(f"[logger] Datos de partida completados: {yo_final or '?'} ({champ_y or '?'})", flush=True)
             partida["ultimo_game_time"] = game_time
 
             for ev in eventos:

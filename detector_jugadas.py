@@ -566,7 +566,17 @@ def _cargar_partidas_cliente(inicio_epoch: float, fin_epoch: float) -> list[dict
                 if not isinstance(d, dict):
                     continue
                 if d.get("tipo") == "meta":
-                    meta = d
+                    if meta is None:
+                        meta = dict(d)
+                    else:
+                        # Fusionar meta posterior (ej. reintento tras pantalla de carga) sin perder inicio_epoch ni jugadores.
+                        merged = dict(meta)
+                        for k, v in d.items():
+                            if k == "inicio_epoch" and merged.get("inicio_epoch"):
+                                continue
+                            if v:
+                                merged[k] = v
+                        meta = merged
                 elif d.get("tipo") == "evento" and isinstance(d.get("ev"), dict):
                     eventos.append(d)
         except (OSError, UnicodeError, ValueError):
@@ -613,10 +623,43 @@ def _rms_zscore_at(rms, t: float):
         return None
 
 
+def _resolver_aliases_jugador(meta: dict, cfg: dict | None = None) -> set[str]:
+    """Devuelve todos los alias normalizados del jugador (Riot ID, summonerName y respaldo desde config.json).
+
+    Evita que `Eventos tuyos detectados: 0` ocurra cuando:
+    - `activeplayername` falló en pantalla de carga y `meta['jugador']` quedó vacío, o
+    - `activeplayername` devolvió `RiotID#TAG` pero `KillerName` en los eventos usa `summonerName` (o viceversa).
+    """
+    aliases: set[str] = set()
+    yo_meta = _nombre_base((meta or {}).get("jugador"))
+    if yo_meta:
+        aliases.add(yo_meta)
+
+    # Respaldo con el Riot ID / nombre configurado en App/config.json si falta en meta (o para ampliar alias).
+    if cfg is None:
+        try:
+            cfg = _cargar_config_seguro()
+        except Exception:
+            cfg = {}
+    if isinstance(cfg, dict):
+        for clave in ("riot_id", "riotId", "nombre_invocador", "summoner_name", "jugador", "lol_riot_id"):
+            val = _nombre_base(cfg.get(clave))
+            if val and not aliases:
+                aliases.add(val)
+
+    # Expandir con todos los nombres del mismo jugador registrados en playerlist (riotId, riotIdGameName, summonerName).
+    for j in (meta or {}).get("jugadores") or []:
+        nombres_j = {_nombre_base(n) for n in (j.get("nombres") or []) if _nombre_base(n)}
+        if aliases and (aliases & nombres_j):
+            aliases |= nombres_j
+            break
+    return aliases
+
+
 def _extraer_eventos_cliente(partida: dict, vod_start: float, duracion_total: float, rms=None) -> list[dict]:
     """Convierte los eventos del cliente (solo los TUYOS) al mismo formato que usa la ruta de la API de Riot."""
     meta = partida["meta"]
-    yo = _nombre_base(meta.get("jugador"))
+    aliases_yo = _resolver_aliases_jugador(meta)
     _ruta_partida = partida.get("ruta")
     # game_id = nombre del archivo partida_*.jsonl (una partida por archivo).
     game_id = str(partida.get("game_id") or "").strip()
@@ -628,9 +671,10 @@ def _extraer_eventos_cliente(partida: dict, vod_start: float, duracion_total: fl
     if not game_id:
         game_id = str(meta.get("inicio_epoch") or "").strip()
     campeon = str(meta.get("campeon") or "").strip()
-    if not campeon:
+    if not campeon and aliases_yo:
         for j in meta.get("jugadores") or []:
-            if yo in (j.get("nombres") or []) and j.get("campeon"):
+            nombres_j = {_nombre_base(n) for n in (j.get("nombres") or [])}
+            if (aliases_yo & nombres_j) and j.get("campeon"):
                 campeon = j["campeon"]
                 break
     if not campeon:
@@ -677,7 +721,7 @@ def _extraer_eventos_cliente(partida: dict, vod_start: float, duracion_total: fl
                 "game_id": game_id, "match_id": game_id}
         asesino = _nombre_base(ev.get("KillerName"))
 
-        if tipo == "ChampionKill" and asesino == yo:
+        if tipo == "ChampionKill" and aliases_yo and asesino in aliases_yo:
             assisters_raw = ev.get("Assisters") or []
             es_solo = not assisters_raw
             victima_raw = str(ev.get("VictimName") or "").strip()
@@ -697,7 +741,7 @@ def _extraer_eventos_cliente(partida: dict, vod_start: float, duracion_total: fl
                 "asistentes": len(assisters_raw),
                 "asistentes_lista": asistentes_champs,
             })
-        elif tipo == "Multikill" and asesino == yo:
+        elif tipo == "Multikill" and aliases_yo and asesino in aliases_yo:
             try:
                 racha = int(ev.get("KillStreak") or 0)
             except (TypeError, ValueError):
@@ -706,9 +750,9 @@ def _extraer_eventos_cliente(partida: dict, vod_start: float, duracion_total: fl
                 etiqueta, score, prio = mapa_multi[racha]
                 resultado.append({**base, "etiqueta": etiqueta, "prioridad": prio, "score": score,
                                   "aliados": 0, "enemigos": racha, "asistentes": 0})
-        elif tipo == "Ace" and _nombre_base(ev.get("Acer")) == yo:
+        elif tipo == "Ace" and aliases_yo and _nombre_base(ev.get("Acer")) in aliases_yo:
             resultado.append({**base, "etiqueta": "Exterminio (ACE)", "prioridad": 3, "score": 8.5})
-        elif tipo in nombres_obj and asesino == yo:
+        elif tipo in nombres_obj and aliases_yo and asesino in aliases_yo:
             nombre, score = nombres_obj[tipo]
             stolen = str(ev.get("Stolen")).strip().lower() == "true"
             # Descarte estricto de objetivos hechos solos sin pelea.
@@ -815,6 +859,30 @@ def obtener_cortes_cliente(video_path: Path, duracion_total: float,
     eventos = list(unicos.values())
     print(f"⚔️ Eventos tuyos detectados (kills, multikills, objetivos): {len(eventos)}")
     if not eventos:
+        # Diagnóstico útil para detectar rápido por qué dio 0 (nombre vacío, alias distinto o desfasaje de reloj).
+        total_kills_archivo = 0
+        kills_en_ventana = 0
+        asesinos_muestra: list[str] = []
+        aliases_buscados: set[str] = set()
+        for p in partidas:
+            aliases_buscados |= _resolver_aliases_jugador(p.get("meta") or {})
+            for item in p.get("eventos") or []:
+                ev = item.get("ev") if isinstance(item, dict) else None
+                if not isinstance(ev, dict) or ev.get("EventName") != "ChampionKill":
+                    continue
+                total_kills_archivo += 1
+                v_sec = float(item.get("epoch") or 0) - vod_start
+                if 0 <= v_sec <= duracion_total:
+                    kills_en_ventana += 1
+                    kn = str(ev.get("KillerName") or "").strip()
+                    if kn and kn not in asesinos_muestra and len(asesinos_muestra) < 5:
+                        asesinos_muestra.append(kn)
+        if not aliases_buscados:
+            print("⚠️ Diagnóstico: el registro .jsonl no tiene identificado tu Riot ID y tampoco está configurado en config.json.")
+        elif total_kills_archivo > 0 and kills_en_ventana == 0:
+            print(f"⚠️ Diagnóstico: hay {total_kills_archivo} kill(s) en el .jsonl, pero todas quedaron fuera de la ventana del VOD (desfasaje de hora/nombre de archivo OBS).")
+        elif kills_en_ventana > 0:
+            print(f"⚠️ Diagnóstico: hubo {kills_en_ventana} kill(s) dentro del VOD (asesinos: {', '.join(asesinos_muestra)}), pero ninguna coincidió con tu usuario ({', '.join(sorted(aliases_buscados))}).")
         return [], srt_path
 
     # Se agrupa por archivo .jsonl (= una partida) para que cada corte conserve su game_id.

@@ -263,18 +263,27 @@ def test_trayectoria_caminando_sin_dano_real():
     fps = 15
     n = 60
     tiempos = [i / fps for i in range(n)]
-    # yo se desplaza hacia la derecha caminando; sin eventos de daño real.
+    # 1) Movimiento chico dentro de la banda muerta (<= 45 px): la ventana queda quieta.
+    yo_quieto = [864 + (i % 5) * 4 for i in range(n)]
+    frames_quieto = [{"t": tiempos[i], "barras": [], "dano": [], "salto": False,
+                      "yo_x": yo_quieto[i]} for i in range(n)]
+    x_quieto = calcular_trayectoria(frames_quieto, yo_quieto, [], [], fps)
+    assert len(x_quieto) == n
+    for v in x_quieto:
+        assert abs(v - X_REPOSO) < 5
+
+    # 2) Caminando más allá de la banda muerta (+118 px): la cámara acompaña suavemente a yo.
     yo_series = [864 + i * 2 for i in range(n)]
     frames_info = [{"t": tiempos[i], "barras": [], "dano": [], "salto": False,
                     "yo_x": yo_series[i]} for i in range(n)]
     x = calcular_trayectoria(frames_info, yo_series, [], [], fps)
     assert len(x) == n
-    # sin pelea real: la ventana se mantiene estable en el ancla (sin balanceo)
+    assert x[-1] > X_REPOSO + 40
     for v in x:
-        assert abs(v - X_REPOSO) < 5
-    # se mantiene estable: sin saltos bruscos entre cuadros consecutivos
+        assert 0 <= v <= MAX_IZQUIERDA
+    # sin saltos bruscos entre cuadros consecutivos
     for i in range(1, n):
-        assert abs(x[i] - x[i - 1]) < 5
+        assert abs(x[i] - x[i - 1]) <= 20
 
 
 def test_trayectoria_casteo_impacto_lejano():

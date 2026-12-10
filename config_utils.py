@@ -368,7 +368,8 @@ ZOOM_ACTIVO = os.environ.get("ZOOM_ACTIVO", "0") == "1"
 # Cámara dirigida (radar): encuadre móvil 820x972 siguiendo la acción. Se apaga con CAMARA_DIRIGIDA=0.
 CAMARA_DIRIGIDA = os.environ.get("CAMARA_DIRIGIDA", "1") == "1"
 # Subtítulos .ass quemados estilo Shorts/TikTok.
-SUBTITULOS_QUEMADOS = os.environ.get("SUBTITULOS_QUEMADOS", "1") == "1"
+RADAR_SEGUIR_DANO = os.environ.get("RADAR_SEGUIR_DANO", "1") == "1"
+SUBTITULOS_QUEMADOS = os.environ.get("SUBTITULOS_QUEMADOS", "0") == "1"
 SUBTITULOS_CORREGIR_IA = os.environ.get("SUBTITULOS_CORREGIR_IA", "1") == "1"
 ZOOM_VISION = os.environ.get("ZOOM_VISION", "1") == "1"
 ZOOM_VISION_CUADROS = int(os.environ.get("ZOOM_VISION_CUADROS", "9"))     # capturas de la tira
