@@ -730,57 +730,71 @@ def _http_json(url, headers, payload, timeout=12):
         raise RuntimeError(str(e))
 
 
+def _extraer_texto_gemini(data) -> str | None:
+    if not isinstance(data, dict):
+        return None
+    cands = data.get("candidates") or []
+    if cands:
+        parts = (cands[0].get("content") or {}).get("parts") or []
+        trozos = [
+            str(p.get("text"))
+            for p in parts
+            if isinstance(p, dict) and not p.get("thought") and p.get("text")
+        ]
+        if trozos:
+            return "".join(trozos)
+    if isinstance(data.get("text"), str) and data["text"]:
+        return data["text"]
+    return None
+
+
 def _gemini_call(api_key, prompt, user_text, timeout=20) -> str:
     """Llama a Gemini. Devuelve el texto generado. Lanza RuntimeError si falla."""
     global ultimo_error_ia
-    body = {
-        "contents": [
-            {"parts": [{"text": prompt + "\n\n" + user_text}]}
-        ],
+    gen_cfg = {
+        "maxOutputTokens": 2048,
+        "temperature": 0.7,
+        "thinking_config": {"thinking_budget": 0},
     }
     headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
     urls = [
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
     ]
-    vertex_url = "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.5-flash:generateContent"
+    vertex_url = "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent"
     last_err = ""
     tried_vertex = False
     for url in urls:
-        try:
-            data, _ = _http_json(url, headers, body, timeout=timeout)
-            # parsear respuesta
-            cands = data.get("candidates") or []
-            if cands:
-                parts = (cands[0].get("content") or {}).get("parts") or []
-                if parts and isinstance(parts[0], dict):
-                    txt = parts[0].get("text")
-                    if txt:
-                        return str(txt)
-            # fallback: text field
-            if isinstance(data.get("text"), str):
-                return data["text"]
-            raise RuntimeError("Respuesta sin texto")
-        except RuntimeError as e:
-            last_err = str(e)
-            # si 401/403, probar Vertex Express una vez
-            if ("401" in last_err or "403" in last_err) and not tried_vertex:
-                tried_vertex = True
-                try:
-                    data, _ = _http_json(vertex_url, headers, body, timeout=timeout)
-                    cands = data.get("candidates") or []
-                    if cands:
-                        parts = (cands[0].get("content") or {}).get("parts") or []
-                        if parts and isinstance(parts[0], dict):
-                            txt = parts[0].get("text")
-                            if txt:
-                                return str(txt)
-                    if isinstance(data.get("text"), str):
-                        return data["text"]
-                    raise RuntimeError("Respuesta sin texto")
-                except RuntimeError as e2:
-                    last_err = str(e2)
-            continue
+        for usar_thinking in (True, False):
+            cfg_act = dict(gen_cfg) if usar_thinking else {k: v for k, v in gen_cfg.items() if k != "thinking_config"}
+            body = {
+                "contents": [
+                    {"parts": [{"text": prompt + "\n\n" + user_text}]}
+                ],
+                "generationConfig": cfg_act,
+            }
+            try:
+                data, _ = _http_json(url, headers, body, timeout=timeout)
+                txt = _extraer_texto_gemini(data)
+                if txt:
+                    return txt
+                raise RuntimeError("Respuesta sin texto")
+            except RuntimeError as e:
+                last_err = str(e)
+                if usar_thinking and ("400" in last_err or "thinking" in last_err.lower()):
+                    continue
+                # si 401/403, probar Vertex Express una vez
+                if ("401" in last_err or "403" in last_err) and not tried_vertex:
+                    tried_vertex = True
+                    try:
+                        data, _ = _http_json(vertex_url, headers, body, timeout=timeout)
+                        txt = _extraer_texto_gemini(data)
+                        if txt:
+                            return txt
+                        raise RuntimeError("Respuesta sin texto")
+                    except RuntimeError as e2:
+                        last_err = str(e2)
+                break
     raise RuntimeError(last_err or "Gemini sin respuesta")
 
 
@@ -793,7 +807,7 @@ def _openai_call(base, model, api_key, prompt, user_text, timeout=12) -> str:
             {"role": "user", "content": user_text},
         ],
         "temperature": 0.7,
-        "max_tokens": 500,
+        "max_tokens": 1024,
     }
     headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
     data, _ = _http_json(url, headers, payload, timeout=timeout)
@@ -874,7 +888,7 @@ def _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases) -> tuple:
         "Eres editor de clips de League of Legends para audiencia LATAM. "
         "Devuelve SOLO un JSON válido: un array de 3 objetos con claves "
         "enfoque, titulo_yt (gancho/título corto, directo y distinto, máx 65 chars). "
-        "Los enfoques exactos: \"Curiosidad / Pregunta\", \"Tryhard / Mecánica\", \"Humor / Reacción\". "
+        "Los enfoques exactos: \"Curiosidad / Pregunta\", \"Tryhard / Jugada\", \"Humor / Reacción\". "
         "Genera 3 ganchos/títulos cortos, directos y distintos entre sí (máximo 65 caracteres) "
         "basados en el campeón, el evento del nombre de archivo (ej. Solokill, Exterminio_ACE, Double_Kill) "
         "y la transcripción/contexto del clip. "

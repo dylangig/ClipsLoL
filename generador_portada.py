@@ -183,17 +183,22 @@ def crear_grilla(frames, thumb_size=(320, 180)):
 
 
 def _llamar_gemini_vision(grid_img, config=None):
+    """Consulta Gemini Vision vía REST (:generateContent) sin depender del paquete deprecado google.generativeai."""
+    import base64
+    import io
+    import urllib.request
+
     key = _gemini_key(config)
     if not key or Image is None:
         return None
+
     try:
-        import google.generativeai as genai
+        buf = io.BytesIO()
+        grid_img.convert("RGB").save(buf, format="JPEG", quality=80)
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
     except Exception:
         return None
-    try:
-        genai.configure(api_key=key)
-    except Exception:
-        return None
+
     modelos = []
     if isinstance(config, dict):
         ms = config.get("gemini_models")
@@ -202,21 +207,48 @@ def _llamar_gemini_vision(grid_img, config=None):
     env_models = os.environ.get("GEMINI_MODELS", "")
     if env_models:
         modelos.extend([m.strip() for m in env_models.split(",") if m.strip()])
-    if not modelos:
-        modelos = ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-1.5-flash-latest"]
+    for default_m in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+        if default_m not in modelos:
+            modelos.append(default_m)
+
     prompt = (
         "Responde únicamente con el número (1 a 6) del frame con mayor claridad visual, "
         "silueta de campeón reconocible y menor saturación de explosiones/partículas."
     )
+    headers = {
+        "Content-Type": "application/json",
+        "x-goog-api-key": key,
+        "User-Agent": "ClipsLoL-Portada/1.0",
+    }
+    parts = [
+        {"text": prompt},
+        {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
+    ]
     for modelo in modelos:
-        try:
-            m = genai.GenerativeModel(modelo)
-            resp = m.generate_content([prompt, grid_img])
-            txt = getattr(resp, "text", None)
-            if txt:
-                return txt
-        except Exception:
-            continue
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent"
+        for usar_thinking in (True, False):
+            gen_cfg = {"temperature": 0.1, "maxOutputTokens": 128}
+            if usar_thinking and "flash" in modelo.lower() and "1.5" not in modelo and "2.0" not in modelo:
+                gen_cfg["thinking_config"] = {"thinking_budget": 0}
+            elif usar_thinking:
+                continue
+            payload = json.dumps({"contents": [{"parts": parts}], "generationConfig": gen_cfg}).encode("utf-8")
+            req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=20) as resp:
+                    data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                cands = data.get("candidates") or []
+                if cands:
+                    c_parts = (cands[0].get("content") or {}).get("parts") or []
+                    trozos = [
+                        str(p.get("text"))
+                        for p in c_parts
+                        if isinstance(p, dict) and not p.get("thought") and p.get("text")
+                    ]
+                    if trozos:
+                        return "".join(trozos)
+            except Exception:
+                continue
     return None
 
 

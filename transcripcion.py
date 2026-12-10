@@ -303,18 +303,45 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path) -> Path | None:
 
     print(f"🎙️ Transcribiendo audio con faster-whisper '{WHISPER_MODEL_SIZE}' (CPU, esto puede tardar bastante)...")
     model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
-    segments, info = model.transcribe(str(video_path), beam_size=5, language=WHISPER_LANGUAGE, vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT)
-    duracion_total = float(getattr(info, "duration", 0) or 0)
-
-    with open(srt_path, "w", encoding="utf-8") as f:
-        for i, segment in enumerate(segments, start=1):
-            f.write(
-                f"{i}\n"
-                f"{formato_tiempo_srt(segment.start)} --> {formato_tiempo_srt(segment.end)}\n"
-                f"{segment.text.strip()}\n\n"
+    wav_fallback: Path | None = None
+    try:
+        try:
+            segments, info = model.transcribe(
+                str(video_path), beam_size=5, language=WHISPER_LANGUAGE,
+                vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT,
             )
-            if i % 10 == 0:
-                print(f"   ⏳ {formato_tiempo(segment.start)} / {formato_tiempo(duracion_total)}   ", end="\r")
+        except (IndexError, ValueError, RuntimeError) as exc_dec:
+            # Fallback ante contenedores raros o sin pista compatible con PyAV (ej. 'tuple index out of range').
+            wav_fallback = video_path.with_suffix(".fw_tmp.wav")
+            res_wav = subprocess.run(
+                [str(FFMPEG_PATH or "ffmpeg"), "-y", "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000",
+                 "-c:a", "pcm_s16le", "-loglevel", "error", str(wav_fallback)],
+                capture_output=True,
+                creationflags=SUBPROCESS_CREATIONFLAGS,
+            )
+            if res_wav.returncode != 0 or not wav_fallback.exists() or wav_fallback.stat().st_size < 100:
+                raise RuntimeError(f"El video no tiene pista de audio válida ({exc_dec})") from exc_dec
+            segments, info = model.transcribe(
+                str(wav_fallback), beam_size=5, language=WHISPER_LANGUAGE,
+                vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT,
+            )
+        duracion_total = float(getattr(info, "duration", 0) or 0)
+
+        with open(srt_path, "w", encoding="utf-8") as f:
+            for i, segment in enumerate(segments, start=1):
+                f.write(
+                    f"{i}\n"
+                    f"{formato_tiempo_srt(segment.start)} --> {formato_tiempo_srt(segment.end)}\n"
+                    f"{segment.text.strip()}\n\n"
+                )
+                if i % 10 == 0:
+                    print(f"   ⏳ {formato_tiempo(segment.start)} / {formato_tiempo(duracion_total)}   ", end="\r")
+    finally:
+        if wav_fallback is not None and wav_fallback.exists():
+            try:
+                wav_fallback.unlink()
+            except OSError:
+                pass
 
     if not srt_path.exists() or srt_path.stat().st_size == 0:
         raise RuntimeError("faster-whisper no generó un .srt válido.")
@@ -446,17 +473,50 @@ def leer_srt_texto(srt_path: Path) -> str:
 
 def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]]) -> Path | None:
     """Transcribe SOLO las ventanas de los clips (no las 8 horas) y devuelve un .srt 'ralo' con tiempos del VOD.
+    Usa whisper.cpp si está disponible y cae automáticamente a faster-whisper ('small' en CPU) si no lo está.
     Se guarda en <vod>.ventanas/ventanas.srt para que no se confunda con una transcripción completa."""
-    modelo = WHISPER_CPP_MODEL
-    if not WHISPER_CPP_CLI.exists() or not modelo.exists():
-        print("ℹ️ whisper.cpp no está disponible: los clips saldrán sin subtítulos ni diálogo para los títulos.")
+    if not ventanas:
         return None
+
+    modelo_cpp = WHISPER_CPP_MODEL if WHISPER_CPP_MODEL.exists() else WHISPER_CPP_MODEL_FALLBACK
+    usar_cpp = bool(WHISPER_CPP_CLI.exists() and modelo_cpp.exists())
+    fw_model = None
+    usar_vad = False
+
+    if not usar_cpp:
+        try:
+            import av as _av
+            if not getattr(_av, "_open_patched", False):
+                _orig_av_open = _av.open
+                def _av_open_compat(*args, **kwargs):
+                    kwargs.pop("metadata_errors", None)
+                    return _orig_av_open(*args, **kwargs)
+                _av.open = _av_open_compat
+                _av._open_patched = True
+                try:
+                    import faster_whisper.audio as _fw_audio
+                    _fw_audio.av.open = _av_open_compat
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            from faster_whisper import WhisperModel
+            usar_vad = _vad_disponible()
+            if not usar_vad:
+                print("⚠️ No se encontró silero_vad_v6.onnx; desactivando vad_filter en ventanas.")
+            fw_model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
+        except Exception as e:
+            print(f"ℹ️ whisper.cpp y faster-whisper no están disponibles ({e}): los clips saldrán sin diálogo para los títulos.")
+            return None
+
     carpeta = video_path.with_suffix(".ventanas")
     carpeta.mkdir(exist_ok=True)
     partes: list[tuple[Path, float]] = []
     total_s = sum(max(0.0, f - i) for i, f in ventanas)
+    etiqueta_backend = f"whisper.cpp ({modelo_cpp.name})" if usar_cpp else f"faster-whisper '{WHISPER_MODEL_SIZE}' (CPU)"
     print(f"🎙️ Transcribiendo solo {len(ventanas)} ventana(s) de clip ({_fmt_dur(total_s)} de audio) "
-          f"en vez del VOD completo...")
+          f"con {etiqueta_backend}...")
     for n, (ini, fin) in enumerate(ventanas, start=1):
         base = str(carpeta / f"v_{int(ini):06d}_{int(fin):06d}")
         srt_v = Path(base + ".srt")
@@ -469,7 +529,22 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]]) 
                     check=True,
                     creationflags=SUBPROCESS_CREATIONFLAGS,
                 )
-                _whispercpp_correr(wav, base, modelo, prefijo=f" [ventana {n}/{len(ventanas)}]")
+                if usar_cpp:
+                    _whispercpp_correr(wav, base, modelo_cpp, prefijo=f" [ventana {n}/{len(ventanas)}]")
+                else:
+                    print(f"   ⏳ Transcripción [ventana {n}/{len(ventanas)}]...", end="\r")
+                    segments, _info = fw_model.transcribe(
+                        str(wav), beam_size=5, language=WHISPER_LANGUAGE,
+                        vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT,
+                    )
+                    bloques_v = []
+                    for idx_s, seg in enumerate(segments, start=1):
+                        texto_s = (seg.text or "").strip()
+                        if texto_s:
+                            bloques_v.append(
+                                f"{idx_s}\n{formato_tiempo_srt(seg.start)} --> {formato_tiempo_srt(seg.end)}\n{texto_s}"
+                            )
+                    srt_v.write_text("\n\n".join(bloques_v) + ("\n" if bloques_v else ""), encoding="utf-8")
             except Exception as e:
                 print(f"\n⚠️ No se pudo transcribir la ventana {n}/{len(ventanas)} ({e}).")
                 continue
@@ -479,7 +554,8 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]]) 
                         wav.unlink()
                     except OSError:
                         pass
-        partes.append((srt_v, float(ini)))
+        if srt_v.exists():
+            partes.append((srt_v, float(ini)))
     print()
     if not partes:
         return None

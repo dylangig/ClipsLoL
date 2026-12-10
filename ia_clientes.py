@@ -39,6 +39,10 @@ def _construir_catalogo_ia() -> dict:
     rpm/tpm = por minuto | rpd/tpd = por día | max_out = tope de tokens de salida por llamada |
     max_imgs = imágenes por llamada | compartida = el cupo vale para todos los modelos del proveedor.
     0 = sin límite. Se pueden pisar con variables de entorno: LIMITE_<PROVEEDOR>_<CAMPO> (ej. LIMITE_GROQ_TPD=100000)."""
+    cf_account = _leer_clave_proveedor("cloudflare_account", "CLOUDFLARE_ACCOUNT_ID")
+    cf_token = _leer_clave_proveedor("cloudflare_token", "CLOUDFLARE_API_TOKEN")
+    gemini_key = _leer_clave_proveedor("gemini", "GEMINI_API_KEY") or GEMINI_API_KEY
+    cohere_key = _leer_clave_proveedor("cohere", "COHERE_KEY_1", "COHERE_API_KEY") or (COHERE_KEYS[0] if COHERE_KEYS else "")
     return {
         "mistral": {
             "name": "mistral",
@@ -83,10 +87,9 @@ def _construir_catalogo_ia() -> dict:
         },
         "cloudflare": {
             "name": "cloudflare",
-            "base_url": f"https://api.cloudflare.com/client/v4/accounts/{os.environ.get('CLOUDFLARE_ACCOUNT_ID', '')}/ai/v1",
+            "base_url": f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/v1",
             # Hace falta el Account ID y un API Token con permiso de Workers AI.
-            "key": (os.environ.get("CLOUDFLARE_API_TOKEN", "")
-                    if os.environ.get("CLOUDFLARE_ACCOUNT_ID") else ""),
+            "key": (cf_token if cf_account else ""),
             "models": _lista_env("CLOUDFLARE_MODELS",
                                  "@cf/meta/llama-4-scout-17b-16e-instruct,@cf/openai/gpt-oss-120b,"
                                  "@cf/meta/llama-3.3-70b-instruct-fp8-fast"),
@@ -117,7 +120,7 @@ def _construir_catalogo_ia() -> dict:
         "gemini": {
             "name": "gemini",
             "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-            "key": GEMINI_API_KEY,
+            "key": gemini_key,
             "models": GEMINI_MODELS,
             "vision_models": GEMINI_MODELS,
             # El plan gratis de Gemini permite pocos pedidos por día en modelos pro; Flash soporta cupo mayor.
@@ -130,7 +133,7 @@ def _construir_catalogo_ia() -> dict:
         "cohere": {
             "name": "cohere",
             "base_url": None,
-            "key": COHERE_KEYS[0] if COHERE_KEYS else "",
+            "key": cohere_key,
             "models": [COHERE_MODEL],
             "vision_models": [],
             "limits": {},
@@ -148,7 +151,7 @@ def _construir_proveedores_llm() -> tuple[list[dict], list[dict]]:
             if not p or not p.get(campo):
                 continue
             key_actual = p["key"]
-            if not key_actual and n != "local":
+            if not key_actual and n not in ("local", "cloudflare"):
                 key_actual = _leer_clave_proveedor(n, f"{n.upper()}_API_KEY")
             if not key_actual:
                 continue
@@ -463,10 +466,11 @@ def _llm_espera_429(e: urllib.error.HTTPError, cuerpo: str) -> float | None:
     return float(m.group(1)) if m else None
 
 
-def _llm_cohere(prompt: str, temperature: float, timeout: float) -> str | None:
+def _llm_cohere(prompt: str, temperature: float, timeout: float, api_key: str = "") -> str | None:
     if cohere is None:
         return None
-    for key in COHERE_KEYS:
+    claves = list(dict.fromkeys(k for k in ([api_key, _leer_clave_proveedor("cohere", "COHERE_KEY_1", "COHERE_API_KEY")] + list(COHERE_KEYS)) if k))
+    for key in claves:
         if not key:
             continue
         try:
@@ -513,7 +517,7 @@ def _llm_chat(contenido, temperature: float = 0.2, max_tokens: int | None = None
             if n_imgs or not isinstance(contenido, str) or fuente in excluir:
                 continue
             t0 = time.time()
-            texto = _llm_cohere(contenido, temperature, timeout)
+            texto = _llm_cohere(contenido, temperature, timeout, api_key=prov.get("key", ""))
             if texto:
                 print(f"🤖 {etiqueta} → {fuente} ({time.time() - t0:.1f}s)")
                 return texto, fuente
@@ -688,7 +692,8 @@ def _crear_imagen_prueba() -> Path | None:
 
 def probar_proveedores_ia(vision: bool = False) -> int:
     """python main.py --probar-ia  /  python main.py --probar-vision -> una llamada mínima por modelo."""
-    proveedores = VISION_PROVIDERS if vision else LLM_PROVIDERS
+    llm_dyn, vis_dyn = _construir_proveedores_llm()
+    proveedores = (vis_dyn or VISION_PROVIDERS) if vision else (llm_dyn or LLM_PROVIDERS)
     print(f"🧪 Probando proveedores de IA ({'visión' if vision else 'texto'}): una llamada mínima por modelo...\n")
     if not proveedores:
         print("❌ No hay ninguna key configurada para este modo. Revisá tu archivo .env.")
@@ -712,7 +717,7 @@ def probar_proveedores_ia(vision: bool = False) -> int:
         for prov in proveedores:
             if prov["name"] == "cohere":
                 t0 = time.time()
-                texto = _llm_cohere(contenido, 0.0, 30.0)
+                texto = _llm_cohere(contenido, 0.0, 30.0, api_key=prov.get("key", ""))
                 if texto:
                     print(f"✅ cohere/{COHERE_MODEL} ({time.time() - t0:.1f}s): {texto.strip()[:60]!r}")
                     funcionan += 1
@@ -984,11 +989,12 @@ def refinar_ventana_teamfight_gemini(video_path: Path, corte: dict, duracion_tot
     contenido = [_parte_texto(prompt), _parte_imagen(grilla)]
 
     respuesta = None
-    for modelo in (prov.get("vision_models") or GEMINI_MODELS):
+    modelos_vis = list(dict.fromkeys(list(prov.get("vision_models") or GEMINI_MODELS) + ["gemini-2.5-flash"]))
+    for modelo in modelos_vis:
         if _llm_bloqueado(("gemini",)) or _llm_bloqueado(("gemini", modelo)):
             continue
         try:
-            texto, _motivo, tok = _llm_http_chat(prov, modelo, contenido, 0.1, 400, 45.0)
+            texto, _motivo, tok = _llm_http_chat(prov, modelo, contenido, 0.1, 2048, 45.0, thinking_budget=0)
             if texto and texto.strip():
                 _registrar_uso(prov, modelo, tok or 1800)
                 datos = extraer_json(texto)

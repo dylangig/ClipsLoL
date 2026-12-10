@@ -90,7 +90,7 @@ TOKEN_YOUTUBE = BASE_DIR / "token_youtube.json"
 PERFIL_TIKTOK = BASE_DIR / "perfil_tiktok"
 
 YT_MAX_DIARIO = int(os.environ.get("YT_MAX_DIARIO", "2"))
-SUBTITULOS_QUEMADOS = os.environ.get("SUBTITULOS_QUEMADOS", "1") == "1"
+SUBTITULOS_QUEMADOS = os.environ.get("SUBTITULOS_QUEMADOS", "0") == "1"
 HASHTAGS_YOUTUBE = os.environ.get(
     "HASHTAGS_YOUTUBE",
     "#leagueoflegends #lol #toplane #lolclips #shorts",
@@ -4436,7 +4436,7 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                                 _guardar_registro(registro)
 
                 # Archivar en Clips_Publicados (tras eliminar .upload.mp4 en finally)
-                if not solo_youtube and (not dry_run and _mover_al_publicar()):
+                if (not dry_run and _mover_al_publicar()):
                     plataformas_objetivo = "youtube" if solo_youtube else ("tiktok" if solo_tiktok else "ambas")
                     estado_clip = registro.get("clips", {}).get(clave, {})
                     try:

@@ -463,7 +463,6 @@ CONFIG_DEFECTO = {
     "max_publicaciones_dia": 2,
     "quemar_gancho_video": True,
     "quemar_cta_cierre": True,
-    "modo_margen_manual": True,
     "ab_layout": "off",
     "separacion_minima": 25.0,
     "modo_analisis": "candidatos",
@@ -5260,10 +5259,10 @@ def main(page: ft.Page) -> None:
                         _e.pop("mensaje", None)
                         cambiados = True
             if not cambiados:
-                log("ℹNo hay clips en error.")
+                log("ℹ️ No hay clips en error.")
                 return
             path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-            log("Clips en error marcan pendiente de nuevo.")
+            log("Clips en error marcados como pendientes de nuevo.")
             cargar_cola()
             try:
                 page.update()
@@ -7894,7 +7893,7 @@ def main(page: ft.Page) -> None:
                             ft.Row(
                                 [
                                     ft.Column([ft.Text("Fuente 16:9", size=12, color=MUTED), layer_selector, canvas_gd, ft.Row([btn_cargar, btn_reset], spacing=8)], spacing=8),
-                                    ft.Column([ft.Text("Salida 9:16", size=12, color=MUTED), right_img, btn_render, btn_aplicar], spacing=8),
+                                    ft.Column([ft.Text("Salida 9:16", size=12, color=MUTED), right_img, ft.Row([btn_render, btn_aplicar], spacing=8)], spacing=8),
                                 ],
                                 spacing=20,
                             ),
@@ -8113,7 +8112,7 @@ def main(page: ft.Page) -> None:
             btn_descargar_update.visible = False
         else:
             upd_texto_estado.value = f"Versión instalada: v{_ver_actual} (estás al día)"
-            upd_texto_estado.color = SUCCESS
+            upd_texto_estado.color = GREEN
             btn_descargar_update.visible = False
         try:
             page.update()
@@ -8182,7 +8181,7 @@ def main(page: ft.Page) -> None:
                 btn_descargar_update.disabled = False
                 upd_progreso.visible = False
                 upd_texto_estado.value = f"Error al actualizar: {exc}"
-                upd_texto_estado.color = DANGER
+                upd_texto_estado.color = RED
                 try:
                     page.update()
                 except Exception:

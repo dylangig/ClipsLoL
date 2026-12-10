@@ -37,13 +37,14 @@ def actualizar_app_version(tag: str) -> str:
     if n and nuevo_texto != texto:
         UPDATER_PATH.write_text(nuevo_texto, encoding="utf-8")
         print(f"[publicar_release] APP_VERSION actualizado a {version}")
+        print("[publicar_release] AVISO: recordá recompilar ClipsLoL.spec antes de publicar si cambió APP_VERSION.")
     return version
 
 
 def obtener_repo() -> str:
     texto = UPDATER_PATH.read_text(encoding="utf-8")
     m = re.search(r'^GITHUB_REPO\s*=\s*"([^"]*)"', texto, flags=re.MULTILINE)
-    return (m.group(1) if m else "dylangig/ClipsLoLL").strip("/")
+    return (m.group(1) if m else "dylangig/ClipsLoL").strip("/")
 
 
 def regenerar_paquete() -> Path:

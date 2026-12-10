@@ -965,11 +965,11 @@ def _fallback_opciones(contexto_usuario: str, campeon: str, cantidad: int) -> li
     if champ:
         plantillas.extend([
             f"Ese {champ} está en otro nivel.",
-            f"¿Cómo zafó ese {champ}?",
+            f"Imposible zafar así con {champ}.",
             f"El {champ} que todos queremos.",
             f"No respetaron al {champ}.",
         ])
-    
+
     if "gank" in ctx or "2v1" in ctx or "1v2" in ctx:
         plantillas.extend([
             "Le quisieron hacer el gank.",
@@ -982,7 +982,7 @@ def _fallback_opciones(contexto_usuario: str, campeon: str, cantidad: int) -> li
             "El fail que dolió ver.",
             "No salió como esperaba.",
             "Un error y a la base.",
-            "¿Qué quiso hacer ahí?",
+            "Nadie entendió ese flash.",
         ])
     elif "outplay" in ctx or "skill" in ctx:
         plantillas.extend([
@@ -991,14 +991,14 @@ def _fallback_opciones(contexto_usuario: str, campeon: str, cantidad: int) -> li
             "El outplay que nadie vio.",
             "Le rompió la cintura.",
         ])
-    
-    # Base genérica si faltan
+
+    # Base genérica si faltan (siempre <= 34 chars y válidas para overlay)
     plantillas.extend([
-        "¿Skill o suerte? Votá abajo",
-        "1vs3 y no tilteé. ¿Vos zafabas?",
-        "Del 1 al 10, qué tan sucia fue.",
-        "Esperá el final, no lo vio venir.",
-        "Fue mérito mío o trolearon los 3.",
+        "Nadie se esperaba ese final.",
+        "1vs3 sin despeinarse.",
+        "Lo borró en un segundo.",
+        "Esperá el final, tremendo.",
+        "Puro timing al límite.",
     ])
 
     random.shuffle(plantillas)
@@ -1087,7 +1087,7 @@ Referencia de ESTILO (no copiar literalmente):
 - "Parecía imposible, pero mirá el final"
 
 Reglas:
-- Generá ganchos de máximo 45 caracteres orientados a curiosidad o debate rápido en español LATAM.
+- Generá ganchos de máximo 34 caracteres terminados en punto o exclamación (sin signos de pregunta) en español LATAM.
 - No uses invitaciones a responder (Opiná, Contame, Votá, Comentá, Decime, abajo) dentro del gancho.
 - Sin hashtags, sin comillas y sin emojis Unicode (el texto se quema sobre el video). 
 - Devolvé exactamente {cantidad} opciones nuevas y distintas, una por línea, sin numeración.

@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 from pathlib import Path
@@ -76,7 +77,7 @@ def _verificar_via_web_redirect(repo_final: str, timeout: int, resultado: dict) 
     if not m:
         return resultado
 
-    tag = urllib.request.unquote(m.group(1)).strip()
+    tag = urllib.parse.unquote(m.group(1)).strip()
     version_nueva = tag.lstrip("vV") or APP_VERSION
     url_zip = f"https://github.com/{repo_final}/releases/download/{tag}/ClipsLoL_Tester.zip"
     disponible = parsear_version(version_nueva) > parsear_version(APP_VERSION)
