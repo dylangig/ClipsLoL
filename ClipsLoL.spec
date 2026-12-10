@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from PyInstaller.utils.hooks import collect_data_files
 import flet_video
 
 
@@ -9,7 +10,7 @@ a = Analysis(
     ['gui.py'],
     pathex=[],
     binaries=[],
-    datas=[(str(Path(flet_video.__file__).resolve().parent), 'flet_video'), ('assets/logos', 'assets/logos'), ('assets/logos', 'fuente/assets/logos')],
+    datas=[(str(Path(flet_video.__file__).resolve().parent), 'flet_video'), ('assets/logos', 'assets/logos'), ('assets/logos', 'fuente/assets/logos')] + collect_data_files('faster_whisper'),
     hiddenimports=['generador_copy', 'generador_portada', 'publicador', 'titulos_ia', 'ia_clientes', 'detector_jugadas', 'render_graficos', 'config_utils', 'transcripcion', 'lol_logger', 'radar_camara', 'subtitulos_ass'],
     hookspath=[],
     hooksconfig={},

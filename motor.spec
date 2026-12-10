@@ -10,7 +10,7 @@ a = Analysis(
     ['main.py'],
     pathex=[],
     binaries=playwright_binaries,
-    datas=playwright_datas + tzdata_datas + [('assets/logos', 'assets/logos'), ('assets/logos', 'fuente/assets/logos')],
+    datas=playwright_datas + tzdata_datas + collect_data_files('faster_whisper') + [('assets/logos', 'assets/logos'), ('assets/logos', 'fuente/assets/logos')],
     hiddenimports=[
         'publicador',
         'generador_copy',

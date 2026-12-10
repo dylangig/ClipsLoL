@@ -357,6 +357,10 @@ def main() -> None:
     app_dir = proyecto / "App"
     salida = proyecto / "ClipsLoL_Tester.zip"
     resultado = construir_paquete_tester(app_dir, salida)
+    vad_asset = "ClipsLoL/_internal/faster_whisper/assets/silero_vad_v6.onnx"
+    with zipfile.ZipFile(resultado, "r") as zf:
+        if vad_asset not in zf.namelist():
+            raise RuntimeError(f"Falta el asset requerido en el paquete tester: {vad_asset}")
     print(f"Paquete creado: {resultado}")
 
 

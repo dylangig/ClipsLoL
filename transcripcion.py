@@ -256,6 +256,22 @@ def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | Non
     return srt_path
 
 
+def _vad_disponible() -> bool:
+    """Verifica si silero_vad_v6.onnx existe en faster_whisper o en _MEIPASS."""
+    candidatos: list[Path] = []
+    try:
+        from faster_whisper.utils import get_assets_path
+        assets_dir = get_assets_path()
+        if assets_dir:
+            candidatos.append(Path(assets_dir) / "silero_vad_v6.onnx")
+    except Exception:
+        pass
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        candidatos.append(Path(meipass) / "faster_whisper" / "assets" / "silero_vad_v6.onnx")
+    return any(p.is_file() for p in candidatos)
+
+
 def _transcribir_fasterwhisper(video_path: Path, srt_path: Path) -> Path | None:
     """Transcribe con faster-whisper en CPU (fallback). Devuelve None si no es posible."""
     # Compatibilidad: este build de PyAV no acepta metadata_errors en av.open.
@@ -281,9 +297,13 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path) -> Path | None:
         print("⚠️ faster-whisper no está instalado (pip install faster-whisper).")
         return None
 
+    usar_vad = _vad_disponible()
+    if not usar_vad:
+        print("⚠️ No se encontró silero_vad_v6.onnx; desactivando vad_filter para evitar fallo ONNX.")
+
     print(f"🎙️ Transcribiendo audio con faster-whisper '{WHISPER_MODEL_SIZE}' (CPU, esto puede tardar bastante)...")
     model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
-    segments, info = model.transcribe(str(video_path), beam_size=5, language=WHISPER_LANGUAGE, vad_filter=True, initial_prompt=WHISPER_INITIAL_PROMPT)
+    segments, info = model.transcribe(str(video_path), beam_size=5, language=WHISPER_LANGUAGE, vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT)
     duracion_total = float(getattr(info, "duration", 0) or 0)
 
     with open(srt_path, "w", encoding="utf-8") as f:
