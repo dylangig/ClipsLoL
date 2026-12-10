@@ -48,6 +48,48 @@ def parsear_version(version_str: str) -> tuple[int, ...]:
     return tuple(int(p) for p in partes)
 
 
+def _verificar_via_web_redirect(repo_final: str, timeout: int, resultado: dict) -> dict:
+    """Fallback sin API: sigue la redirección de /releases/latest en github.com."""
+    web_url = f"https://github.com/{repo_final}/releases/latest"
+    req = urllib.request.Request(
+        web_url,
+        headers={"User-Agent": "ClipsLoL-Updater"},
+        method="HEAD",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            final_url = str(resp.geturl() or "")
+    except urllib.error.HTTPError as exc:
+        if exc.code == 405:
+            req_get = urllib.request.Request(
+                web_url,
+                headers={"User-Agent": "ClipsLoL-Updater"},
+            )
+            with urllib.request.urlopen(req_get, timeout=timeout) as resp:
+                final_url = str(resp.geturl() or "")
+        elif exc.code == 404:
+            return resultado
+        else:
+            raise
+
+    m = re.search(r"/releases/tag/([^/?#]+)", final_url)
+    if not m:
+        return resultado
+
+    tag = urllib.request.unquote(m.group(1)).strip()
+    version_nueva = tag.lstrip("vV") or APP_VERSION
+    url_zip = f"https://github.com/{repo_final}/releases/download/{tag}/ClipsLoL_Tester.zip"
+    disponible = parsear_version(version_nueva) > parsear_version(APP_VERSION)
+    resultado.update(
+        {
+            "disponible": disponible,
+            "version_nueva": version_nueva,
+            "url_zip": url_zip,
+        }
+    )
+    return resultado
+
+
 def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
     """Consulta GitHub Releases y compara la última versión con APP_VERSION."""
     repo_final = _normalizar_repo(repo or _leer_repo_desde_config())
@@ -64,7 +106,7 @@ def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
             url,
             headers={
                 "Accept": "application/vnd.github+json",
-                "User-Agent": f"ClipsLoL-Updater/{APP_VERSION}",
+                "User-Agent": "ClipsLoL-Updater",
             },
         )
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -91,6 +133,13 @@ def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
                 "notas": notas,
             }
         )
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
+        if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
+            return resultado
+        try:
+            return _verificar_via_web_redirect(repo_final, timeout, resultado)
+        except Exception as fallback_exc:
+            resultado["error"] = str(fallback_exc)
     except Exception as exc:
         resultado["error"] = str(exc)
     return resultado
