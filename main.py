@@ -1337,9 +1337,9 @@ def procesar_vod(entry: dict) -> list:
                        'ultimo_evento_key'):
             if _clave in corte and corte.get(_clave) is not None:
                 corte_final[_clave] = corte.get(_clave)
-        if VISION_ACTIVADA and (corte_final['fin'] - corte_final['inicio']) > 35.0 and not corte_final.get('refinado_vision'):
+        if VISION_ACTIVADA and not usar_corte_completo and not corte_final.get('refinado_vision'):
             try:
-                ia_clientes.refinar_ventana_teamfight_gemini(
+                ia_clientes.analizar_jugada_vision_unificada(
                     video_path, corte_final, duracion_total, config=_cfg_tope
                 )
             except Exception:
@@ -1416,7 +1416,8 @@ def procesar_vod(entry: dict) -> list:
                 if not cta_auto and _ti_mod is not None:
                     try:
                         cta_auto = _ti_mod.cta_por_evento(
-                            str(corte_final.get('tipo_evento') or titulo_clip)
+                            str(corte_final.get('tipo_evento') or titulo_clip),
+                            rotar=True,
                         )
                     except Exception:
                         cta_auto = ''

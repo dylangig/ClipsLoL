@@ -87,6 +87,10 @@ try:
     import render_graficos
 except Exception:
     render_graficos = None
+try:
+    import banco_estilo
+except Exception:
+    banco_estilo = None
 
 from config_utils import (
     BASE_DIR,
@@ -3001,7 +3005,10 @@ def main(page: ft.Page) -> None:
         "CTA de cierre (video)",
         hint_text="Texto que aparece al final del video (sin emojis)",
     )
+    gal_chips_overlay_lbl = ft.Text("Ideas de gancho:", size=11, color=MUTED, visible=False)
     gal_chips_overlay = ft.Row(wrap=True, spacing=6, run_spacing=6)
+    gal_chips_cta_lbl = ft.Text("Ideas de CTA:", size=11, color=MUTED, visible=False)
+    gal_chips_cta = ft.Row(wrap=True, spacing=6, run_spacing=6)
 
     # --- Vista previa overlay 9:16 en vivo (~170x300 px) ---
     _PREV916_W = 170
@@ -3129,7 +3136,7 @@ def main(page: ft.Page) -> None:
                     cta_res = v.strip()
                     break
         if not cta_res and isinstance(config, dict):
-            for k_cfg in ("cta_overlay", "cta_cierre", "cta_default", "cta", "cta_principal"):
+            for k_cfg in ("cta_overlay", "cta_cierre", "cta_default"):
                 v = config.get(k_cfg)
                 if isinstance(v, str) and v.strip():
                     cta_res = v.strip()
@@ -3143,6 +3150,8 @@ def main(page: ft.Page) -> None:
                 if isinstance(meta_d, dict):
                     ev_ref = str(meta_d.get("evento") or meta_d.get("titulo") or "")
                 try:
+                    cta_res = titulos_ia.cta_por_evento(ev_ref, rotar=True)
+                except TypeError:
                     cta_res = titulos_ia.cta_por_evento(ev_ref)
                 except Exception:
                     cta_res = ""
@@ -3261,10 +3270,21 @@ def main(page: ft.Page) -> None:
         except Exception:
             pass
 
+    def _aplicar_chip_a_cta_video(texto_chip: str) -> None:
+        limpio = (texto_chip or "").strip()
+        if titulos_ia is not None and limpio:
+            limpio = titulos_ia.sanitizar_texto_overlay_ti(limpio)
+        cta_edit_input.value = limpio
+        _actualizar_preview_overlay_916()
+        try:
+            page.update()
+        except Exception:
+            pass
+
     def _generar_ideas_edit_ui(e=None) -> None:
-        contexto = (gal_desc_input.value or "").strip()
-        if not contexto:
-            contexto = (gancho_edit_input.value or "").strip()
+        contexto_base = (gal_desc_input.value or "").strip()
+        if not contexto_base:
+            contexto_base = (gancho_edit_input.value or "").strip()
 
         btn_generar_ideas_edit.disabled = True
         btn_generar_ideas_edit.content = "Generando..."
@@ -3272,8 +3292,11 @@ def main(page: ft.Page) -> None:
 
         def worker():
             ideas = []
+            ideas_cta = []
             try:
                 campeon = ""
+                evento_meta = ""
+                ctx_meta = ""
                 try:
                     vp_sel = _resolver_video_editar_overlay()
                     if vp_sel is not None:
@@ -3282,18 +3305,24 @@ def main(page: ft.Page) -> None:
                             d = json.loads(jp.read_text(encoding="utf-8"))
                             if isinstance(d, dict):
                                 campeon = str(d.get("campeon") or d.get("champion") or "").strip()
+                                evento_meta = str(d.get("evento") or d.get("tipo_evento") or "").strip()
+                                ctx_meta = str(d.get("descripcion") or d.get("titulo") or "").strip()
                 except Exception:
                     campeon = ""
 
+                ctx_final = " | ".join(p for p in (contexto_base, ctx_meta) if p) or "clip de LoL"
                 if titulos_ia is not None:
                     ideas = titulos_ia.generar_ideas_gancho(
-                        contexto or "clip de LoL", campeon=campeon, cantidad=3
+                        ctx_final, campeon=campeon, cantidad=3
                     )
-                else:
-                    ideas = []
+                    if hasattr(titulos_ia, "generar_ideas_cta"):
+                        ideas_cta = titulos_ia.generar_ideas_cta(
+                            ctx_final, campeon=campeon, evento=evento_meta, cantidad=3
+                        )
             except Exception as ex:
                 log(f"[ERROR] Error ideas overlay: {ex}")
                 ideas = []
+                ideas_cta = []
             finally:
                 def ui():
                     try:
@@ -3309,8 +3338,27 @@ def main(page: ft.Page) -> None:
                                     ),
                                 )
                             )
+                        gal_chips_overlay_lbl.visible = bool(gal_chips_overlay.controls)
+
+                        gal_chips_cta.controls.clear()
+                        for cta_op in (ideas_cta or [])[:3]:
+                            gal_chips_cta.controls.append(
+                                ft.Button(
+                                    cta_op,
+                                    on_click=lambda ev, t=cta_op: _aplicar_chip_a_cta_video(t),
+                                    style=ft.ButtonStyle(
+                                        text_style=ft.TextStyle(size=12),
+                                        padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+                                    ),
+                                )
+                            )
+                        gal_chips_cta_lbl.visible = bool(gal_chips_cta.controls)
+
                         if ideas and not (gancho_edit_input.value or "").strip():
                             gancho_edit_input.value = ideas[0]
+                        cta_actual_low = (cta_edit_input.value or "").strip().lower()
+                        if ideas_cta and (not cta_actual_low or "lo peleabas o te ibas" in cta_actual_low):
+                            cta_edit_input.value = ideas_cta[0]
                         _actualizar_preview_overlay_916()
                     finally:
                         btn_generar_ideas_edit.disabled = False
@@ -3447,6 +3495,11 @@ def main(page: ft.Page) -> None:
                         meta_d["cta"] = cta_clean
                         meta_d["cta_overlay"] = cta_clean
                         jp.write_text(json.dumps(meta_d, indent=2, ensure_ascii=False), encoding="utf-8")
+                        if banco_estilo is not None:
+                            try:
+                                banco_estilo.registrar_ejemplo_usuario(gancho=gancho_clean, cta=cta_clean)
+                            except Exception:
+                                pass
                     except Exception as ex_meta:
                         log(f"[AVISO] No se pudo guardar metadata.json: {ex_meta}")
                     ok = True
@@ -3503,8 +3556,11 @@ def main(page: ft.Page) -> None:
                     [
                         clip_listo_dropdown,
                         gancho_edit_input,
-                        cta_edit_input,
+                        gal_chips_overlay_lbl,
                         gal_chips_overlay,
+                        cta_edit_input,
+                        gal_chips_cta_lbl,
+                        gal_chips_cta,
                         ft.Row([btn_generar_ideas_edit, btn_rerender_gancho], spacing=8),
                     ],
                     spacing=10,
@@ -3909,6 +3965,9 @@ def main(page: ft.Page) -> None:
         gal_desc_input.value = ""
         gal_chips.controls.clear()
         gal_chips_overlay.controls.clear()
+        gal_chips_overlay_lbl.visible = False
+        gal_chips_cta.controls.clear()
+        gal_chips_cta_lbl.visible = False
         try:
             if isinstance(meta_clip_d.get("ganchos"), list):
                 for op in [str(g).strip() for g in meta_clip_d["ganchos"] if str(g).strip()][:3]:

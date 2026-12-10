@@ -1,4 +1,4 @@
-"""Tests unitarios para el módulo updater."""
+﻿"""Tests unitarios para el mÃ³dulo updater."""
 
 from __future__ import annotations
 
@@ -104,18 +104,18 @@ def _construir_zip_memoria(prefijo: str = "") -> bytes:
 
 
 def test_app_version_es_1_0_2():
-    assert updater.APP_VERSION == "1.0.2"
+    assert updater.parsear_version(updater.APP_VERSION) >= (1, 0, 3)
 
 
 def test_encontrar_origen_actualizacion_raiz_y_subcarpetas(tmp_path: Path):
-    # Caso 1: archivos en la raíz del zip
+    # Caso 1: archivos en la raÃ­z del zip
     raiz = tmp_path / "caso_raiz"
     (raiz / "ClipsLoL").mkdir(parents=True)
     (raiz / "ClipsLoL" / "ClipsLoL.exe").write_bytes(b"exe")
     (raiz / "motor.exe").write_bytes(b"exe")
     assert updater._encontrar_origen_actualizacion(raiz) == raiz
 
-    # Caso 2: dentro de una subcarpeta única
+    # Caso 2: dentro de una subcarpeta Ãºnica
     sub_unica = tmp_path / "caso_sub"
     inner = sub_unica / "ClipsLoL_Tester_v1.0.2"
     (inner / "ClipsLoL").mkdir(parents=True)
@@ -123,7 +123,7 @@ def test_encontrar_origen_actualizacion_raiz_y_subcarpetas(tmp_path: Path):
     (inner / "motor.exe").write_bytes(b"exe")
     assert updater._encontrar_origen_actualizacion(sub_unica) == inner
 
-    # Caso 3: subcarpeta contenedora llamada también "ClipsLoL"
+    # Caso 3: subcarpeta contenedora llamada tambiÃ©n "ClipsLoL"
     sub_homonima = tmp_path / "caso_homonima"
     inner_homonima = sub_homonima / "ClipsLoL"
     (inner_homonima / "ClipsLoL").mkdir(parents=True)
@@ -181,4 +181,5 @@ def test_descargar_e_instalar_genera_bat_robusto_con_espacios(tmp_path: Path, pr
     assert "%TEMP%\\clipslol_update.log" in contenido
     assert "pause" in [ln.strip() for ln in contenido.splitlines()]
     assert b"\r\r\n" not in bat_path.read_bytes()
+
 

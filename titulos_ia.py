@@ -25,6 +25,10 @@ try:
     import ia_clientes
 except Exception:
     ia_clientes = None
+try:
+    import banco_estilo
+except Exception:
+    banco_estilo = None
 
 MAX_TITULO = 34
 MAX_TEXTO_PORTADA = 34
@@ -176,25 +180,61 @@ def _limpiar_emojis_overlay(texto: Any) -> str:
 
 # obtener_campeon_manual se importa desde config_utils.py
 
-def cta_por_evento(tipo_evento):
+_BANCO_CTA_POR_EVENTO = {
+    "multikill": (
+        "Nota del 1 al 10 abajo",
+        "¿Se regalaron o fue outplay?",
+        "¿Cuánto le ponés a esta pelea?",
+    ),
+    "objetivo": (
+        "¿Robo limpio o sucio? A o B",
+        "¿Culpa del jungla rival?",
+        "¿Lo peleabas o cedías el objetivo?",
+    ),
+    "teamfight": (
+        "¿Flash o te quedabas? 1 o 2",
+        "¿Quién definió esa teamfight?",
+        "Del 1 al 10 a esa entrada",
+    ),
+    "fail": (
+        "¿Culpa de quién? A, B o C",
+        "¿Qué hubieras hecho vos ahí?",
+    ),
+    "reaccion_graciosa": (
+        "¿Te reíste? 1 o 2",
+        "¿Te tilteabas si te pasaba?",
+    ),
+    "solokill": (
+        "¿Lo peleabas o te ibas? 1 o 2",
+        "¿Se regaló o fue puro spacing?",
+        "¿Era para flashear ahí?",
+    ),
+}
+_CTA_IDX_ROTACION: dict[str, int] = {}
+
+
+def cta_por_evento(tipo_evento, rotar: bool = False):
     t = str(tipo_evento or "").lower()
-    for k, v in CTA_POR_EVENTO.items():
-        if k in t:
-            return _limpiar_emojis_overlay(v)
-    # mapear etiquetas
-    if "solo" in t or "kill" in t:
-        return _limpiar_emojis_overlay(CTA_POR_EVENTO["solokill"])
-    if "double" in t or "triple" in t or "penta" in t or "ace" in t or "multi" in t:
-        return _limpiar_emojis_overlay(CTA_POR_EVENTO["multikill"])
-    if "baron" in t or "drag" in t or "heraldo" in t or "objet" in t or "robo" in t:
-        return _limpiar_emojis_overlay(CTA_POR_EVENTO["objetivo"])
-    if "fail" in t or "muerte" in t or "muri" in t:
-        return _limpiar_emojis_overlay(CTA_POR_EVENTO["fail"])
-    if "reaccion" in t or "graciosa" in t or "risa" in t:
-        return _limpiar_emojis_overlay(CTA_POR_EVENTO["reaccion_graciosa"])
-    if "team" in t or "pelea" in t or "fight" in t:
-        return _limpiar_emojis_overlay(CTA_POR_EVENTO["teamfight"])
-    return _limpiar_emojis_overlay(CTA_POR_EVENTO["solokill"])
+    # Orden de prioridad: primero eventos específicos antes de caer en 'kill' genérico.
+    if any(k in t for k in ("double", "triple", "quadra", "penta", "ace", "multi", "exterminio")):
+        cat = "multikill"
+    elif any(k in t for k in ("baron", "drag", "heraldo", "horda", "objet", "robo", "steal")):
+        cat = "objetivo"
+    elif any(k in t for k in ("team", "pelea", "fight")):
+        cat = "teamfight"
+    elif any(k in t for k in ("reaccion", "graciosa", "risa")):
+        cat = "reaccion_graciosa"
+    elif any(k in t for k in ("fail", "muerte", "muri")):
+        cat = "fail"
+    else:
+        cat = "solokill"
+
+    if rotar:
+        opciones = _BANCO_CTA_POR_EVENTO.get(cat) or (CTA_POR_EVENTO["solokill"],)
+        idx = _CTA_IDX_ROTACION.get(cat, 0)
+        _CTA_IDX_ROTACION[cat] = idx + 1
+        return _limpiar_emojis_overlay(opciones[idx % len(opciones)])
+    return _limpiar_emojis_overlay(CTA_POR_EVENTO.get(cat, CTA_POR_EVENTO["solokill"]))
 
 
 def _cargar_historial_ganchos():
@@ -504,6 +544,128 @@ def generar_ideas_gancho(contexto_usuario="", campeon="", cantidad=4, api_key=""
         i += 1
         if i > 100:
             break
+    return ideas[:cantidad]
+
+
+
+
+def generar_ideas_cta(contexto_usuario="", campeon="", evento="", cantidad=3, api_key=""):
+    """Genera `cantidad` ideas cortas de CTA de cierre (debate específico sobre la jugada, <=36 chars, sin emojis)."""
+    import random
+
+    cantidad = max(1, int(cantidad or 3))
+    contexto = normalizar_transcripcion_lol(contexto_usuario or "")
+    champ = str(campeon or "").strip()
+    ev = str(evento or "").strip()
+    ideas: list[str] = []
+    vistos: set[str] = set()
+
+    def _limpiar_cta_op(raw) -> str:
+        s = _limpiar_emojis_overlay(raw)
+        s = s.replace("\r", " ").replace("\n", " ").strip().strip("\"'«»“”‘’")
+        s = re.sub(r"#\S+", "", s)
+        s = re.sub(r"^\s*(?:\d+[\.\)\-:]?|[-*•])\s*", "", s)
+        s = re.sub(r"\s+", " ", s).strip()
+        if len(s) > 36:
+            corte = s[:36]
+            idx = corte.rfind(" ")
+            s = corte[:idx].rstrip(",;:-") if idx >= 12 else corte.rstrip(",;:-")
+        return s
+
+    ejemplos_cta_ref = "'¿Adivinás el elo de este top?', '¿Por qué no flasheó ahí?', 'Decime que esto está balanceado', 'Y encima me pingueaban'"
+    if banco_estilo is not None:
+        try:
+            _ej_b = banco_estilo.obtener_ejemplos_estilo(n_ganchos=0, n_ctas=6)
+            if _ej_b.get("ctas"):
+                ejemplos_cta_ref = ", ".join(repr(x) for x in _ej_b["ctas"])
+        except Exception:
+            pass
+
+    prompt_cta = (
+        "Sos editor de clips de League of Legends (streamer elo Master/Challenger LAS, español rioplatense natural).\n"
+        f"Generá exactamente {cantidad} opciones DISTINTAS de CTA de cierre para quemar al final del video.\n"
+        f"Contexto de la jugada: {contexto or 'jugada de LoL'}\n"
+        + (f"Campeón: {champ}\n" if champ else "")
+        + (f"Evento: {ev}\n" if ev else "")
+        + "Reglas:\n"
+        "- Cada opción debe usar un disparador distinto entre: debate de elo/ego, señalar un error puntual del rival, "
+        "polémica de balance del campeón, o remate seco/irónico (sin pregunta forzada).\n"
+        f"- Referencia de estilo real del canal (NO copiar literal): {ejemplos_cta_ref}.\n"
+        "- Máximo 34 caracteres cada una.\n"
+        "- SIN emojis, SIN hashtags, SIN comillas, SIN numeración.\n"
+        "- PROHIBIDO formato encuesta ('¿1 o 2?', '¿A o B?', 'Nota del 1 al 10', '¿Lo peleabas o te ibas?').\n"
+        "- Devolvé una opción por línea.\n"
+        f"Semilla: {random.randint(1, 9999)}\nOpciones:"
+    )
+
+    key_explicita = (api_key or "").strip()
+    texto_ia = ""
+    if key_explicita:
+        try:
+            texto_ia = _llamar_gemini(key_explicita, prompt_cta, timeout=12.0) or ""
+        except Exception:
+            texto_ia = ""
+    elif ia_clientes is not None:
+        try:
+            t_res, _fuente = ia_clientes._llm_chat(
+                prompt_cta,
+                temperature=0.85,
+                max_tokens=2048,
+                timeout=15.0,
+                etiqueta="Ideas CTA",
+                thinking_budget=0,
+                preferir_flash=True,
+            )
+            texto_ia = t_res or ""
+        except Exception:
+            texto_ia = ""
+
+    if texto_ia:
+        for linea in texto_ia.splitlines():
+            op = _limpiar_cta_op(linea)
+            if not op or len(op) < 8:
+                continue
+            low = op.lower()
+            if "lo peleabas o te ibas" in low:
+                continue
+            if low not in vistos:
+                vistos.add(low)
+                ideas.append(op)
+                if len(ideas) >= cantidad:
+                    return ideas[:cantidad]
+
+    # Respaldo local variado según categoría del evento (sin repetir el genérico)
+    cat = categoria_evento(" ".join([ev, contexto]))
+    cat_map = {
+        "multikill": "multikill",
+        "objetivo": "objetivo",
+        "teamfight": "teamfight",
+        "fail": "fail",
+        "reaccion_graciosa": "reaccion_graciosa",
+    }
+    cat_cta = cat_map.get(cat, "solokill")
+    pool_cta = []
+    if banco_estilo is not None:
+        try:
+            pool_cta.extend(banco_estilo.obtener_pool_ctas_fallback())
+        except Exception:
+            pass
+    if not pool_cta:
+        pool_cta = list(_BANCO_CTA_POR_EVENTO.get(cat_cta) or ())
+        for k_b, vals_b in _BANCO_CTA_POR_EVENTO.items():
+            if k_b != cat_cta:
+                pool_cta.extend(vals_b)
+    random.shuffle(pool_cta)
+    for cand in pool_cta:
+        op = _limpiar_cta_op(cand)
+        if not op or any(bad in op.lower() for bad in ("lo peleabas o te ibas", "1 o 2", "a o b")):
+            continue
+        if op.lower() not in vistos:
+            vistos.add(op.lower())
+            ideas.append(op)
+            if len(ideas) >= cantidad:
+                break
+
     return ideas[:cantidad]
 
 
@@ -896,8 +1058,10 @@ def _llamar_gemini(api_key: str, prompt: str, timeout: float = 12.0) -> str:
     }
     headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
     urls = [
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
     ]
     last_err = ""
     for url in urls:

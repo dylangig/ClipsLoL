@@ -1154,8 +1154,38 @@ def generar_portada_png(ruta_video, texto, salida_png=None, gameplay_y=None, con
 
             ffmpeg_bin = str(globals().get("FFMPEG_PATH") or "ffmpeg")
             tmp_frame = salida.with_name(f"_tmp_portada_frame_{os.getpid()}_{salida.stem}.png")
-            seeks = ("1.0", "0.2", "0.0") if usando_orig else ("3.5", "1.0", "0.2", "0.0")
+            # Muestrear cerca del clímax del clip (55%, 40%, 70%) y evitar frames con el marcador TAB abierto.
+            dur_vid_p = 0.0
             try:
+                dur_vid_p = float(obtener_duracion_video(fuente_frame) or 0.0)
+            except Exception:
+                dur_vid_p = 0.0
+            if dur_vid_p >= 6.0:
+                seeks = (
+                    f"{dur_vid_p * 0.55:.2f}",
+                    f"{dur_vid_p * 0.40:.2f}",
+                    f"{dur_vid_p * 0.70:.2f}",
+                    "3.5",
+                    "1.0",
+                )
+            else:
+                seeks = ("1.0", "0.2", "0.0") if usando_orig else ("3.5", "1.0", "0.2", "0.0")
+
+            def _parece_scoreboard_tab(im_rgba) -> bool:
+                """Detecta si el tercio medio del gameplay está tapado por el scoreboard oscuro de TAB."""
+                try:
+                    iw, ih = im_rgba.size
+                    zona = im_rgba.crop((int(iw * 0.08), int(ih * 0.48), int(iw * 0.92), int(ih * 0.74))).resize((96, 48)).convert("RGB")
+                    pix = list(zona.getdata())
+                    if not pix:
+                        return False
+                    oscuros = sum(1 for r, g, b in pix if r < 38 and g < 48 and b < 62)
+                    return (oscuros / len(pix)) > 0.42
+                except Exception:
+                    return False
+
+            try:
+                mejor_fallback = None
                 for t_seek in seeks:
                     try:
                         cmd = [
@@ -1177,10 +1207,16 @@ def generar_portada_png(ruta_video, texto, salida_png=None, gameplay_y=None, con
                         )
                         if r.returncode == 0 and tmp_frame.exists() and tmp_frame.stat().st_size > 0:
                             with Image.open(tmp_frame) as im_f:
-                                base_rgba = im_f.convert("RGBA")
-                            break
+                                cand_rgba = im_f.convert("RGBA").copy()
+                            if mejor_fallback is None:
+                                mejor_fallback = cand_rgba
+                            if not _parece_scoreboard_tab(cand_rgba):
+                                base_rgba = cand_rgba
+                                break
                     except Exception:
                         continue
+                if base_rgba is None and mejor_fallback is not None:
+                    base_rgba = mejor_fallback
             finally:
                 try:
                     tmp_frame.unlink(missing_ok=True)
@@ -1191,6 +1227,68 @@ def generar_portada_png(ruta_video, texto, salida_png=None, gameplay_y=None, con
             base_rgba = Image.new("RGBA", (w_canvas, h_canvas), (14, 18, 28, 255))
         elif base_rgba.size != (w_canvas, h_canvas):
             base_rgba = base_rgba.resize((w_canvas, h_canvas), Image.LANCZOS)
+
+        # V3: Composición en zona segura 3:4 de TikTok (y=240..1680) para que la grilla del perfil
+        # nunca corte la cara arriba ni recorte mal el gameplay abajo.
+        cfg_port = config if isinstance(config, dict) else {}
+        usar_zona_segura = bool(cfg_port.get("portada_zona_segura_3_4", True))
+        try:
+            lay_port = obtener_layout_activo(cfg_port)
+        except Exception:
+            lay_port = {}
+        mostrar_cam_port = bool(lay_port.get("mostrar_camara", cfg_port.get("mostrar_camara", True)))
+        upper_h_port = int(lay_port.get("upper_h", UPPER_H) or UPPER_H)
+
+        if usar_zona_segura and mostrar_cam_port and w_canvas == 1080 and h_canvas == 1920 and upper_h_port >= 420:
+            try:
+                from PIL import ImageDraw as _IDraw, ImageFilter as _IFilter, ImageOps as _IOps
+
+                # Fondo desenfocado completo para las franjas 0..240 y 1680..1920 (fuera del 3:4)
+                bg_blur = base_rgba.convert("RGB").resize((270, 480), Image.LANCZOS).filter(
+                    _IFilter.GaussianBlur(radius=8)
+                ).resize((w_canvas, h_canvas), Image.LANCZOS).convert("RGBA")
+                oscuro = Image.new("RGBA", (w_canvas, h_canvas), (8, 12, 20, 110))
+                lienzo = Image.alpha_composite(bg_blur, oscuro)
+
+                # 1) Bloque de cámara extraído del tercio superior del frame (x=200..880, y=24..424)
+                cam_top_src = 24
+                cam_bot_src = min(upper_h_port, 424)
+                cam_crop_img = base_rgba.crop((200, cam_top_src, 880, cam_bot_src))
+                cam_dst_w, cam_dst_h = 720, 420
+                cam_resized = _IOps.fit(cam_crop_img.convert("RGB"), (cam_dst_w, cam_dst_h), method=Image.LANCZOS).convert("RGBA")
+                cam_x_dst = (w_canvas - cam_dst_w) // 2
+                cam_y_dst = 252  # Arranca debajo de y=240 -> 100% visible en grilla 3:4 de TikTok
+
+                # Marco sutil alrededor de la cámara
+                draw_bg = _IDraw.Draw(lienzo)
+                draw_bg.rounded_rectangle(
+                    [cam_x_dst - 4, cam_y_dst - 4, cam_x_dst + cam_dst_w + 4, cam_y_dst + cam_dst_h + 4],
+                    radius=16,
+                    fill=(14, 17, 24, 235),
+                    outline=(200, 170, 110, 210),
+                    width=3,
+                )
+                lienzo.paste(cam_resized, (cam_x_dst, cam_y_dst), cam_resized)
+
+                # 2) Gameplay limpio debajo de la cámara (y=684..1680 en zona segura 3:4, extendido hasta 1920)
+                gp_src = base_rgba.crop((0, upper_h_port, w_canvas, h_canvas))
+                gp_y_dst = cam_y_dst + cam_dst_h + 12  # y=684
+                gp_h_dst = h_canvas - gp_y_dst         # 1236 px (cubre hasta 1680 y continúa hasta 1920)
+                gp_fitted = _IOps.fit(gp_src.convert("RGB"), (w_canvas, gp_h_dst), method=Image.LANCZOS).convert("RGBA")
+                lienzo.paste(gp_fitted, (0, gp_y_dst), gp_fitted)
+
+                # Re-renderizar la tarjeta del gancho justo debajo de la cámara (zona segura 3:4, sin tapar la cara)
+                ov_seguro = _crear_imagen_overlay_rgba(
+                    texto_limpio,
+                    gameplay_y=gp_y_dst - 16,
+                    estilo="gancho",
+                )
+                if ov_seguro is not None:
+                    overlay_rgba = ov_seguro
+                base_rgba = lienzo
+            except Exception as e_zs:
+                if log:
+                    print(f"[Portada] Aviso en composición zona segura 3:4: {e_zs}")
 
         comp = Image.alpha_composite(base_rgba, overlay_rgba).convert("RGB")
         comp.save(salida, format="PNG", optimize=True)

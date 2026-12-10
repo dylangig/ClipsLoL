@@ -758,10 +758,12 @@ def _gemini_call(api_key, prompt, user_text, timeout=20) -> str:
     }
     headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
     urls = [
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
-        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
     ]
-    vertex_url = "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-2.5-flash:generateContent"
+    vertex_url = "https://aiplatform.googleapis.com/v1/publishers/google/models/gemini-3.6-flash:generateContent"
     last_err = ""
     tried_vertex = False
     for url in urls:

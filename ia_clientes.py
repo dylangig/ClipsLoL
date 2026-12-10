@@ -12,6 +12,10 @@ from datetime import datetime
 from pathlib import Path
 
 from config_utils import *
+try:
+    import banco_estilo
+except Exception:
+    banco_estilo = None
 from config_utils import (
     BASE_DIR,
     CACHE_DIR,
@@ -126,8 +130,10 @@ def _construir_catalogo_ia() -> dict:
             # El plan gratis de Gemini permite pocos pedidos por día en modelos pro; Flash soporta cupo mayor.
             "limits": {"rpm": 10, "rpd": 18, "tpm": 200000, "max_out": max(LLM_MAX_TOKENS, 2048), "max_imgs": 16},
             "limits_modelo": {
-                "gemini-2.5-flash": {"rpm": 15, "rpd": 250, "max_out": max(LLM_MAX_TOKENS, 2048)},
-                "gemini-2.5-flash-lite": {"rpm": 15, "rpd": 500, "max_out": max(LLM_MAX_TOKENS, 2048)},
+                "gemini-3.8-flash": {"rpm": 15, "rpd": 250, "max_out": max(LLM_MAX_TOKENS, 8192)},
+                "gemini-3.6-flash": {"rpm": 15, "rpd": 250, "max_out": max(LLM_MAX_TOKENS, 8192)},
+                "gemini-3.5-flash-lite": {"rpm": 15, "rpd": 500, "max_out": max(LLM_MAX_TOKENS, 8192)},
+                "gemini-flash-latest": {"rpm": 15, "rpd": 250, "max_out": max(LLM_MAX_TOKENS, 8192)},
             },
         },
         "cohere": {
@@ -305,12 +311,12 @@ def _modelo_gemini_soporta_thinking_budget(modelo: str, budget: int) -> bool:
     m = (modelo or "").strip().lower()
     if not m:
         return False
-    # Modelos 1.5 y 2.0 no soportan thinking_config; 2.5-pro no acepta budget=0.
-    if "1.5" in m or "2.0" in m:
+    # Solo la serie 2.5-flash acepta thinking_budget=0; Gemini 3.x usa thinking_level (o default).
+    if "1.5" in m or "2.0" in m or "3." in m or "4-" in m:
         return False
     if int(budget) == 0 and "pro" in m:
         return False
-    return ("2.5-flash" in m) or ("flash-latest" in m) or ("flash" in m)
+    return "2.5-flash" in m
 
 
 def _llm_gemini_nativo(prov: dict, modelo: str, contenido, temperature: float,
@@ -335,15 +341,18 @@ def _llm_gemini_nativo(prov: dict, modelo: str, contenido, temperature: float,
     if not parts:
         parts = [{"text": str(contenido or "")}]
 
-    mt = max(2048, int(max_tokens or 2048))
-    gen_cfg: dict = {
-        "temperature": temperature,
-        "maxOutputTokens": mt,
-    }
     usar_thinking = (
         thinking_budget is not None
         and _modelo_gemini_soporta_thinking_budget(modelo, int(thinking_budget))
     )
+    # En Gemini 3.x el pensamiento interno consume parte de maxOutputTokens: dar margen amplio (8192)
+    # para que nunca corte el JSON a mitad de camino.
+    piso_tokens = 2048 if usar_thinking else 8192
+    mt = max(piso_tokens, int(max_tokens or piso_tokens))
+    gen_cfg: dict = {
+        "temperature": temperature,
+        "maxOutputTokens": mt,
+    }
     if usar_thinking:
         gen_cfg["thinking_config"] = {"thinking_budget": int(thinking_budget)}
 
@@ -526,7 +535,7 @@ def _llm_chat(contenido, temperature: float = 0.2, max_tokens: int | None = None
 
         modelos_prov = list(prov["models"])
         if nombre == "gemini" and modo_rapido and not n_imgs:
-            preferidos = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+            preferidos = ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"]
             modelos_prov = preferidos + [m for m in modelos_prov if m not in preferidos]
 
         for modelo in modelos_prov:
@@ -792,7 +801,18 @@ def extraer_json(texto: str):
     inicio_obj = texto.find("{")
     fin_obj = texto.rfind("}")
 
-    if inicio_lista != -1 and fin_lista > inicio_lista:
+    # Si el JSON raíz es un objeto `{...}` que contiene arrays internos (ej. {"ganchos": [...], "ctas": [...]}),
+    # NO recortar desde el primer `[` interno porque rompe la estructura con "Extra data".
+    obj_primero = (inicio_obj != -1) and (inicio_lista == -1 or inicio_obj < inicio_lista)
+
+    if obj_primero and fin_obj > inicio_obj:
+        fragmento = texto[inicio_obj:fin_obj + 1]
+        es_lista = False
+    elif obj_primero:
+        fragmento = texto[inicio_obj:]
+        es_lista = False
+        print("⚠️ Respuesta truncada detectada; intentando rescatar los cortes completos...")
+    elif inicio_lista != -1 and fin_lista > inicio_lista:
         fragmento = texto[inicio_lista:fin_lista + 1]
         es_lista = True
     elif inicio_lista != -1 and fin_obj > inicio_lista:
@@ -989,7 +1009,7 @@ def refinar_ventana_teamfight_gemini(video_path: Path, corte: dict, duracion_tot
     contenido = [_parte_texto(prompt), _parte_imagen(grilla)]
 
     respuesta = None
-    modelos_vis = list(dict.fromkeys(list(prov.get("vision_models") or GEMINI_MODELS) + ["gemini-2.5-flash"]))
+    modelos_vis = list(dict.fromkeys(["gemini-3.6-flash", "gemini-3.5-flash-lite"] + list(prov.get("vision_models") or GEMINI_MODELS)))
     for modelo in modelos_vis:
         if _llm_bloqueado(("gemini",)) or _llm_bloqueado(("gemini", modelo)):
             continue
@@ -1036,6 +1056,263 @@ def refinar_ventana_teamfight_gemini(video_path: Path, corte: dict, duracion_tot
     corte["fin"] = round(nuevo_fin, 3)
     corte["t_start"] = corte["inicio"]
     corte["t_end"] = corte["fin"]
+    corte["refinado_vision"] = True
+    return corte
+
+
+
+
+def analizar_jugada_vision_unificada(
+    video_path: Path,
+    corte: dict,
+    duracion_total: float,
+    config: dict | None = None,
+    dialogo: str = "",
+    margen_inicio_s: float = 3.0,
+    margen_fin_s: float = 3.5,
+) -> dict:
+    """Motor unificado V3 (Vision-First): 1 sola llamada de Visión por jugada candidata.
+
+    Prioriza Gemini (`gemini-3.6-flash` -> `gemini-3.5-flash-lite`) y cae automáticamente
+    a Cloudflare Workers AI (`@cf/meta/llama-4-scout-17b-16e-instruct`) como respaldo.
+
+    Devuelve en un único JSON:
+      1. `frame_inicio` y `frame_fin`: dónde arranca realmente el engage/setup y dónde termina la pelea.
+      2. `score_visual` (1.0-10.0): puntaje real basado en lo que pasa en pantalla (sin inflar por Dragón gratis).
+      3. `gancho_real`: frase corta y literal con acción concreta (<=34 chars, sin apodos poéticos ni humo de IA).
+      4. `cta_cierre`: pregunta corta de debate contextual sobre la jugada (<=34 chars, sin emojis).
+      5. `titulo_corto` y `descripcion`: copy natural basado en lo que realmente se ve.
+    """
+    if not isinstance(corte, dict):
+        return corte
+
+    provs_cfg = (config.get("proveedores") or {}) if isinstance(config, dict) else {}
+    gemini_key = str(provs_cfg.get("gemini") or "").strip() or _leer_clave_proveedor("gemini", "GEMINI_API_KEY")
+    cf_account = str(provs_cfg.get("cloudflare_account") or "").strip() or _leer_clave_proveedor("cloudflare_account", "CLOUDFLARE_ACCOUNT_ID")
+    cf_token = str(provs_cfg.get("cloudflare_token") or "").strip() or _leer_clave_proveedor("cloudflare_token", "CLOUDFLARE_API_TOKEN")
+    if not gemini_key and not (cf_account and cf_token):
+        return corte
+
+    dur_total = max(1.0, float(duracion_total or 0.0))
+    ini_actual = max(0.0, float(corte.get("inicio", 0.0)))
+    fin_actual = min(dur_total, max(ini_actual + 4.0, float(corte.get("fin", ini_actual + 10.0))))
+
+    momentos = [float(m) for m in (corte.get("momentos") or []) if m is not None]
+    primer_ev = min(momentos) if momentos else (ini_actual + max(2.0, (fin_actual - ini_actual) * 0.45))
+    ultimo_ev = max(momentos) if momentos else (fin_actual - max(2.0, (fin_actual - ini_actual) * 0.25))
+
+    # Ventana amplia de inspección: hasta 25 s antes del primer evento y 15 s después del último (máx 72 s).
+    win_ini = max(0.0, min(ini_actual, primer_ev - 25.0))
+    win_fin = min(dur_total, max(fin_actual, ultimo_ev + 15.0))
+    if win_fin - win_ini > 72.0:
+        centro = (primer_ev + ultimo_ev) / 2.0
+        win_ini = max(0.0, centro - 36.0)
+        win_fin = min(dur_total, win_ini + 72.0)
+    if win_fin - win_ini < 6.0:
+        return corte
+
+    tmp_dir = CACHE_DIR / "vision_v3"
+    grilla_path = tmp_dir / f"v3_{Path(video_path).stem}_{int(round(win_ini))}_{int(round(win_fin))}.jpg"
+    grilla, tiempos = extraer_grilla_vision_pelea(video_path, win_ini, win_fin, grilla_path, paso_s=2.0, ancho_celda=360)
+    if grilla is None or len(tiempos) < 2:
+        return corte
+
+    champ = str(corte.get("champion") or corte.get("campeon") or "Campeón").strip()
+    ev_obj = corte.get("evento") if isinstance(corte.get("evento"), dict) else {}
+    tipo_ev = str(corte.get("tipo_evento") or ev_obj.get("resumen") or ev_obj.get("etiqueta") or "Jugada").strip()
+    victimas = [str(v).strip() for v in (corte.get("victimas") or ev_obj.get("victimas") or []) if str(v).strip()]
+    rel_ini_ev = round(max(0.0, primer_ev - win_ini), 1)
+    rel_fin_ev = round(max(rel_ini_ev, ultimo_ev - win_ini), 1)
+    dialogo_txt = re.sub(r"\s+", " ", str(dialogo or "")).strip()[:240]
+
+    ejemplos_g_txt = "'ulteo con wukong a 4 personas', 'zaahen vs malphite', 'tiro tp para flanquear y pasa esto'"
+    ejemplos_c_txt = "'¿Adivinás el elo de este top?', '¿Por qué no flasheó ahí?', 'Decime que esto está balanceado', 'Y encima me pingueaban'"
+    if banco_estilo is not None:
+        try:
+            _ej = banco_estilo.obtener_ejemplos_estilo(n_ganchos=5, n_ctas=6)
+            if _ej.get("ganchos"):
+                ejemplos_g_txt = ", ".join(repr(x) for x in _ej["ganchos"])
+            if _ej.get("ctas"):
+                ejemplos_c_txt = ", ".join(repr(x) for x in _ej["ctas"])
+        except Exception:
+            pass
+
+    prompt = (
+        "Sos un editor experto de TikTok/Shorts de League of Legends (elo Master/Challenger LAS, español rioplatense natural).\n"
+        f"La grilla muestra {len(tiempos)} cuadros numerados #0..#{len(tiempos) - 1} tomados cada 2 segundos "
+        f"(de +0s a +{round(tiempos[-1] - win_ini, 0):.0f}s).\n"
+        f"Datos de contexto: Campeón={champ} | Evento={tipo_ev}"
+        + (f" | Rivales={', '.join(victimas[:3])}" if victimas else "")
+        + f" | Kills/eventos entre +{rel_ini_ev}s y +{rel_fin_ev}s."
+        + (f"\nVoz del streamer: {dialogo_txt}" if dialogo_txt else "")
+        + "\n\nAnalizá VISUALMENTE los cuadros y devolvé ÚNICAMENTE un JSON válido con estas claves:\n"
+        "1. `frame_inicio` (int): cuadro donde arranca realmente el engage, el setup, el TP o el tradeo previo "
+        "(retrocedé los frames necesarios para que se entienda la jugada completa, sin dejar caminata vacía de base).\n"
+        "2. `frame_fin` (int): cuadro donde termina la pelea, el escape o la reacción final (sin cortar el desenlace, "
+        "evitando backeo largo o tienda).\n"
+        "3. `score_visual` (float 1.0 a 10.0): puntuá SOLO por lo que ves en pantalla:\n"
+        "   - 8.5-10.0: outplay mecánico 1v1/1v2, sobrevivir con poca vida, ulti a 3-4 personas, dive limpio o robo real peleado.\n"
+        "   - 6.5-8.4: buena kill, tradeo claro o teamfight entretenida.\n"
+        "   - 1.0-6.0: kill rutinaria 3v1 sin gracia, o un Dragón/Barón hecho gratis sin outplay real (NO infles el puntaje por haber un Dragón).\n"
+        "4. `gancho_real` (str, máx 34 chars, SIN emojis): frase corta, directa y literal con ACCIÓN concreta que viste. "
+        f"Ejemplos reales de estilo del canal (NO copiar literal, imitar el tono): {ejemplos_g_txt}. "
+        "PROHIBIDO apodos poéticos o literarios (ej. 'K'Sante, el solitario', 'El rey de top') y clichés de IA ('épico', 'bestial', 'increíble', 'esto se descontroló').\n"
+        "5. `cta_cierre` (str, máx 34 chars, SIN emojis): cierre corto ESPECÍFICO sobre esta jugada usando uno de estos "
+        "4 disparadores (rotá entre ellos): debate de elo/ego, señalar un error puntual del rival, polémica de balance del campeón, "
+        "o remate seco/irónico sin pregunta forzada. "
+        f"Ejemplos reales de estilo (NO copiar literal): {ejemplos_c_txt}. "
+        "PROHIBIDO formato encuesta ('¿1 o 2?', '¿A o B?', 'Nota del 1 al 10', '¿Lo peleabas o te ibas?').\n"
+        "6. `titulo_corto` (str, máx 50 chars): título natural para YouTube/archivo.\n"
+        "7. `descripcion` (str, 1 oración corta): qué pasa visualmente en la jugada.\n\n"
+        'Formato JSON exacto: {"frame_inicio": 0, "frame_fin": '
+        + str(len(tiempos) - 1)
+        + ', "score_visual": 7.5, "gancho_real": "...", "cta_cierre": "...", "titulo_corto": "...", "descripcion": "..."}'
+    )
+
+    catalogo = _construir_catalogo_ia()
+    contenido = [_parte_texto(prompt), _parte_imagen(grilla)]
+    respuesta = None
+
+    # 1) Principal: Gemini (gemini-3.6-flash primero, luego gemini-3.5-flash-lite)
+    if gemini_key and not _llm_bloqueado(("gemini",)):
+        prov_gem = dict(catalogo["gemini"])
+        prov_gem["key"] = gemini_key
+        modelos_gem = list(dict.fromkeys(
+            ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+            + list(prov_gem.get("vision_models") or GEMINI_MODELS)
+        ))
+        for modelo in modelos_gem:
+            if _llm_bloqueado(("gemini",)) or _llm_bloqueado(("gemini", modelo)):
+                continue
+            try:
+                texto, _motivo, tok = _llm_http_chat(prov_gem, modelo, contenido, 0.25, 2048, 45.0, thinking_budget=0)
+                if texto and texto.strip():
+                    _registrar_uso(prov_gem, modelo, tok or 2000)
+                    datos = extraer_json(texto)
+                    if isinstance(datos, list) and datos and isinstance(datos[0], dict):
+                        respuesta = datos[0]
+                        print(f"👁️ Vision V3 (gemini/{modelo}) analizó '{champ} - {tipo_ev}'.")
+                        break
+            except urllib.error.HTTPError as e:
+                print(f"⚠️ Vision V3 (gemini/{modelo}) falló: HTTP {e.code}")
+                if e.code == 404:
+                    _llm_bloquear(("gemini", modelo))
+                elif e.code in (401, 403):
+                    _llm_bloquear(("gemini",))
+                    break
+                elif e.code == 429:
+                    _llm_bloquear(("gemini", modelo), 300)
+                continue
+            except Exception as e:
+                print(f"⚠️ Vision V3 (gemini/{modelo}) falló: {e}")
+                continue
+
+    # 2) Respaldo automático: Cloudflare Workers AI (@cf/meta/llama-4-scout-17b-16e-instruct)
+    if not respuesta and cf_account and cf_token and not _llm_bloqueado(("cloudflare",)):
+        prov_cf = dict(catalogo["cloudflare"])
+        prov_cf["base_url"] = f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/v1"
+        prov_cf["key"] = cf_token
+        modelos_cf = list(prov_cf.get("vision_models") or ["@cf/meta/llama-4-scout-17b-16e-instruct"])
+        for modelo in modelos_cf:
+            if _llm_bloqueado(("cloudflare",)) or _llm_bloqueado(("cloudflare", modelo)):
+                continue
+            try:
+                texto, _motivo, tok = _llm_http_chat(prov_cf, modelo, contenido, 0.25, 1500, 45.0)
+                if texto and texto.strip():
+                    _registrar_uso(prov_cf, modelo, tok or 2000)
+                    datos = extraer_json(texto)
+                    if isinstance(datos, list) and datos and isinstance(datos[0], dict):
+                        respuesta = datos[0]
+                        print(f"👁️ Vision V3 respaldo (cloudflare/{modelo}) analizó '{champ} - {tipo_ev}'.")
+                        break
+            except urllib.error.HTTPError as e:
+                print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló: HTTP {e.code}")
+                if e.code in (401, 403):
+                    _llm_bloquear(("cloudflare",))
+                    break
+                elif e.code == 429:
+                    _llm_bloquear(("cloudflare", modelo), 300)
+                continue
+            except Exception as e:
+                print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló: {e}")
+                continue
+
+    try:
+        grilla.unlink(missing_ok=True)
+    except OSError:
+        pass
+
+    if not respuesta:
+        return corte
+
+    # 1) Ajuste de tiempos con márgenes seguros sin cortar eventos reales del logger
+    try:
+        idx_ini = max(0, min(len(tiempos) - 1, int(respuesta.get("frame_inicio", 0))))
+        idx_fin = max(idx_ini + 1, min(len(tiempos) - 1, int(respuesta.get("frame_fin", len(tiempos) - 1))))
+        nuevo_ini = max(0.0, tiempos[idx_ini] - float(margen_inicio_s))
+        nuevo_fin = min(dur_total, tiempos[idx_fin] + float(margen_fin_s))
+        # Nunca perder el evento real registrado por el logger
+        nuevo_ini = min(nuevo_ini, max(0.0, primer_ev - 5.0))
+        nuevo_fin = max(nuevo_fin, min(dur_total, ultimo_ev + 3.5))
+        nuevo_ini = max(0.0, nuevo_ini)
+        nuevo_fin = min(dur_total, max(nuevo_ini + 10.0, nuevo_fin))
+
+        es_tf = bool(corte.get("es_teamfight"))
+        tope_tf = float((config or {}).get("duracion_max_teamfight") or DURACION_MAX_TEAMFIGHT)
+        tope_base = float(duracion_tope_efectivo(config or {}))
+        tope_clip = max(tope_base, tope_tf) if es_tf else max(tope_base, float(corte.get("tope_duracion") or tope_base))
+        if nuevo_fin - nuevo_ini > tope_clip:
+            nuevo_ini = max(0.0, nuevo_fin - tope_clip)
+
+        corte["inicio"] = round(nuevo_ini, 3)
+        corte["fin"] = round(nuevo_fin, 3)
+        corte["t_start"] = corte["inicio"]
+        corte["t_end"] = corte["fin"]
+        corte["ya_tiene_margen"] = True
+        corte["margen_aplicado"] = True
+    except (TypeError, ValueError):
+        pass
+
+    # 2) Puntaje visual real
+    sc_vis = _parsear_score(respuesta.get("score_visual"))
+    if sc_vis is not None:
+        sc_vis = round(max(1.0, min(10.0, float(sc_vis))), 1)
+        corte["score_vision"] = sc_vis
+        corte["score"] = sc_vis
+
+    # 3) Gancho natural, CTA contextual, título y descripción desde lo que vio Vision
+    def _limpiar_txt_v3(s: str, max_len: int) -> str:
+        t = re.sub(r"#\S+", "", str(s or "")).strip().strip('"\'')
+        t = re.sub(r"\s+", " ", t).strip()
+        if len(t) > max_len:
+            corte_s = t[:max_len]
+            sp = corte_s.rfind(" ")
+            t = corte_s[:sp].rstrip(" ,;:-") if sp >= 10 else corte_s.rstrip(" ,;:-")
+        return t
+
+    gancho_v3 = _limpiar_txt_v3(respuesta.get("gancho_real") or "", 34)
+    cta_v3 = _limpiar_txt_v3(respuesta.get("cta_cierre") or "", 36)
+    titulo_v3 = _limpiar_txt_v3(respuesta.get("titulo_corto") or "", 52)
+    desc_v3 = _limpiar_txt_v3(respuesta.get("descripcion") or "", 220)
+
+    if gancho_v3:
+        corte["gancho_overlay"] = gancho_v3
+        corte["texto_portada"] = gancho_v3
+        ganchos_exist = [g for g in (corte.get("ganchos") or []) if str(g).strip() and str(g).strip().lower() != gancho_v3.lower()]
+        corte["ganchos"] = [gancho_v3] + ganchos_exist[:2]
+    if cta_v3:
+        corte["cta_overlay"] = cta_v3
+        corte["cta"] = cta_v3
+    if titulo_v3:
+        corte["titulo_corto"] = titulo_v3
+        corte["titulo"] = titulo_v3
+    elif gancho_v3:
+        corte["titulo_corto"] = gancho_v3
+        corte["titulo"] = gancho_v3
+    if desc_v3:
+        corte["descripcion"] = desc_v3
+        corte["razon"] = desc_v3
+
     corte["refinado_vision"] = True
     return corte
 

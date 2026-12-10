@@ -1,4 +1,4 @@
-"""Módulo de verificación, descarga e instalación de actualizaciones vía GitHub Releases."""
+﻿"""MÃ³dulo de verificaciÃ³n, descarga e instalaciÃ³n de actualizaciones vÃ­a GitHub Releases."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "1.0.3"
+APP_VERSION = "3.0.0"
 GITHUB_REPO = "dylangig/ClipsLoL"
 
 
@@ -50,7 +50,7 @@ def parsear_version(version_str: str) -> tuple[int, ...]:
 
 
 def _verificar_via_web_redirect(repo_final: str, timeout: int, resultado: dict) -> dict:
-    """Fallback sin API: sigue la redirección de /releases/latest en github.com."""
+    """Fallback sin API: sigue la redirecciÃ³n de /releases/latest en github.com."""
     web_url = f"https://github.com/{repo_final}/releases/latest"
     req = urllib.request.Request(
         web_url,
@@ -92,7 +92,7 @@ def _verificar_via_web_redirect(repo_final: str, timeout: int, resultado: dict) 
 
 
 def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
-    """Consulta GitHub Releases y compara la última versión con APP_VERSION."""
+    """Consulta GitHub Releases y compara la Ãºltima versiÃ³n con APP_VERSION."""
     repo_final = _normalizar_repo(repo or _leer_repo_desde_config())
     url = f"https://api.github.com/repos/{repo_final}/releases/latest"
     resultado = {
@@ -147,7 +147,7 @@ def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
 
 
 def _encontrar_origen_actualizacion(carpeta_extraida: Path) -> Path:
-    """Busca dinámicamente la carpeta que contiene motor.exe y la subcarpeta ClipsLoL/."""
+    """Busca dinÃ¡micamente la carpeta que contiene motor.exe y la subcarpeta ClipsLoL/."""
     cola: list[Path] = [carpeta_extraida]
     visitados: list[Path] = []
     while cola:
@@ -180,7 +180,7 @@ def descargar_e_instalar_actualizacion(
 ) -> bool:
     """Descarga el .zip en %TEMP%\\ClipsLoL_Update\\, lo descomprime y lanza actualizar_clipslol.bat."""
     if not url_zip:
-        raise ValueError("URL del paquete .zip vacía.")
+        raise ValueError("URL del paquete .zip vacÃ­a.")
 
     base_app = Path(ruta_base_app).resolve()
     temp_dir = Path(tempfile.gettempdir())
@@ -221,7 +221,7 @@ def descargar_e_instalar_actualizacion(
     origen = _encontrar_origen_actualizacion(extraido_dir)
     if not ((origen / "ClipsLoL").is_dir() and (origen / "motor.exe").is_file()):
         raise FileNotFoundError(
-            f"El paquete de actualización no contiene 'ClipsLoL/' y 'motor.exe' (origen: {origen})."
+            f"El paquete de actualizaciÃ³n no contiene 'ClipsLoL/' y 'motor.exe' (origen: {origen})."
         )
 
     origen_str = str(origen.resolve()).rstrip("\\/")
@@ -236,6 +236,7 @@ def descargar_e_instalar_actualizacion(
         f'set "DESTINO={destino_str}"\r\n'
         "taskkill /F /IM ClipsLoL.exe /T >nul 2>&1\r\n"
         "taskkill /F /IM motor.exe /T >nul 2>&1\r\n"
+        "taskkill /F /IM flet.exe /T >nul 2>&1\r\n"
         "timeout /t 3 /nobreak >nul\r\n"
         'robocopy "%ORIGEN%\\ClipsLoL" "%DESTINO%\\ClipsLoL" /MIR /R:5 /W:1 /LOG:"%TEMP%\\clipslol_update.log"\r\n'
         "if errorlevel 8 goto :error\r\n"
@@ -264,3 +265,4 @@ def descargar_e_instalar_actualizacion(
         close_fds=True,
     )
     return True
+

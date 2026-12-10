@@ -207,7 +207,7 @@ def _llamar_gemini_vision(grid_img, config=None):
     env_models = os.environ.get("GEMINI_MODELS", "")
     if env_models:
         modelos.extend([m.strip() for m in env_models.split(",") if m.strip()])
-    for default_m in ("gemini-2.5-flash", "gemini-2.5-flash-lite"):
+    for default_m in ("gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"):
         if default_m not in modelos:
             modelos.append(default_m)
 

@@ -22,6 +22,7 @@ from ia_clientes import (
     _VENTANAS,
     _construir_proveedores_llm,
     _llm_chat,
+    analizar_jugada_vision_unificada,
     extraer_json,
     refinar_ventana_teamfight_gemini,
 )
@@ -303,12 +304,12 @@ def _agrupar_eventos_riot(eventos: list[dict], fuente: str = "Eventos_LoL", bloq
                     cap = 9.5 if "double" in etiq_l else 10.0
                     e["score"] = min(cap, float(e.get("score") or 0.0) + bonus)
         score_max = max(e["score"] for e in grupo)
-        # Objetivo épico en teamfight (>=2 kills en la ventana) => puntaje alto.
+        # Objetivo épico en teamfight: no inflar artificialmente a 9.0 (Vision V3 evalúa la jugada real).
         objetivos = [e for e in grupo if any(x in str(e.get("etiqueta") or "").lower()
                                             for x in ("baron", "dragón", "dragon", "heraldo", "horda"))]
         kills_grupo = [e for e in grupo if "kill" in str(e.get("etiqueta") or "").lower()]
         if objetivos and len(kills_grupo) >= 2:
-            score_max = max(score_max, 9.0)
+            score_max = max(score_max, 7.5)
 
         corte_item = {
             "inicio": round(inicio, 3),
@@ -461,18 +462,17 @@ def enriquecer_jugadas_con_ia(cortes: list[dict], srt_path: Path | None = None,
         })
 
     prompt = (
-        "Sos un editor experto en TikTok y YouTube Shorts de League of Legends (español rioplatense natural).\n"
+        "Sos un editor de TikTok/Shorts de League of Legends (streamer elo Master/Challenger LAS, español rioplatense natural).\n"
         "Recibís una lista de jugadas reales detectadas por el cliente de LoL. Para CADA jugada devolvé:\n"
-        "- `titulo_corto`: título atractivo y distinto (máximo 52 caracteres), ideal para nombre de archivo y TikTok "
-        "(ej. '1v2 imposible con Zaahen', 'Outplay bajo torre vs Jax', 'Doble clave con Aurora en río'). "
-        "PROHIBIDO repetir la misma estructura o arranque entre clips seguidos.\n"
-        "- `descripcion`: 1 o 2 oraciones naturales contando la jugada concreta (campeón, rivales si figuran, momento). "
-        "NUNCA uses textos robóticos como 'Detectado por el cliente de LoL'.\n"
-        "- `ganchos`: lista de exactamente 3 opciones cortas (máx 45 caracteres c/u, sin hashtags) específicas de esa jugada "
-        "para elegir en la Galería.\n\n"
+        "- `titulo_corto`: título corto, literal y directo (máx 50 chars), sin clichés de IA "
+        "(ej. 'zaahen vs malphite', 'ulteo con wukong a 4 personas', '1v2 en top contra jax'). "
+        "PROHIBIDO repetir estructura ni usar palabras vacías como 'épico', 'bestial', 'increíble', 'esto se descontroló'.\n"
+        "- `descripcion`: 1 oración natural contando la jugada concreta (campeón, rivales si figuran, momento). "
+        "NUNCA uses 'Detectado por el cliente de LoL'.\n"
+        "- `ganchos`: lista de exactamente 3 opciones cortas (máx 34 chars c/u, sin emojis, sin hashtags) en tono natural.\n\n"
         "Reglas:\n"
         "- No inventes campeones rivales ni pentakills que no estén en los datos.\n"
-        "- Usá la transcripción de voz solo como contexto de emoción o reacción si suma.\n"
+        "- Usá la transcripción de voz solo como contexto si suma.\n"
         "- Devolvé ÚNICAMENTE un array JSON válido con todos los `id`:\n"
         '[{"id": 0, "titulo_corto": "...", "descripcion": "...", "ganchos": ["...", "...", "..."]}]\n\n'
         f"Jugadas:\n{json.dumps(resumen_jugadas, ensure_ascii=False)}"
@@ -735,7 +735,7 @@ def _extraer_eventos_cliente(partida: dict, vod_start: float, duracion_total: fl
                 **base,
                 "etiqueta": "Solokill" if es_solo else "Kill",
                 "prioridad": 2 if es_solo else 1,
-                "score": 8.0 if es_solo else 7.0,
+                "score": 7.8 if es_solo else 7.0,
                 "victima": victima_raw,
                 "victima_campeon": victima_champ,
                 "asistentes": len(assisters_raw),
@@ -777,7 +777,8 @@ _CAMPOS_METADATOS_LOGGER = (
     "es_teamfight", "tope_duracion", "ya_tiene_margen", "margen_aplicado",
     "ultimo_evento_clave", "momentos", "evento", "tipo_evento",
     "victimas", "asistentes_lista", "asistencias_count", "minuto_partida",
-    "titulo_corto", "descripcion", "ganchos", "refinado_vision",
+    "titulo_corto", "descripcion", "ganchos", "gancho_overlay", "texto_portada",
+    "cta_overlay", "cta", "score_vision", "refinado_vision",
 )
 
 
@@ -929,23 +930,34 @@ def obtener_cortes_cliente(video_path: Path, duracion_total: float,
         except OSError:
             bloques = None
 
-    # Refinamiento opcional con Gemini Vision para jugadas candidatas > 35 s.
+    # Motor unificado V3 (Vision-First): 1 llamada por jugada candidata (recorte inicio/fin + score real + gancho natural).
     try:
         cfg_actual = _cargar_config_seguro()
     except Exception:
         cfg_actual = {}
     if VISION_ACTIVADA:
-        for idx_c, c in enumerate(cortes):
-            if float(c.get("fin", 0.0)) - float(c.get("inicio", 0.0)) > 35.0:
-                try:
-                    cortes[idx_c] = refinar_ventana_teamfight_gemini(
-                        video_path, c, duracion_total, config=cfg_actual
-                    )
-                except Exception as e:
-                    print(f"⚠️ No se pudo refinar ventana con Gemini Vision: {e}")
+        limite_vis = int(globals().get("VISION_MAX_POR_VOD", 45) or 45)
+        for idx_c, c in enumerate(cortes[:limite_vis]):
+            dialogo_c = ""
+            if bloques:
+                v_i = max(0.0, float(c.get("inicio", 0.0)) - 6.0)
+                v_f = min(duracion_total, float(c.get("fin", v_i)) + 6.0)
+                dialogo_c = " ".join(
+                    b["texto"].replace("\n", " ")
+                    for b in bloques
+                    if b["inicio"] < v_f and b["fin"] > v_i
+                ).strip()
+            try:
+                cortes[idx_c] = analizar_jugada_vision_unificada(
+                    video_path, c, duracion_total, config=cfg_actual, dialogo=dialogo_c
+                )
+            except Exception as e:
+                print(f"⚠️ Vision V3 no pudo analizar jugada #{idx_c + 1}: {e}")
 
-    # Enriquecer títulos cortos, descripciones y ganchos únicos en lote con IA (con o sin .srt).
-    cortes = enriquecer_jugadas_con_ia(cortes, srt_path=srt_path, bloques=bloques)
+    # Enriquecer con IA de texto solo las jugadas que Vision no pudo procesar (ej. sin key Gemini).
+    pendientes_ia = [c for c in cortes if not c.get("refinado_vision")]
+    if pendientes_ia:
+        enriquecer_jugadas_con_ia(pendientes_ia, srt_path=srt_path, bloques=bloques)
 
     _vision = _helper_modular("puntuar_eventos_con_vision")
     if _vision is not None:

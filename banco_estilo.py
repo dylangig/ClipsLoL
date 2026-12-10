@@ -1,0 +1,464 @@
+"""banco_estilo.py — Banco local de ganchos y CTAs reales para ClipsLoL (V3).
+
+Combina 3 fuentes en App/banco_estilo.json:
+  1. `ejemplos_usuario`: ganchos y CTAs que vos mismo editás/aplicás en Galería (máxima prioridad).
+  2. `investigados`: patrones reales destilados con `yt-dlp` + IA desde canales referentes de Toplane
+     (@Werlyb, @AloisNL, @Th3Antonio, @Makkro, @Aatreuslol).
+  3. `base`: base inicial curada en español rioplatense (cero formato encuesta 1/2 o A/B).
+
+Uso CLI para investigar y actualizar el banco:
+    python banco_estilo.py --investigar
+    python banco_estilo.py --investigar --canales @Werlyb,@AloisNL,@Th3Antonio,@Makkro,@Aatreuslol --max 40
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+from config_utils import BASE_DIR, SUBPROCESS_CREATIONFLAGS, _cargar_config_seguro
+
+BANCO_ESTILO_PATH = Path(os.environ.get("BANCO_ESTILO_PATH") or (BASE_DIR / "banco_estilo.json"))
+
+CANALES_DEFECTO = [
+    "@Werlyb",
+    "@AloisNL",
+    "@Th3Antonio",
+    "@Makkro",
+    "@Aatreuslol",
+]
+
+BASE_GANCHOS_CURADOS = [
+    "zaahen vs malphite en top",
+    "ulteo con wukong a 4 personas",
+    "asi juegan los masters de LAS?",
+    "tiro tp para flanquear y pasa esto",
+    "me divean a 1 de vida en top",
+    "nivel 1 mas sucio que vi",
+    "5 contra mi y no me matan",
+    "me campea el jungla y le sale mal",
+    "el wave management que gana solo",
+    "dicen que esto me hace counter",
+]
+
+BASE_CTAS_CURADOS = [
+    # Elo / ego
+    "¿Adivinás el elo de este top?",
+    "En diamante esto no pasa",
+    "¿Gap de top o pura suerte?",
+    "Decime qué elo es este jungla",
+    # Error puntual del rival
+    "¿Qué estaba haciendo el jungla?",
+    "¿Por qué no flasheó ahí?",
+    "¿En qué pensaba al divear?",
+    "¿A quién le echás la culpa acá?",
+    # Polémica de campeón / balance
+    "Decime que esto está balanceado",
+    "¿Para cuándo el nerf a esto?",
+    "Riot viendo esto y sin hacer nada",
+    "¿Está roto o fue puro spacing?",
+    # Remate seco / irónico
+    "Y encima me pingueaban",
+    "Ni con el gank pudieron",
+    "Todo calculado (no)",
+    "Pobre top, no jugó más",
+]
+
+
+def _limpiar_frase(texto: str, max_len: int = 36) -> str:
+    s = re.sub(r"#\S+", "", str(texto or "")).strip().strip("\"'«»“”‘’")
+    s = re.sub(r"^\s*(?:\d+[\.\)\-:]?|[-*•])\s*", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    # Quitar emojis Unicode básicos
+    s = "".join(ch for ch in s if ord(ch) < 0x1F000)
+    s = re.sub(r"\s+", " ", s).strip()
+    if len(s) > max_len:
+        corte = s[:max_len]
+        idx = corte.rfind(" ")
+        s = corte[:idx].rstrip(",;:-") if idx >= 10 else corte.rstrip(",;:-")
+    return s
+
+
+def _es_cta_encuesta_generica(texto: str) -> bool:
+    low = str(texto or "").lower()
+    prohibidos = (
+        "lo peleabas o te ibas",
+        "1 o 2",
+        "a o b",
+        "a, b o c",
+        "nota del 1 al 10 abajo",
+        "votá abajo",
+        "vota abajo",
+        "comentá abajo",
+        "comenta abajo",
+    )
+    return any(p in low for p in prohibidos)
+
+
+def _estructura_vacia() -> dict:
+    return {
+        "actualizado": "",
+        "canales": list(CANALES_DEFECTO),
+        "ejemplos_usuario": {
+            "ganchos": [],
+            "ctas": [],
+        },
+        "investigados": {
+            "ganchos": [],
+            "ctas": [],
+            "titulos_referencia": [],
+        },
+        "base": {
+            "ganchos": list(BASE_GANCHOS_CURADOS),
+            "ctas": list(BASE_CTAS_CURADOS),
+        },
+    }
+
+
+def cargar_banco_estilo(path: Path | None = None) -> dict:
+    ruta = Path(path) if path is not None else BANCO_ESTILO_PATH
+    data = _estructura_vacia()
+    if ruta.exists():
+        try:
+            raw = json.loads(ruta.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                data["actualizado"] = str(raw.get("actualizado") or "")
+                if isinstance(raw.get("canales"), list) and raw["canales"]:
+                    data["canales"] = [str(c).strip() for c in raw["canales"] if str(c).strip()]
+                for sec in ("ejemplos_usuario", "investigados", "base"):
+                    if isinstance(raw.get(sec), dict):
+                        for k in data[sec]:
+                            if isinstance(raw[sec].get(k), list):
+                                data[sec][k] = [str(x).strip() for x in raw[sec][k] if str(x).strip()]
+        except Exception:
+            pass
+    if not data["base"]["ganchos"]:
+        data["base"]["ganchos"] = list(BASE_GANCHOS_CURADOS)
+    if not data["base"]["ctas"]:
+        data["base"]["ctas"] = list(BASE_CTAS_CURADOS)
+    return data
+
+
+def guardar_banco_estilo(data: dict, path: Path | None = None) -> Path:
+    ruta = Path(path) if path is not None else BANCO_ESTILO_PATH
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    tmp = ruta.with_name(ruta.name + ".tmp")
+    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, ruta)
+    return ruta
+
+
+def registrar_ejemplo_usuario(gancho: str = "", cta: str = "", path: Path | None = None) -> dict:
+    """Guarda ganchos/CTAs editados manualmente por el usuario (máx. 60 c/u, prioridad máxima)."""
+    data = cargar_banco_estilo(path)
+    cambio = False
+
+    g = _limpiar_frase(gancho, max_len=34)
+    if g and len(g) >= 6:
+        lst = data["ejemplos_usuario"]["ganchos"]
+        lst = [x for x in lst if x.lower() != g.lower()]
+        lst.insert(0, g)
+        data["ejemplos_usuario"]["ganchos"] = lst[:60]
+        cambio = True
+
+    c = _limpiar_frase(cta, max_len=36)
+    if c and len(c) >= 6 and not _es_cta_encuesta_generica(c):
+        lst_c = data["ejemplos_usuario"]["ctas"]
+        lst_c = [x for x in lst_c if x.lower() != c.lower()]
+        lst_c.insert(0, c)
+        data["ejemplos_usuario"]["ctas"] = lst_c[:60]
+        cambio = True
+
+    if cambio:
+        data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+        try:
+            guardar_banco_estilo(data, path)
+        except Exception:
+            pass
+    return data
+
+
+def _mezclar_prioridad(usuario: list[str], investigados: list[str], base: list[str], n: int) -> list[str]:
+    """Combina ejemplos dando prioridad a los del usuario, luego investigados y luego base."""
+    out: list[str] = []
+    vistos: set[str] = set()
+
+    def _tomar(pool: list[str], limite: int, barajar: bool) -> None:
+        copia = [str(x).strip() for x in (pool or []) if str(x).strip()]
+        if barajar and len(copia) > 1:
+            random.shuffle(copia)
+        agregados = 0
+        for item in copia:
+            low = item.lower()
+            if low in vistos:
+                continue
+            vistos.add(low)
+            out.append(item)
+            agregados += 1
+            if agregados >= limite or len(out) >= n:
+                break
+
+    # Hasta 3 del usuario (siempre los más recientes/preferidos), luego investigados, luego base
+    _tomar(usuario, min(3, n), barajar=False)
+    if len(out) < n:
+        _tomar(investigados, n - len(out), barajar=True)
+    if len(out) < n:
+        _tomar(base, n - len(out), barajar=True)
+    return out[:n]
+
+
+def obtener_ejemplos_estilo(n_ganchos: int = 6, n_ctas: int = 8, path: Path | None = None) -> dict:
+    """Devuelve {'ganchos': [...], 'ctas': [...]} seleccionados dinámicamente para inyectar en prompts."""
+    data = cargar_banco_estilo(path)
+    ganchos = _mezclar_prioridad(
+        data["ejemplos_usuario"]["ganchos"],
+        data["investigados"]["ganchos"],
+        data["base"]["ganchos"],
+        n_ganchos,
+    )
+    ctas = _mezclar_prioridad(
+        data["ejemplos_usuario"]["ctas"],
+        data["investigados"]["ctas"],
+        data["base"]["ctas"],
+        n_ctas,
+    )
+    return {"ganchos": ganchos, "ctas": ctas}
+
+
+def obtener_pool_ctas_fallback(path: Path | None = None) -> list[str]:
+    """Pool completo de CTAs naturales (sin encuestas genéricas) para fallback local."""
+    data = cargar_banco_estilo(path)
+    pool = (
+        list(data["ejemplos_usuario"]["ctas"])
+        + list(data["investigados"]["ctas"])
+        + list(data["base"]["ctas"])
+    )
+    out: list[str] = []
+    vistos: set[str] = set()
+    for c in pool:
+        c2 = _limpiar_frase(c, max_len=36)
+        if not c2 or _es_cta_encuesta_generica(c2):
+            continue
+        if c2.lower() not in vistos:
+            vistos.add(c2.lower())
+            out.append(c2)
+    return out
+
+
+# ------------------------------------------------------------------ Investigación automática con yt-dlp + IA
+def _normalizar_url_canal(canal: str, pestana: str = "shorts") -> str:
+    c = str(canal or "").strip()
+    if c.startswith("http://") or c.startswith("https://"):
+        return c
+    if not c.startswith("@"):
+        c = "@" + c
+    return f"https://www.youtube.com/{c}/{pestana}"
+
+
+def extraer_metadatos_canal_ytdlp(canal: str, max_videos: int = 35) -> list[dict]:
+    """Extrae título, vistas y URL de Shorts (o videos) de un canal usando `yt-dlp --flat-playlist` sin descargar."""
+    resultados: list[dict] = []
+    for pestana in ("shorts", "videos"):
+        url = _normalizar_url_canal(canal, pestana)
+        cmd = [
+            "yt-dlp",
+            "--flat-playlist",
+            "--dump-json",
+            "--no-warnings",
+            "--playlist-end",
+            str(max(5, int(max_videos))),
+            url,
+        ]
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=60,
+                creationflags=SUBPROCESS_CREATIONFLAGS,
+            )
+        except FileNotFoundError:
+            raise RuntimeError("No se encontró 'yt-dlp' en el PATH. Instalalo o asegurate de tenerlo disponible.")
+        except Exception as e:
+            print(f"⚠️ Error consultando {url}: {e}")
+            continue
+
+        if proc.returncode != 0 and not (proc.stdout or "").strip():
+            continue
+
+        for linea in (proc.stdout or "").splitlines():
+            linea = linea.strip()
+            if not linea or not linea.startswith("{"):
+                continue
+            try:
+                d = json.loads(linea)
+            except Exception:
+                continue
+            titulo = str(d.get("title") or "").strip()
+            if not titulo or titulo.lower() in ("[deleted video]", "[private video]"):
+                continue
+            vistas = int(d.get("view_count") or 0)
+            resultados.append({
+                "canal": canal,
+                "pestana": pestana,
+                "titulo": titulo,
+                "vistas": vistas,
+            })
+        if len(resultados) >= 8:
+            break
+    # Ordenar por vistas descendente y deduplicar títulos
+    resultados.sort(key=lambda x: x["vistas"], reverse=True)
+    vistos: set[str] = set()
+    unicos: list[dict] = []
+    for r in resultados:
+        k = r["titulo"].lower()
+        if k not in vistos:
+            vistos.add(k)
+            unicos.append(r)
+    return unicos[:max_videos]
+
+
+def _destilar_patrones_con_ia(muestras: list[dict], config: dict | None = None) -> dict:
+    """Usa ia_clientes._llm_chat (Gemini 3.6 Flash + respaldo Cloudflare) para destilar ganchos y CTAs LAS."""
+    import ia_clientes
+
+    resumen = [
+        f"[{m['canal']} | {m['vistas']} vistas] {m['titulo']}"
+        for m in muestras[:60]
+    ]
+    prompt = (
+        "Sos un estratega de contenido de TikTok/Shorts de League of Legends (toplaner Master/Challenger LAS, "
+        "español rioplatense natural).\n"
+        "Acá tenés títulos reales de Shorts/videos exitosos de referentes de toplane (Werlyb, AloisNL, Th3Antonio, "
+        "Makkro, Aatreus):\n\n"
+        + "\n".join(resumen)
+        + "\n\nAnalizá qué hace que estos títulos enganchen y generen debate en comentarios, y generá:\n"
+        "1. `ganchos`: 18 ejemplos de ganchos cortos (<=34 caracteres, SIN emojis, en español rioplatense/LAS) "
+        "adaptados al estilo literal y directo de toplane (sin copiar nombres de otros streamers ni usar clichés "
+        "de IA como 'épico', 'bestial', 'increíble').\n"
+        "2. `ctas`: 18 ejemplos de CTAs de cierre cortos (<=34 caracteres, SIN emojis) que disparen comentarios "
+        "reales en LoL, repartidos equitativamente entre estos 4 tipos:\n"
+        "   - Elo / ego (ej: '¿Adivinás el elo de este top?')\n"
+        "   - Error puntual del rival (ej: '¿Por qué no flasheó ahí?')\n"
+        "   - Balance / campeón roto (ej: 'Decime que esto está balanceado')\n"
+        "   - Remate seco / irónico (ej: 'Y encima me pingueaban', 'Ni con el gank pudieron')\n"
+        "PROHIBIDO formato encuesta ('¿1 o 2?', '¿A o B?', 'Nota del 1 al 10', 'Votá abajo', '¿Lo peleabas o te ibas?').\n\n"
+        'Devolvé ÚNICAMENTE este JSON válido: {"ganchos": ["..."], "ctas": ["..."]}'
+    )
+
+    excluir: set[str] = set()
+    ganchos: list[str] = []
+    ctas: list[str] = []
+    fuente_ok = ""
+
+    for intento in range(2):
+        texto, fuente = ia_clientes._llm_chat(
+            prompt,
+            temperature=0.65,
+            max_tokens=8192,
+            timeout=75.0,
+            etiqueta="Research Estilo LoL",
+            excluir=excluir,
+            thinking_budget=0,
+            preferir_flash=True,
+        )
+        if not texto:
+            break
+        datos = ia_clientes.extraer_json(texto)
+        obj = datos[0] if (isinstance(datos, list) and datos and isinstance(datos[0], dict)) else (datos if isinstance(datos, dict) else {})
+        ganchos_raw = obj.get("ganchos") if isinstance(obj, dict) else []
+        ctas_raw = obj.get("ctas") if isinstance(obj, dict) else []
+
+        g_tmp: list[str] = []
+        for g in (ganchos_raw or []):
+            gl = _limpiar_frase(g, max_len=34)
+            if gl and len(gl) >= 8 and gl.lower() not in {x.lower() for x in g_tmp}:
+                g_tmp.append(gl)
+
+        c_tmp: list[str] = []
+        for c in (ctas_raw or []):
+            cl = _limpiar_frase(c, max_len=36)
+            if cl and len(cl) >= 8 and not _es_cta_encuesta_generica(cl) and cl.lower() not in {x.lower() for x in c_tmp}:
+                c_tmp.append(cl)
+
+        if g_tmp and c_tmp:
+            ganchos, ctas, fuente_ok = g_tmp, c_tmp, fuente
+            break
+        if fuente:
+            excluir.add(fuente)
+        if intento == 0:
+            print(f"⚠️ {fuente} devolvió JSON incompleto; reintentando con siguiente proveedor de respaldo...")
+
+    if not ganchos and not ctas:
+        raise RuntimeError("No se pudieron destilar patrones válidos (JSON incompleto en los proveedores).")
+
+    print(f"✨ Patrones destilados con {fuente_ok}: {len(ganchos)} ganchos y {len(ctas)} CTAs.")
+    return {"ganchos": ganchos, "ctas": ctas}
+
+
+def investigar_canales_youtube(
+    canales: list[str] | None = None,
+    max_por_canal: int = 35,
+    path: Path | None = None,
+) -> dict:
+    """Extrae metadatos con yt-dlp de los canales referentes, destila con IA y guarda App/banco_estilo.json."""
+    canales_eff = [c.strip() for c in (canales or CANALES_DEFECTO) if str(c).strip()]
+    muestras: list[dict] = []
+    for canal in canales_eff:
+        print(f"🔎 Analizando canal {canal} (hasta {max_por_canal} Shorts/videos)...")
+        items = extraer_metadatos_canal_ytdlp(canal, max_videos=max_por_canal)
+        print(f"   → {len(items)} títulos obtenidos de {canal}")
+        muestras.extend(items[:20])
+
+    if not muestras:
+        raise RuntimeError("No se pudieron extraer títulos de ningún canal. Revisá tu conexión y yt-dlp.")
+
+    destilado = _destilar_patrones_con_ia(muestras, config=_cargar_config_seguro())
+    data = cargar_banco_estilo(path)
+    data["canales"] = canales_eff
+    data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+    if destilado.get("ganchos"):
+        data["investigados"]["ganchos"] = destilado["ganchos"]
+    if destilado.get("ctas"):
+        data["investigados"]["ctas"] = destilado["ctas"]
+    data["investigados"]["titulos_referencia"] = [
+        f"{m['canal']}: {m['titulo']}" for m in muestras[:40]
+    ]
+    ruta_guardada = guardar_banco_estilo(data, path)
+    print(f"✅ Banco de estilo guardado en: {ruta_guardada}")
+    return data
+
+
+def _parse_args(argv=None):
+    p = argparse.ArgumentParser(description="Investigador y gestor de App/banco_estilo.json para ClipsLoL")
+    p.add_argument("--investigar", action="store_true", help="Investiga canales con yt-dlp y actualiza App/banco_estilo.json")
+    p.add_argument("--canales", default="", help="Lista separada por comas (ej: @Werlyb,@AloisNL,@Th3Antonio,@Makkro,@Aatreuslol)")
+    p.add_argument("--max", type=int, default=35, dest="max_por_canal", help="Máximo de videos a inspeccionar por canal")
+    p.add_argument("--mostrar", action="store_true", help="Muestra el contenido actual de App/banco_estilo.json")
+    return p.parse_args(argv)
+
+
+def main(argv=None) -> int:
+    args = _parse_args(argv)
+    if args.investigar:
+        canales = [c.strip() for c in args.canales.split(",") if c.strip()] if args.canales else CANALES_DEFECTO
+        investigar_canales_youtube(canales=canales, max_por_canal=args.max_por_canal)
+        return 0
+    if args.mostrar or not args.investigar:
+        data = cargar_banco_estilo()
+        print(json.dumps(data, indent=2, ensure_ascii=False))
+        return 0
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
