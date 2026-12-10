@@ -14,7 +14,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 GITHUB_REPO = "dylangig/ClipsLoL"
 
 
@@ -146,12 +146,29 @@ def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
 
 
 def _encontrar_origen_actualizacion(carpeta_extraida: Path) -> Path:
-    """Detecta si ClipsLoL/ y motor.exe están en la raíz o dentro de una subcarpeta."""
-    if (carpeta_extraida / "ClipsLoL").is_dir() or (carpeta_extraida / "motor.exe").is_file():
-        return carpeta_extraida
-    for sub in carpeta_extraida.iterdir():
-        if sub.is_dir() and ((sub / "ClipsLoL").is_dir() or (sub / "motor.exe").is_file()):
-            return sub
+    """Busca dinámicamente la carpeta que contiene motor.exe y la subcarpeta ClipsLoL/."""
+    cola: list[Path] = [carpeta_extraida]
+    visitados: list[Path] = []
+    while cola:
+        actual = cola.pop(0)
+        visitados.append(actual)
+        if (actual / "motor.exe").is_file() and (actual / "ClipsLoL").is_dir():
+            return actual
+        try:
+            subdirs = sorted(
+                (p for p in actual.iterdir() if p.is_dir() and p.name != "__MACOSX"),
+                key=lambda p: p.name.lower(),
+            )
+            cola.extend(subdirs)
+        except OSError:
+            pass
+
+    for actual in visitados:
+        if (actual / "ClipsLoL" / "ClipsLoL.exe").is_file() or (actual / "motor.exe").is_file():
+            return actual
+    for actual in visitados:
+        if (actual / "ClipsLoL").is_dir():
+            return actual
     return carpeta_extraida
 
 
@@ -201,29 +218,47 @@ def descargar_e_instalar_actualizacion(
         zf.extractall(extraido_dir)
 
     origen = _encontrar_origen_actualizacion(extraido_dir)
+    if not ((origen / "ClipsLoL").is_dir() and (origen / "motor.exe").is_file()):
+        raise FileNotFoundError(
+            f"El paquete de actualización no contiene 'ClipsLoL/' y 'motor.exe' (origen: {origen})."
+        )
+
+    origen_str = str(origen.resolve()).rstrip("\\/")
+    destino_str = str(base_app).rstrip("\\/")
+    update_dir_str = str(update_dir.resolve()).rstrip("\\/")
     bat_path = temp_dir / "actualizar_clipslol.bat"
 
-    # Script auxiliar: espera 2s, copia SOLO ClipsLoL\ y motor.exe, relanza y limpia %TEMP%\ClipsLoL_Update\
     bat_contenido = (
         "@echo off\r\n"
-        "timeout /t 2 /nobreak >nul\r\n"
-        f'if exist "{origen}\\ClipsLoL" (\r\n'
-        f'    xcopy "{origen}\\ClipsLoL" "{base_app}\\ClipsLoL\\" /E /I /Y >nul\r\n'
+        "chcp 65001 >nul\r\n"
+        f'set "ORIGEN={origen_str}"\r\n'
+        f'set "DESTINO={destino_str}"\r\n'
+        "taskkill /F /IM ClipsLoL.exe /T >nul 2>&1\r\n"
+        "taskkill /F /IM motor.exe /T >nul 2>&1\r\n"
+        "timeout /t 3 /nobreak >nul\r\n"
+        'robocopy "%ORIGEN%\\ClipsLoL" "%DESTINO%\\ClipsLoL" /MIR /R:5 /W:1 /LOG:"%TEMP%\\clipslol_update.log"\r\n'
+        "if errorlevel 8 goto :error\r\n"
+        'copy /Y "%ORIGEN%\\motor.exe" "%DESTINO%\\motor.exe" >>"%TEMP%\\clipslol_update.log" 2>&1\r\n'
+        "if errorlevel 1 goto :error\r\n"
+        'if exist "%DESTINO%\\ClipsLoL\\ClipsLoL.exe" (\r\n'
+        '    start "" "%DESTINO%\\ClipsLoL\\ClipsLoL.exe"\r\n'
         ")\r\n"
-        f'if exist "{origen}\\motor.exe" (\r\n'
-        f'    copy /Y "{origen}\\motor.exe" "{base_app}\\motor.exe" >nul\r\n'
-        ")\r\n"
-        f'if exist "{base_app}\\ClipsLoL\\ClipsLoL.exe" (\r\n'
-        f'    start "" "{base_app}\\ClipsLoL\\ClipsLoL.exe"\r\n'
-        ")\r\n"
-        f'rmdir /S /Q "{update_dir}" >nul 2>&1\r\n'
+        f'rmdir /S /Q "{update_dir_str}" >nul 2>&1\r\n'
         'del "%~f0" >nul 2>&1\r\n'
+        "exit /b 0\r\n"
+        "\r\n"
+        ":error\r\n"
+        "echo.\r\n"
+        "echo [ERROR] Fallo el reemplazo de archivos durante la actualizacion de ClipsLoL.\r\n"
+        'echo Revisa el registro de errores en "%TEMP%\\clipslol_update.log"\r\n'
+        "pause\r\n"
+        "exit /b 1\r\n"
     )
-    bat_path.write_text(bat_contenido, encoding="utf-8")
+    bat_path.write_text(bat_contenido, encoding="utf-8", newline="")
 
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
     subprocess.Popen(
-        ["cmd.exe", "/c", str(bat_path)],
+        ["cmd.exe", "/c", "start", "Actualizando ClipsLoL", "cmd.exe", "/c", str(bat_path)],
         creationflags=creationflags,
         close_fds=True,
     )
