@@ -1,0 +1,1173 @@
+"""titulos_ia.py — Generador de títulos con gancho viral basado en ejemplos (few-shot).
+
+Compartido por main.py (render automático) y gui.py (Galería).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import Any
+
+try:
+    from config_utils import CONFIG_PATH, obtener_campeon_manual
+except Exception:
+    CONFIG_PATH = Path(__file__).resolve().parent / "config.json"
+
+    def obtener_campeon_manual(config=None, metadata=None):
+        return None
+
+try:
+    import ia_clientes
+except Exception:
+    ia_clientes = None
+
+MAX_TITULO = 34
+MAX_TEXTO_PORTADA = 34
+MAX_TITULO_YT = 70
+
+# Carpeta logs junto a config.json en raíz de App/
+try:
+    import sys as _sys_t
+    from pathlib import Path as _Path_t
+    if getattr(_sys_t, "frozen", False):
+        _BASE_T = _Path_t(_sys_t.executable).resolve().parent
+        if _BASE_T.name.lower() == "clipslol":
+            _BASE_T = _BASE_T.parent
+    else:
+        _BASE_T = (_Path_t(__file__).resolve().parent.parent / "App")
+        if not _BASE_T.exists():
+            _BASE_T = _Path_t(__file__).resolve().parent
+    LOGS_DIR = _Path_t(os.environ.get("LOGS_DIR") or (_BASE_T / "logs"))
+except Exception:
+    LOGS_DIR = Path("logs")
+LOGS_DIR.mkdir(parents=True, exist_ok=True)
+HISTORIAL_GANCHOS_PATH = Path(os.environ.get("HISTORIAL_GANCHOS_PATH") or (LOGS_DIR / "historial_ganchos.json"))
+METRICAS_CLIPS_PATH = Path(os.environ.get("METRICAS_CLIPS_PATH") or (LOGS_DIR / "metricas_clips.jsonl"))
+
+JUGADA_PALABRAS_POR_CATEGORIA = {
+    "teamfight": ("pelea de equipo", "teamfight"),
+    "solokill": ("solo kill", "duelo ganado"),
+    "multikill": ("multikill", "varias bajas"),
+    "objetivo": ("robo de objetivo", "objetivo clave"),
+    "fail": ("fail", "jugada fallida"),
+    "reaccion_graciosa": ("reacción graciosa", "momento gracioso"),
+}
+
+# Alias
+JUGADA_PALABRAS = JUGADA_PALABRAS_POR_CATEGORIA
+PALABRAS_JUGADA = JUGADA_PALABRAS_POR_CATEGORIA
+
+CTA_POR_EVENTO = {
+    "solokill": "¿Lo peleabas o te ibas? 1 o 2",
+    "multikill": "Nota del 1 al 10 abajo",
+    "objetivo": "¿Robo limpio o sucio? A o B",
+    "fail": "¿Culpa de quién? A, B o C",
+    "teamfight": "¿Flash o te quedabas? 1 o 2",
+    "reaccion_graciosa": "¿Te reíste? 1 o 2",
+}
+
+BANCO_FALLBACK = {
+    "solokill": [
+        "Ganó el duelo en segundos.",
+        "No lo vio venir.",
+        "Lo borró en un segundo.",
+        "El 1v1 se definió rápido.",
+        "Duelo ganado sin flash.",
+    ],
+    "multikill": [
+        "Arrasó con toda la línea.",
+        "Se llevó a todos.",
+        "Limpieza total en segundos.",
+        "No quedó nadie en pie.",
+        "Varios en un segundo.",
+    ],
+    "outplay": [
+        "Lo outplayeó sin flash.",
+        "Esquivó todo y ganó.",
+        "Le ganó con poca vida.",
+        "El outplay que nadie esperaba.",
+        "Jugada imposible de creer.",
+    ],
+    "objetivo": [
+        "Robó el dragón al final.",
+        "Se llevó el baron.",
+        "Robo limpio en el pit.",
+        "El objetivo cambió de manos.",
+        "Robo decisivo en segundos.",
+    ],
+    "teamfight": [
+        "Ganó la pelea de equipo.",
+        "La teamfight se rompió.",
+        "Se llevó la pelea final.",
+        "El teamfight se definió.",
+        "Pelea ganada en segundos.",
+    ],
+    "escape": [
+        "Escapó con un pixel.",
+        "Se salvó por milímetros.",
+        "Huyó con la vida justa.",
+        "El escape fue milagroso.",
+        "Se salvó in extremis.",
+    ],
+    "fail": [
+        "Se tiró y se murió.",
+        "El error costó la partida.",
+        "Falló el flash clave.",
+        "El fail que dolió.",
+        "Jugada fallida en segundos.",
+    ],
+    "reaccion_graciosa": [
+        "La reacción lo dijo todo.",
+        "No pudo parar de reír.",
+        "El momento más gracioso.",
+        "Se murió de la risa.",
+        "La jugada que hizo reír.",
+    ],
+}
+
+
+
+_EMOJI_OVERLAY_RE = re.compile(
+    "["
+    "\U0001F000-\U0001FAFF"
+    "\U00002300-\U000023FF"
+    "\U000025A0-\U000027BF"
+    "\U00002B00-\U00002BFF"
+    "\U0000FE00-\U0000FE0F"
+    "\U000E0020-\U000E007F"
+    "\u200d\u20e3"
+    "]+",
+    flags=re.UNICODE,
+)
+
+
+def _es_char_emoji_overlay(ch: str) -> bool:
+    cp = ord(ch)
+    return (
+        0x1F000 <= cp <= 0x1FAFF
+        or 0x2300 <= cp <= 0x23FF
+        or 0x25A0 <= cp <= 0x27BF
+        or 0x2B00 <= cp <= 0x2BFF
+        or 0xFE00 <= cp <= 0xFE0F
+        or 0xE0020 <= cp <= 0xE007F
+        or cp in (0x200D, 0x20E3)
+    )
+
+
+def _tiene_emoji_overlay(texto: Any) -> bool:
+    s = str(texto or "")
+    if not s:
+        return False
+    if _EMOJI_OVERLAY_RE.search(s):
+        return True
+    return any(_es_char_emoji_overlay(ch) for ch in s)
+
+
+def _limpiar_emojis_overlay(texto: Any) -> str:
+    s = _EMOJI_OVERLAY_RE.sub("", str(texto or ""))
+    s = "".join(ch for ch in s if not _es_char_emoji_overlay(ch))
+    return re.sub(r"\s+", " ", s).strip()
+
+
+# obtener_campeon_manual se importa desde config_utils.py
+
+def cta_por_evento(tipo_evento):
+    t = str(tipo_evento or "").lower()
+    for k, v in CTA_POR_EVENTO.items():
+        if k in t:
+            return _limpiar_emojis_overlay(v)
+    # mapear etiquetas
+    if "solo" in t or "kill" in t:
+        return _limpiar_emojis_overlay(CTA_POR_EVENTO["solokill"])
+    if "double" in t or "triple" in t or "penta" in t or "ace" in t or "multi" in t:
+        return _limpiar_emojis_overlay(CTA_POR_EVENTO["multikill"])
+    if "baron" in t or "drag" in t or "heraldo" in t or "objet" in t or "robo" in t:
+        return _limpiar_emojis_overlay(CTA_POR_EVENTO["objetivo"])
+    if "fail" in t or "muerte" in t or "muri" in t:
+        return _limpiar_emojis_overlay(CTA_POR_EVENTO["fail"])
+    if "reaccion" in t or "graciosa" in t or "risa" in t:
+        return _limpiar_emojis_overlay(CTA_POR_EVENTO["reaccion_graciosa"])
+    if "team" in t or "pelea" in t or "fight" in t:
+        return _limpiar_emojis_overlay(CTA_POR_EVENTO["teamfight"])
+    return _limpiar_emojis_overlay(CTA_POR_EVENTO["solokill"])
+
+
+def _cargar_historial_ganchos():
+    try:
+        if HISTORIAL_GANCHOS_PATH.exists():
+            data = json.loads(HISTORIAL_GANCHOS_PATH.read_text(encoding="utf-8"))
+            if isinstance(data, list):
+                return [str(x) for x in data]
+    except Exception:
+        pass
+    return []
+
+
+def _guardar_historial_ganchos(hist):
+    try:
+        HISTORIAL_GANCHOS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        HISTORIAL_GANCHOS_PATH.write_text(json.dumps(hist, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception:
+        pass
+
+
+def registrar_gancho(gancho, historial=None):
+    hist = list(historial) if historial is not None else _cargar_historial_ganchos()
+    g = str(gancho or "").strip()
+    if not g or not validar_texto_overlay(g, comparar_fallback=False):
+        return hist
+    if g in hist:
+        hist.remove(g)
+    hist.append(g)
+    hist = hist[-50:]
+    _guardar_historial_ganchos(hist)
+    return hist
+
+
+# Set compartido para evitar repetición de ganchos dentro de un lote/VOD.
+ganchos_usados_lote = set()
+
+
+def resetear_ganchos_lote() -> set:
+    """Limpia el set compartido (sin recrearlo) para mantener referencias."""
+    try:
+        ganchos_usados_lote.clear()
+    except Exception:
+        pass
+    return ganchos_usados_lote
+
+
+GANCHO_PALABRAS_PROHIBIDAS = {"carrió", "carrileó", "carrio", "carrileo"}
+
+
+def _gancho_inventa_palabra(t):
+    low = str(t or "").lower()
+    for w in GANCHO_PALABRAS_PROHIBIDAS:
+        if w in low:
+            return True
+    # detectar verbos inventados obvios: palabras con conjugaciones inexistentes comunes
+    for w in ("carrió", "carrileó", "trolearon",):
+        if w in low:
+            return True
+    return False
+
+
+def validar_texto_overlay(texto, min_len=12, max_len=MAX_TEXTO_PORTADA, cta=None, referencias=None, comparar_fallback=True, historial=None):
+    raw = str(texto or "")
+    if _tiene_emoji_overlay(raw):
+        return False
+    t = " ".join(raw.split())
+    if len(t) < min_len or len(t) > max_len:
+        return False
+    low = t.lower()
+    if any(inv in low for inv in ("opiná", "opina", "contame", "contá", "votá", "vota", "comentá", "comenta", "decime", "decíme", "abajo")):
+        return False
+    if _gancho_inventa_palabra(t):
+        return False
+    ultima = t.split()[-1].rstrip("?!.¿¡")
+    if len(ultima) < 3:
+        return False
+    if not t.endswith(("?", "!", ".")):
+        return False
+    # el gancho genera curiosidad; el CTA es la unica pregunta -> el gancho no termina en '?'
+    if t.endswith("?"):
+        return False
+    # no repetir estructura inicial "¿Quién…" mas de 2 veces en ultimos 5
+    hist = historial if historial is not None else _cargar_historial_ganchos()
+    recientes = hist[-5:]
+    primera = t.split()[0].lower().strip("?!.¿¡") if t.split() else ""
+    if primera in ("¿quién", "quién", "quien"):
+        cuenta = sum(1 for g in recientes if str(g).split() and str(g).split()[0].lower().strip("?!.¿¡") in ("¿quién", "quién", "quien"))
+        if cuenta >= 2:
+            return False
+    # no ser otra pregunta sobre lo mismo que el CTA
+    if cta is not None:
+        cta_t = " ".join(str(cta or "").split())
+        if cta_t and t.lower() == cta_t.lower():
+            return False
+    # rechazar idénticos o similares a ejemplos del prompt, banco fallback o historial
+    if comparar_fallback:
+        refs = list(referencias or [])
+        refs.extend(ejemplos_prompt_ganchos())
+        for v in BANCO_FALLBACK.values():
+            refs.extend(v)
+        refs.extend(hist)
+        if gancho_identico_o_similar(t, refs):
+            return False
+    return True
+
+
+def _ultimas_palabras_ganchos(n=3, historial=None):
+    hist = list(historial) if historial is not None else _cargar_historial_ganchos()
+    out = []
+    for g in hist[-n:]:
+        w = str(g or "").split()
+        if w:
+            out.append(w[0].lower().strip("?!.¿¡"))
+    return out
+
+
+def generar_texto_portada(contexto="", campeon="", evento="", categoria="solokill", api_key="", cta=None,
+                          usados=None, whisper="", usados_lote=None):
+    """Genera gancho overlay (<=34 chars) con validación, anti-repetición y fallback.
+
+    Descarta cualquier gancho ya usado en el lote (``usados``/``usados_lote``) o en
+    el historial reciente (últimos 50), rotando con selección aleatoria controlada.
+    """
+    import random
+    global ganchos_usados_lote
+    _manual = obtener_campeon_manual()
+    if _manual:
+        campeon = _manual
+    if usados_lote is not None:
+        ganchos_usados_lote = usados_lote
+    usados_set = usados if usados is not None else ganchos_usados_lote
+    if usados_set is None:
+        usados_set = set()
+    try:
+        ganchos_usados_lote = usados_set
+    except Exception:
+        pass
+
+    cat = str(categoria or "").lower().strip()
+    if cat not in BANCO_FALLBACK:
+        if "outplay" in cat or "1v" in cat:
+            cat = "outplay"
+        elif "escape" in cat or "huida" in cat:
+            cat = "escape"
+        elif "team" in cat or "pelea" in cat or "fight" in cat:
+            cat = "teamfight"
+        elif "multi" in cat or "double" in cat or "triple" in cat or "penta" in cat or "ace" in cat:
+            cat = "multikill"
+        elif "obj" in cat or "robo" in cat or "baron" in cat or "drag" in cat:
+            cat = "objetivo"
+        elif "reaccion" in cat or "graciosa" in cat or "risa" in cat:
+            cat = "reaccion_graciosa"
+        elif "fail" in cat or "muerte" in cat or "error" in cat:
+            cat = "fail"
+        else:
+            cat = "solokill"
+    if cta is None:
+        try:
+            cta = cta_por_evento(cat)
+        except Exception:
+            cta = None
+
+    hist = _cargar_historial_ganchos()
+    recientes = set(str(x).strip() for x in hist[-50:])
+    prohibidos = set(str(x).strip() for x in usados_set) | recientes
+
+    # Candidatos: IA (si hay key) + banco de la categoría + todos los bancos.
+    candidatos = []
+    try:
+        if api_key or _resolver_api_key(api_key):
+            opts = generar_opciones_titulo(" ".join([str(contexto or ""), str(whisper or ""), str(evento or "")]).strip(),
+                                           campeon=campeon, api_key=api_key, cantidad=6)
+            for o in (opts or []):
+                candidatos.append(" ".join(str(o or "").split()))
+    except Exception:
+        pass
+    banco = BANCO_FALLBACK.get(cat, BANCO_FALLBACK["solokill"])
+    candidatos.extend(banco)
+    for v in BANCO_FALLBACK.values():
+        candidatos.extend(v)
+    # dedup case-insensitive
+    vistos = set(); uniq = []
+    for c in candidatos:
+        c2 = " ".join(str(c or "").split())
+        if not c2 or c2.lower() in vistos:
+            continue
+        vistos.add(c2.lower()); uniq.append(c2)
+
+    disponibles = [c for c in uniq
+                   if c not in prohibidos
+                   and validar_texto_overlay(c, min_len=3, max_len=MAX_TEXTO_PORTADA,
+                                            cta=cta, comparar_fallback=False)]
+    # selección aleatoria controlada
+    try:
+        random.Random(42).shuffle(disponibles)
+    except Exception:
+        pass
+
+    candidato = ""
+    if disponibles:
+        candidato = disponibles[0]
+    else:
+        # intentar cualquier banco no usado (relajar validación)
+        for c in uniq:
+            if c not in prohibidos:
+                candidato = c
+                break
+        if not candidato and uniq:
+            candidato = uniq[0]
+
+    if not candidato:
+        candidato = banco[0] if banco else "¿Skill o suerte? Votá abajo"
+    # sanitizar emojis
+    candidato = _limpiar_emojis_overlay(candidato)
+    if len(candidato) > MAX_TEXTO_PORTADA:
+        corte = candidato[:MAX_TEXTO_PORTADA]
+        idx = corte.rfind(" ")
+        if idx >= 8:
+            candidato = corte[:idx].rstrip(" ,;:-")
+    if not candidato:
+        candidato = _limpiar_emojis_overlay(banco[0] if banco else "Ganó el duelo en segundos.")
+
+    # registrar en lote + historial al instante
+    try:
+        usados_set.add(candidato)
+    except Exception:
+        pass
+    try:
+        registrar_gancho(candidato)
+    except Exception:
+        pass
+    return candidato
+
+
+def _sin_emojis(texto):
+    return _limpiar_emojis_overlay(texto)
+
+
+def generar_ideas_gancho(contexto_usuario="", campeon="", cantidad=4, api_key=""):
+    """Genera `cantidad` ideas de gancho corto (3-6 palabras, <=34 chars, sin emojis)."""
+    import random
+    cantidad = max(1, int(cantidad or 4))
+    ideas = []
+    vistos = set()
+    # IA (multi-proveedor vía ia_clientes o api_key explícita)
+    api = _resolver_api_key(api_key)
+    if api or ia_clientes is not None:
+        try:
+            opts = generar_opciones_titulo(
+                contexto_usuario, campeon=campeon, api_key=api_key, cantidad=cantidad + 3
+            )
+            for o in (opts or []):
+                op = _limpiar_texto_opcion(o)
+                op = _sin_emojis(op)
+                op = " ".join(op.split()).rstrip("?")
+                if not op:
+                    continue
+                palabras = op.split()
+                if len(palabras) > 6:
+                    op = " ".join(palabras[:6]).rstrip(" ,;:-?")
+                    palabras = op.split()
+                if len(palabras) < 3 or len(palabras) > 6:
+                    continue
+                if not op.endswith((".", "!")):
+                    if len(op) + 1 <= MAX_TEXTO_PORTADA:
+                        op = op + "."
+                    else:
+                        continue
+                if len(op) > MAX_TEXTO_PORTADA or op.lower() in vistos:
+                    continue
+                if not validar_texto_overlay(op, min_len=3, max_len=MAX_TEXTO_PORTADA, comparar_fallback=False):
+                    continue
+                vistos.add(op.lower())
+                ideas.append(op)
+                if len(ideas) >= cantidad:
+                    break
+        except Exception:
+            pass
+    # fallback: todos los ganchos del banco
+    if len(ideas) < cantidad:
+        pool = []
+        for v in BANCO_FALLBACK.values():
+            pool.extend(v)
+        try:
+            random.Random(7).shuffle(pool)
+        except Exception:
+            pass
+        for b in pool:
+            op = _sin_emojis(" ".join(str(b or "").split()))
+            if not op or op.lower() in vistos:
+                continue
+            if len(op.split()) < 3 or len(op.split()) > 6:
+                continue
+            if len(op) > MAX_TEXTO_PORTADA:
+                continue
+            vistos.add(op.lower()); ideas.append(op)
+            if len(ideas) >= cantidad:
+                break
+    # completar si faltan (ciclar)
+    i = 0
+    pool2 = [" ".join(str(b or "").split()) for v in BANCO_FALLBACK.values() for b in v]
+    while len(ideas) < cantidad and pool2:
+        op = _sin_emojis(pool2[i % len(pool2)])
+        if op and op.lower() not in vistos:
+            vistos.add(op.lower()); ideas.append(op)
+        i += 1
+        if i > 100:
+            break
+    return ideas[:cantidad]
+
+
+def categoria_evento(texto):
+    t = str(texto or "").lower()
+    if any(k in t for k in ("outplay", "1v2", "1v3", "1vs2", "1vs3", "1 vs 2", "1 vs 3")):
+        return "outplay"
+    if any(k in t for k in ("escape", "huida", "salv", "pixel")):
+        return "escape"
+    if any(k in t for k in ("double", "triple", "quadra", "penta", "ace", "multi")):
+        return "multikill"
+    if any(k in t for k in ("baron", "drag", "heraldo", "objet", "robo", "torre", "inhib")):
+        return "objetivo"
+    if any(k in t for k in ("reaccion", "graciosa", "risa")):
+        return "reaccion_graciosa"
+    if any(k in t for k in ("fail", "muerte", "muri", "error")):
+        return "fail"
+    if any(k in t for k in ("team", "pelea", "fight", "teamfight")):
+        return "teamfight"
+    if any(k in t for k in ("solo", "1v1", "1vs1", "kill", "solokill")):
+        return "solokill"
+    return "solokill"
+
+
+def _normalizar_palabras(texto):
+    return [w.lower().strip("?!.¿¡,;:") for w in str(texto or "").split() if w.strip()]
+
+
+def _normalizar_gancho_clave(texto):
+    return re.sub(r"[^a-záéíóúñ0-9 ]", "", str(texto or "").lower()).strip()
+
+
+def similitud_ganchos(a, b):
+    import difflib
+    a = _normalizar_gancho_clave(a)
+    b = _normalizar_gancho_clave(b)
+    if not a or not b:
+        return 0.0
+    return difflib.SequenceMatcher(None, a, b).ratio()
+
+
+def gancho_identico_o_similar(gancho, referencias, umbral=0.85):
+    g = _normalizar_gancho_clave(gancho)
+    if not g:
+        return False
+    for ref in (referencias or []):
+        r = _normalizar_gancho_clave(ref)
+        if not r:
+            continue
+        if g == r:
+            return True
+        if similitud_ganchos(g, r) > umbral:
+            return True
+    return False
+
+
+def ejemplos_prompt_ganchos():
+    return [
+        "Esto se descontroló en segundos.",
+        "Nadie esperaba que terminara así.",
+        "Un solo error y se cae todo.",
+        "Este duelo se definió en un segundo",
+        "Parecía imposible, pero mirá el final.",
+    ]
+
+
+def jugada_en_palabras(categoria, gancho="", campeon=None):
+    cat = str(categoria or "").lower().strip()
+    # normalizar categorias
+    if cat not in JUGADA_PALABRAS_POR_CATEGORIA:
+        # intentar mapear
+        if "team" in cat or "pelea" in cat or "fight" in cat:
+            cat = "teamfight"
+        elif "solo" in cat or "kill" in cat or "duelo" in cat:
+            cat = "solokill"
+        elif "multi" in cat or "double" in cat or "triple" in cat or "penta" in cat or "ace" in cat:
+            cat = "multikill"
+        elif "obj" in cat or "robo" in cat or "baron" in cat or "drag" in cat:
+            cat = "objetivo"
+        elif "reaccion" in cat or "graciosa" in cat or "risa" in cat:
+            cat = "reaccion_graciosa"
+        elif "fail" in cat or "muerte" in cat or "error" in cat:
+            cat = "fail"
+        else:
+            cat = "solokill"
+    variantes = JUGADA_PALABRAS_POR_CATEGORIA.get(cat, ("jugada", "jugada destacada"))
+    hook_words = set(_normalizar_palabras(gancho))
+    elegida = None
+    for v in variantes:
+        vwords = set(_normalizar_palabras(v))
+        if not (vwords & hook_words):
+            elegida = v
+            break
+    if elegida is None:
+        # ambas chocan
+        if campeon:
+            elegida = str(campeon).strip()
+        else:
+            elegida = "LoL"
+    return elegida
+
+
+def generar_titulo_yt(campeon, jugada, gancho="", max_len=MAX_TITULO_YT):
+    champ = (campeon or "").strip()
+    # limpiar "Clip NN" y nombres de carpeta del jugada
+    jug = re.sub(r"(?i)\bclip\s*\d+\b", "", str(jugada or "")).strip()
+    jug = re.sub(r"\s+", " ", jug).strip()
+    g = (gancho or "").strip()
+    if champ:
+        base = f"{champ} {jug}: {g} | LoL" if g else f"{champ} {jug} | LoL"
+    else:
+        base = f"{jug} en LoL: {g}" if g else f"{jug} en LoL"
+    if len(base) > max_len:
+        # quitar " | LoL"
+        if " | LoL" in base:
+            base = base.replace(" | LoL", "")
+        if len(base) > max_len and g:
+            # usar sin gancho
+            if champ:
+                base = f"{champ} {jug} | LoL"
+            else:
+                base = f"{jug} en LoL"
+    return base
+
+
+def sanitizar_texto_overlay_ti(texto):
+    return _limpiar_emojis_overlay(texto)
+
+
+# ------------------------------------------------------------------ Normalización fonética LoL (Whisper ES)
+_CORRECCIONES_FONETICAS_LOL: list[tuple[re.Pattern[str], str]] = [
+    # Campeones frecuentes con errores fonéticos en Whisper español
+    (re.compile(r"\b(?:taliza|taliya|talisha|talia|talía|taliá)\b", re.IGNORECASE), "Taliyah"),
+    (re.compile(r"\b(?:sahen|sajen|sajén|zahen|zajen|saen|zaen)\b", re.IGNORECASE), "Zaahen"),
+    (re.compile(r"\b(?:yone|llone|yoni|lloni|ione)\b", re.IGNORECASE), "Yone"),
+    (re.compile(r"\b(?:yasuo|yasúo|llasuo)\b", re.IGNORECASE), "Yasuo"),
+    (re.compile(r"\b(?:atrox|atróx|aatrox)\b", re.IGNORECASE), "Aatrox"),
+    (re.compile(r"\b(?:irelia|irelía)\b", re.IGNORECASE), "Irelia"),
+    (re.compile(r"\b(?:mordecaiser|mordekaiser)\b", re.IGNORECASE), "Mordekaiser"),
+    (re.compile(r"\b(?:kaisa|kai'sa|caísa)\b", re.IGNORECASE), "Kai'Sa"),
+    (re.compile(r"\b(?:ksante|k'sante|casante)\b", re.IGNORECASE), "K'Sante"),
+    (re.compile(r"\b(?:khazix|kha'zix|casix|jazix)\b", re.IGNORECASE), "Kha'Zix"),
+    (re.compile(r"\b(?:li\s+sin|lisin|lee\s+sin)\b", re.IGNORECASE), "Lee Sin"),
+    (re.compile(r"\b(?:biego|viego)\b", re.IGNORECASE), "Viego"),
+    (re.compile(r"\b(?:silas|sylas)\b", re.IGNORECASE), "Sylas"),
+    (re.compile(r"\b(?:ambesa|ambessa)\b", re.IGNORECASE), "Ambessa"),
+    (re.compile(r"\b(?:huei|hwei)\b", re.IGNORECASE), "Hwei"),
+    (re.compile(r"\b(?:darius)\b", re.IGNORECASE), "Darius"),
+    # Términos de juego mal transcritos
+    (re.compile(r"\b(?:ganquear|ganquiar|gankiar|gankear)\b", re.IGNORECASE), "gankear"),
+    (re.compile(r"\b(?:ganqueo|gankeo)\b", re.IGNORECASE), "gankeo"),
+    (re.compile(r"\b(?:ganqueado|gankeado)\b", re.IGNORECASE), "gankeado"),
+    (re.compile(r"\b(?:ganck|gank)\b", re.IGNORECASE), "gank"),
+    (re.compile(r"\b(?:flachear|flashear)\b", re.IGNORECASE), "flashear"),
+    (re.compile(r"\b(?:flacheo|flasheo)\b", re.IGNORECASE), "flasheo"),
+    (re.compile(r"\b(?:ultiar|ultear)\b", re.IGNORECASE), "ultear"),
+    (re.compile(r"\b(?:farmiar|farmear)\b", re.IGNORECASE), "farmear"),
+    (re.compile(r"\b(?:pushiar|pushear)\b", re.IGNORECASE), "pushear"),
+    (re.compile(r"\b(?:fidear|feedear)\b", re.IGNORECASE), "feedear"),
+    (re.compile(r"\b(?:quitear|quitiar|kitiar|kitear)\b", re.IGNORECASE), "kitear"),
+    (re.compile(r"\b(?:veitear|baitear)\b", re.IGNORECASE), "baitear"),
+    (re.compile(r"\b(?:guardear|wardear)\b", re.IGNORECASE), "wardear"),
+    (re.compile(r"\b(?:esmait|smait|smite)\b", re.IGNORECASE), "smite"),
+    (re.compile(r"\b(?:nashor|nayor)\b", re.IGNORECASE), "Nashor"),
+    (re.compile(r"\b(?:penta\s+kill|pentakill)\b", re.IGNORECASE), "pentakill"),
+    (re.compile(r"\b(?:solo\s+kill|solokill)\b", re.IGNORECASE), "solokill"),
+]
+
+
+def normalizar_transcripcion_lol(texto: Any) -> str:
+    """Corrige errores fonéticos comunes de Whisper en español para términos/campeones de LoL."""
+    s = re.sub(r"\s+", " ", str(texto or "")).strip()
+    if not s:
+        return ""
+    for patron, reemplazo in _CORRECCIONES_FONETICAS_LOL:
+        s = patron.sub(reemplazo, s)
+    return re.sub(r"\s+", " ", s).strip()
+
+
+# ------------------------------------------------------------------ Helpers limpios de Copy (TikTok / YouTube)
+_HASHTAGS_RELLENO_TIKTOK = {"#parati", "#fyp", "#foryou", "#foryoupage", "#viral", "#trending", "#shorts"}
+
+
+def _extraer_mencion_canal(link: str, cta_actual: str = "") -> str:
+    """Convierte un link de canal (desde config.json) en una mención limpia sin URLs ni duplicados."""
+    url = str(link or "").strip()
+    if not url:
+        return ""
+    m = re.search(r"twitch\.tv/([A-Za-z0-9_]+)", url, re.IGNORECASE)
+    if m:
+        canal = m.group(1)
+        if canal.lower() in str(cta_actual or "").lower():
+            return ""
+        if "streams en vivo" in str(cta_actual or "").lower():
+            return f"Twitch: {canal}"
+        return f"Streams en vivo en Twitch: {canal}"
+    limpio = re.sub(r"https?://", "", url).strip().rstrip("/")
+    if not limpio or limpio.lower() in str(cta_actual or "").lower():
+        return ""
+    return limpio
+
+
+def _limpiar_cta_unico(cta: str) -> str:
+    """Limpia un CTA único eliminando emojis, URLs crudas y frases consecutivas repetidas."""
+    s = _limpiar_emojis_overlay(cta or "")
+    s = re.sub(
+        r"https?://\S+",
+        lambda m: _extraer_mencion_canal(m.group(0)) or re.sub(r"https?://", "", m.group(0)).strip("/"),
+        s,
+    )
+    partes = re.split(r"(?<=[.!?])\s+", s)
+    vistos: set[str] = set()
+    salida: list[str] = []
+    for p in partes:
+        k = p.strip().lower()
+        if not k or k in vistos:
+            continue
+        vistos.add(k)
+        salida.append(p.strip())
+    return " ".join(salida).strip()
+
+
+def _construir_hashtags_relevantes(campeon: str = "", hashtags_extra: Any = None, incluir_shorts: bool = False, max_tags: int = 5) -> list[str]:
+    """Arma hashtags relevantes del juego y campeón, evitando tags de relleno como #parati."""
+    tags: list[str] = []
+    seen: set[str] = set()
+
+    def _add(tag: str) -> None:
+        t = str(tag or "").strip()
+        if not t:
+            return
+        if not t.startswith("#"):
+            t = "#" + re.sub(r"[^A-Za-z0-9Á-ÿ_]", "", t)
+        if len(t) <= 1:
+            return
+        low = t.lower()
+        if not incluir_shorts and low == "#shorts":
+            return
+        if not incluir_shorts and low in _HASHTAGS_RELLENO_TIKTOK:
+            return
+        if low in seen:
+            return
+        seen.add(low)
+        tags.append(t)
+
+    _add("#leagueoflegends")
+    _add("#lol")
+    _add("#toplane")
+    champ_clean = re.sub(r"[^A-Za-z0-9Á-ÿ]", "", str(campeon or "").strip()).lower()
+    if champ_clean:
+        _add(f"#{champ_clean}")
+    _add("#lollatam")
+
+    if isinstance(hashtags_extra, str):
+        extras = hashtags_extra.replace(",", " ").split()
+    elif isinstance(hashtags_extra, (list, tuple, set)):
+        extras = [str(x) for x in hashtags_extra]
+    else:
+        extras = []
+    for ex in extras:
+        _add(ex)
+
+    if incluir_shorts:
+        _add("#Shorts")
+    return tags[:max_tags]
+
+
+def construir_caption_tiktok(
+    gancho_o_titulo: str,
+    descripcion: str = "",
+    cta: str = "",
+    link_canal: str = "",
+    campeon: str = "",
+    hashtags: Any = None,
+) -> str:
+    """Arma Caption TikTok en bloques limpios separados por \\n, sin CTAs duplicados ni #parati."""
+    bloques: list[str] = []
+
+    linea1 = _limpiar_emojis_overlay(re.sub(r"_+", " ", str(gancho_o_titulo or ""))).strip()
+    if linea1:
+        bloques.append(linea1)
+
+    desc_limpia = _limpiar_emojis_overlay(" ".join(str(descripcion or "").splitlines())).strip()
+    if (
+        desc_limpia
+        and not desc_limpia.lower().startswith("detectado por")
+        and desc_limpia.lower() != linea1.lower()
+        and desc_limpia.lower() not in linea1.lower()
+        and linea1.lower() not in desc_limpia.lower()
+    ):
+        if len(desc_limpia) > 140:
+            corte = desc_limpia[:137].rsplit(" ", 1)[0].strip()
+            desc_limpia = (corte or desc_limpia[:137]).rstrip(",;:-") + "..."
+        bloques.append(desc_limpia)
+
+    cta_limpio = _limpiar_cta_unico(cta)
+    mencion = _extraer_mencion_canal(link_canal, cta_actual=cta_limpio)
+    bloque_cta = "\n".join(x for x in (cta_limpio, mencion) if x).strip()
+    if bloque_cta:
+        bloques.append(bloque_cta)
+
+    tags = _construir_hashtags_relevantes(campeon=campeon, hashtags_extra=hashtags, incluir_shorts=False, max_tags=5)
+    if tags:
+        bloques.append(" ".join(tags))
+
+    caption = "\n".join(bloques).strip()
+    if len(caption) > 2200:
+        caption = caption[:2197].rstrip() + "..."
+    return caption
+
+
+def construir_descripcion_youtube(
+    descripcion: str = "",
+    cta: str = "",
+    link_canal: str = "",
+    campeon: str = "",
+    hashtags: Any = None,
+    titulo: str = "",
+) -> str:
+    """Arma Descripción YouTube limpia sin emojis, usando exclusivamente config/metadata."""
+    lineas: list[str] = []
+    desc_limpia = _limpiar_emojis_overlay(str(descripcion or "")).strip()
+    tit_limpio = _limpiar_emojis_overlay(str(titulo or "")).strip()
+    if (
+        desc_limpia
+        and not desc_limpia.lower().startswith("detectado por")
+        and desc_limpia.lower() != tit_limpio.lower()
+    ):
+        lineas.append(desc_limpia)
+
+    cta_limpio = _limpiar_emojis_overlay(str(cta or "")).strip()
+    if cta_limpio:
+        lineas.append(cta_limpio)
+
+    link_limpio = str(link_canal or "").strip()
+    if link_limpio and link_limpio.lower() not in cta_limpio.lower():
+        lineas.append(f"Streams en vivo: {link_limpio}")
+
+    tags = _construir_hashtags_relevantes(campeon=campeon, hashtags_extra=hashtags, incluir_shorts=True, max_tags=6)
+    tag_str = " ".join(tags)
+    cuerpo = "\n".join(lineas).strip()
+    if cuerpo and tag_str:
+        return f"{cuerpo}\n\n{tag_str}"
+    return cuerpo or tag_str
+
+
+
+def _resolver_api_key(api_key: str = "") -> str:
+    k = (api_key or "").strip()
+    if k:
+        return k
+    k = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if k:
+        return k
+    for cfg in (Path(CONFIG_PATH), Path.cwd() / "config.json", Path(__file__).resolve().parent / "config.json"):
+        if cfg.exists():
+            try:
+                data = json.loads(cfg.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    val = (data.get("proveedores") or {}).get("gemini")
+                    if val:
+                        return str(val).strip()
+            except Exception:
+                pass
+    return ""
+
+
+def _http_json(url, headers, payload, timeout=20):
+    data = json.dumps(payload).encode("utf-8")
+    req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        return json.loads(raw)
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read().decode("utf-8", errors="replace")
+        except Exception:
+            body = ""
+        raise RuntimeError(f"{e.code} {e.reason}: {body[:300]}")
+    except Exception as e:
+        raise RuntimeError(str(e))
+
+
+def _llamar_gemini(api_key: str, prompt: str, timeout: float = 12.0) -> str:
+    gen_cfg = {
+        "maxOutputTokens": 2048,
+        "temperature": 0.85,
+        "thinking_config": {"thinking_budget": 0},
+    }
+    headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
+    urls = [
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+        "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent",
+    ]
+    last_err = ""
+    for url in urls:
+        for usar_thinking in (True, False):
+            cfg_actual = dict(gen_cfg) if usar_thinking else {k: v for k, v in gen_cfg.items() if k != "thinking_config"}
+            body = {"contents": [{"parts": [{"text": prompt}]}], "generationConfig": cfg_actual}
+            try:
+                data = _http_json(url, headers, body, timeout=timeout)
+                cands = data.get("candidates") or []
+                if cands:
+                    parts = (cands[0].get("content") or {}).get("parts") or []
+                    trozos = [
+                        str(p.get("text"))
+                        for p in parts
+                        if isinstance(p, dict) and not p.get("thought") and p.get("text")
+                    ]
+                    if trozos:
+                        return "".join(trozos)
+                if isinstance(data.get("text"), str) and data["text"]:
+                    return data["text"]
+                raise RuntimeError("Respuesta sin texto")
+            except RuntimeError as e:
+                last_err = str(e)
+                if usar_thinking and ("400" in last_err or "thinking" in last_err.lower()):
+                    continue
+                break
+    raise RuntimeError(last_err or "Gemini sin respuesta")
+
+
+def _limpiar_texto_opcion(texto: Any) -> str:
+    s = _limpiar_emojis_overlay(texto)
+    s = s.replace("\r", " ").replace("\n", " ")
+    # quitar comillas (manteniendo apóstrofes internos como en Kai'Sa)
+    s = s.strip().strip("\"'«»“”‘’")
+    s = s.replace("\"", "").replace("«", "").replace("»", "").replace("“", "").replace("”", "")
+    # quitar tags de sonido tipo *RISA*
+    s = re.sub(r"\*[^*]*\*", " ", s)
+    s = re.sub(r"\[[^\]]*\]", " ", s)
+    # quitar hashtags
+    s = re.sub(r"#\S+", "", s)
+    # quitar numeración inicial
+    s = re.sub(r"^\s*(?:\d+[\.\)\-:]?|[-*•])\s*", "", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    # recorte inteligente a MAX_TITULO
+    if len(s) > MAX_TITULO:
+        corte = s[:MAX_TITULO]
+        idx = corte.rfind(" ")
+        if idx >= 12:
+            corte = corte[:idx]
+        s = corte.strip().rstrip(",;:-")
+    return s
+
+
+def _fallback_opciones(contexto_usuario: str, campeon: str, cantidad: int) -> list[str]:
+    import random
+    ctx = str(contexto_usuario or "").lower()
+    champ = str(campeon or "").strip()
+    if not champ:
+        # intentar extraer un campeón del contexto (palabra capitalizada)
+        m = re.search(r"\b([A-ZÁÉÍÓÚ][a-záéíóú]+(?:['’][A-Za-z]+)?)\b", contexto_usuario or "")
+        champ = m.group(1) if m else ""
+
+    # Plantillas dinámicas
+    plantillas = []
+    if champ:
+        plantillas.extend([
+            f"Ese {champ} está en otro nivel.",
+            f"¿Cómo zafó ese {champ}?",
+            f"El {champ} que todos queremos.",
+            f"No respetaron al {champ}.",
+        ])
+    
+    if "gank" in ctx or "2v1" in ctx or "1v2" in ctx:
+        plantillas.extend([
+            "Le quisieron hacer el gank.",
+            "1vs2 y no se inmutó.",
+            "Pensaron que lo tenían.",
+            "El gank que salió mal.",
+        ])
+    elif "fail" in ctx or "malo" in ctx or "horrible" in ctx:
+        plantillas.extend([
+            "El fail que dolió ver.",
+            "No salió como esperaba.",
+            "Un error y a la base.",
+            "¿Qué quiso hacer ahí?",
+        ])
+    elif "outplay" in ctx or "skill" in ctx:
+        plantillas.extend([
+            "Pura mecánica en segundos.",
+            "Lo mandó a dormir.",
+            "El outplay que nadie vio.",
+            "Le rompió la cintura.",
+        ])
+    
+    # Base genérica si faltan
+    plantillas.extend([
+        "¿Skill o suerte? Votá abajo",
+        "1vs3 y no tilteé. ¿Vos zafabas?",
+        "Del 1 al 10, qué tan sucia fue.",
+        "Esperá el final, no lo vio venir.",
+        "Fue mérito mío o trolearon los 3.",
+    ])
+
+    random.shuffle(plantillas)
+    salida: list[str] = []
+    vistos = set()
+    for t in plantillas:
+        op = _limpiar_texto_opcion(t)
+        if not op:
+            continue
+        key = op.lower()
+        if key in vistos:
+            continue
+        vistos.add(key)
+        salida.append(op)
+        if len(salida) >= cantidad:
+            break
+    
+    # Si aún faltan, usar banco de ganchos general
+    if len(salida) < cantidad:
+        pool = [g for v in BANCO_FALLBACK.values() for g in v]
+        random.shuffle(pool)
+        for p in pool:
+            op = _limpiar_texto_opcion(p)
+            if op and op.lower() not in vistos:
+                vistos.add(op.lower())
+                salida.append(op)
+                if len(salida) >= cantidad:
+                    break
+                    
+    return salida[:cantidad]
+
+
+# Aliases de compatibilidad
+validar_gancho = validar_texto_overlay
+validar_gancho_overlay = validar_texto_overlay
+jugada_palabras = jugada_en_palabras
+jugada_palabras_por_categoria = jugada_en_palabras
+palabras_jugada = jugada_en_palabras
+
+
+def _parsear_opciones(texto: str, cantidad: int) -> list[str]:
+    opciones: list[str] = []
+    vistos = set()
+    # intentar JSON
+    try:
+        import json as _json
+        # buscar array
+        m = re.search(r"\[[\s\S]*\]", texto or "")
+        cand = m.group(0) if m else (texto or "")
+        data = _json.loads(cand)
+        if isinstance(data, list):
+            for item in data:
+                if isinstance(item, dict):
+                    val = item.get("titulo") or item.get("title") or item.get("opcion")
+                else:
+                    val = item
+                op = _limpiar_texto_opcion(val)
+                if op and op.lower() not in vistos:
+                    vistos.add(op.lower())
+                    opciones.append(op)
+    except Exception:
+        pass
+    if len(opciones) < cantidad:
+        for linea in (texto or "").splitlines():
+            op = _limpiar_texto_opcion(linea)
+            if op and op.lower() not in vistos:
+                vistos.add(op.lower())
+                opciones.append(op)
+            if len(opciones) >= cantidad:
+                break
+    return opciones
+
+
+PROMPT_FEW_SHOT = """Sos un generador de ganchos cortos de debate para clips de League of Legends (streamer rioplatense, tono natural, sin hashtags ni comillas).
+
+INSTRUCCIÓN PRINCIPAL (OBLIGATORIA):
+Interpretá y priorizá el contexto del usuario: "{contexto}". 
+Si el contexto menciona una situación específica (ej. "me gankearon", "Jax 1v2", "fail de flash"), el gancho DEBE basarse en eso.
+PROHIBIDO devolver frases genéricas si hay un contexto claro.
+
+Referencia de ESTILO (no copiar literalmente):
+- "Esto se descontroló en segundos"
+- "Nadie esperaba que terminara así"
+- "Un solo error y se cae todo"
+- "Este duelo se definió en un segundo"
+- "Parecía imposible, pero mirá el final"
+
+Reglas:
+- Generá ganchos de máximo 45 caracteres orientados a curiosidad o debate rápido en español LATAM.
+- No uses invitaciones a responder (Opiná, Contame, Votá, Comentá, Decime, abajo) dentro del gancho.
+- Sin hashtags, sin comillas y sin emojis Unicode (el texto se quema sobre el video). 
+- Devolvé exactamente {cantidad} opciones nuevas y distintas, una por línea, sin numeración.
+"""
+
+
+def generar_opciones_titulo(contexto_usuario, titulo_actual="", campeon="", api_key="", cantidad=3):
+    import random
+    cantidad = max(1, int(cantidad or 1))
+    contexto = normalizar_transcripcion_lol(contexto_usuario or "")
+    titulo_actual = (titulo_actual or "").strip()
+    campeon = (campeon or "").strip()
+    key_explicita = (api_key or "").strip()
+
+    user_text = f"Contexto/notas: {contexto}\n"
+    if titulo_actual:
+        user_text += f"Título actual: {titulo_actual}\n"
+    if campeon:
+        user_text += f"Campeón: {campeon}\n"
+
+    semilla = random.randint(1, 9999)
+    prompt = (
+        PROMPT_FEW_SHOT.format(contexto=contexto or "jugada de LoL", cantidad=cantidad)
+        + f"\nSemilla: {semilla}\n"
+        + user_text
+        + "\nOpciones:"
+    )
+
+    opciones: list[str] = []
+
+    if key_explicita:
+        try:
+            texto_directo = _llamar_gemini(key_explicita, prompt, timeout=12.0)
+            if texto_directo:
+                opciones = _parsear_opciones(texto_directo, cantidad)
+        except Exception:
+            opciones = []
+
+    if not opciones and ia_clientes is not None and not key_explicita:
+        try:
+            # max_tokens >= 2048 + thinking_budget=0 + prioridad gemini-2.5-flash para respuesta en ~1-3s
+            texto, _fuente = ia_clientes._llm_chat(
+                prompt,
+                temperature=0.85,
+                max_tokens=2048,
+                timeout=15.0,
+                etiqueta="Ganchos",
+                thinking_budget=0,
+                preferir_flash=True,
+            )
+            if texto:
+                opciones = _parsear_opciones(texto, cantidad)
+        except Exception as e:
+            print(f"Error en titulos_ia llamando a ia_clientes: {e}")
+
+    # Completar con fallback si faltan opciones para garantizar siempre las N completas
+    salida: list[str] = []
+    vistos: set[str] = set()
+    for op in opciones:
+        limpio = _limpiar_texto_opcion(op)
+        if limpio and limpio.lower() not in vistos:
+            vistos.add(limpio.lower())
+            salida.append(limpio)
+            if len(salida) >= cantidad:
+                return salida[:cantidad]
+
+    for fb in _fallback_opciones(contexto, campeon, cantidad + 3):
+        limpio = _limpiar_texto_opcion(fb)
+        if limpio and limpio.lower() not in vistos:
+            vistos.add(limpio.lower())
+            salida.append(limpio)
+            if len(salida) >= cantidad:
+                break
+
+    return salida[:cantidad]
+
+
+# Aliases de compatibilidad
+validar_gancho = validar_texto_overlay
+validar_gancho_overlay = validar_texto_overlay
+jugada_palabras = jugada_en_palabras
+jugada_palabras_por_categoria = jugada_en_palabras
+palabras_jugada = jugada_en_palabras

@@ -1,0 +1,6 @@
+numpy
+opencv-python
+google-api-python-client
+google-auth-oauthlib
+playwright
+# ffmpeg y ffprobe se resuelven por PATH o junto al ejecutable (igual que main.py)
