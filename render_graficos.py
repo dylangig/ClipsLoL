@@ -638,12 +638,15 @@ def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **
     game_crop = _crop_constante("GAME_CROP", "1728:972:96:50")
 
     # Capas que realmente necesitan una copia de la entrada normalizada.
+    nombre_preset_low = str(layout.get("layout_preset") or layout.get("preset") or "").lower()
+    mostrar_stat = bool(layout.get("mostrar_stat", "soloboom" in nombre_preset_low))
     fuentes = ["game"]
     if upper_h > 0:
         fuentes.insert(0, "bg")
     if mostrar_camara:
         fuentes.append("cam")
-        fuentes.append("stat")
+        if mostrar_stat:
+            fuentes.append("stat")
     if mostrar_kda:
         fuentes.append("kda")
 
@@ -665,11 +668,12 @@ def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **
             partes.append(f"[cam_src]crop={cam_crop},scale=680:-1[cam_scaled]")
             partes.append(f"[{actual}][cam_scaled]overlay=(W-w)/2:24[cam_block]")
             actual = "cam_block"
-            partes.append(f"[stat_src]crop={stat_crop},scale=620:-1[stat_scaled]")
-            partes.append(f"[{actual}][stat_scaled]overlay=(W-w)/2:448[stat_block]")
-            actual = "stat_block"
+            if mostrar_stat:
+                partes.append(f"[stat_src]crop={stat_crop},scale=620:-1[stat_scaled]")
+                partes.append(f"[{actual}][stat_scaled]overlay=(W-w)/2:448[stat_block]")
+                actual = "stat_block"
         if mostrar_kda:
-            kda_y = 575 if mostrar_camara else 24
+            kda_y = (575 if mostrar_stat else 460) if mostrar_camara else 24
             partes.append(f"[kda_src]crop={kda_crop},scale=620:-1[kda_scaled]")
             partes.append(f"[{actual}][kda_scaled]overlay=(W-w)/2:{kda_y}[hud_block]")
             actual = "hud_block"
@@ -1019,7 +1023,7 @@ def _crear_imagen_overlay_rgba(texto, gameplay_y=590, font_size=None, estilo="ga
         box_w = min(w_canvas - 96, ancho_max_linea + pad_x * 2)
         box_h = alto_texto + pad_y * 2
         bx0 = (w_canvas - box_w) // 2
-        by0 = max(28, min(h_canvas - box_h - 60, int(gameplay_y) + 56))
+        by0 = max(28, min(h_canvas - box_h - 60, int(gameplay_y) + 115))
         radio = 20
         fill_col = (14, 17, 24, 225)
         outline_col = (255, 255, 255, 70)

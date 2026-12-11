@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "3.0.1"
+APP_VERSION = "3.0.2"
 GITHUB_REPO = "dylangig/ClipsLoL"
 
 
@@ -265,5 +265,6 @@ def descargar_e_instalar_actualizacion(
         close_fds=True,
     )
     return True
+
 
 
