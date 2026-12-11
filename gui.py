@@ -473,6 +473,9 @@ CONFIG_DEFECTO = {
     "vision": True,
     "max_clips_por_vod": 20,
     "layout_preset": "Clásico LoL v2 (Gameplay 69%)",
+    "mostrar_watermark": False,
+    "plataforma_watermark": "Twitch",
+    "nombre_watermark": "",
     "auto_iniciar_logger": False,
 }
 
@@ -2465,9 +2468,7 @@ def main(page: ft.Page) -> None:
                     pass
                 carpeta = vod_path
                 try:
-                    carpeta = main_mod.resolver_carpeta_vod(
-                        vod_path, base_dir=BASE_DIR, vods_dir=BASE_DIR / "VODs", mover=True
-                    )
+                    carpeta = main_mod.resolver_carpeta_vod(vod_path, mover=True)
                 except Exception:
                     carpeta = vod_path.parent if vod_path.is_file() else vod_path
                 log(f"[VOD] VOD estabilizado detectado: {Path(carpeta).name}")
@@ -4250,29 +4251,117 @@ def main(page: ft.Page) -> None:
             ),
         )
 
+    _orden_galeria = {"modo": "asc"}  # 'asc' (1°->Último), 'desc' (Último->1°), 'reciente'
+
+    def _clave_orden_natural(texto: str):
+        return [int(tok) if tok.isdigit() else tok.lower() for tok in re.split(r"(\d+)", str(texto or ""))]
+
+    def _etiqueta_orden_galeria() -> str:
+        m = _orden_galeria.get("modo", "asc")
+        if m == "desc":
+            return "Último → 1°"
+        if m == "reciente":
+            return "Recientes"
+        return "1° → Último"
+
+    def _cambiar_orden_galeria(e=None) -> None:
+        ciclo = ("asc", "desc", "reciente")
+        actual = _orden_galeria.get("modo", "asc")
+        sig = ciclo[(ciclo.index(actual) + 1) % len(ciclo)] if actual in ciclo else "asc"
+        _orden_galeria["modo"] = sig
+        try:
+            btn_orden_gal.content = _etiqueta_orden_galeria()
+        except Exception:
+            pass
+        cargar_galeria()
+
+    btn_orden_gal = ft.TextButton(
+        content=_etiqueta_orden_galeria(),
+        icon=ft.Icons.SORT,
+        tooltip="Cambiar orden de carpetas (1°→Último / Último→1° / Recientes)",
+        on_click=_cambiar_orden_galeria,
+        style=ft.ButtonStyle(
+            text_style=ft.TextStyle(size=11),
+            padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+        ),
+    )
+
     def cargar_galeria(e=None) -> None:
-        arbol_campeones = escanear_clips_por_campeon()
+        grupos_planos = escanear_clips()
         _etiquetas_galeria.clear()
         todos_ordenados: list[Path] = []
         opciones_dropdown: list[ft.DropdownOption] = []
         clips_por_partida_lbl: dict[str, list[Path]] = {}
 
-        for bloque_champ in arbol_campeones:
-            for p_info in bloque_champ["partidas"]:
-                p_lbl = p_info["partida_lbl"]
-                lista_p_paths: list[Path] = []
-                for c_info in p_info["clips"]:
-                    carp_c = c_info["carpeta"]
-                    todos_ordenados.append(carp_c)
-                    lista_p_paths.append(carp_c)
-                    _etiquetas_galeria[str(carp_c.resolve())] = c_info
-                    opciones_dropdown.append(
-                        ft.DropdownOption(
-                            key=str(carp_c / "video.mp4"),
-                            text=c_info["etiqueta_header"],
-                        )
+        # Armar carpetas directas estilo Explorador de Windows (1 solo nivel, sin agrupar por campeón)
+        carpetas_ui: list[dict] = []
+        for grupo_raw, lista_c in grupos_planos:
+            # Si viene como "<VOD> / Partida_01_Rumble", mostrar el nombre limpio de la carpeta ("Partida_01_Rumble")
+            if " / " in grupo_raw:
+                vod_pref, nombre_carpeta = grupo_raw.split(" / ", 1)
+            else:
+                vod_pref, nombre_carpeta = "", grupo_raw
+
+            clips_fmt = []
+            max_mtime = 0.0
+            for idx_c, (_nom_c, carpeta_c) in enumerate(lista_c, start=1):
+                ts_c = _mtime(carpeta_c / "video.mp4") or _mtime(carpeta_c)
+                if ts_c > max_mtime:
+                    max_mtime = ts_c
+                meta_clip = _leer_json_dict(carpeta_c / "metadata.json")
+                meta_padre = _leer_json_dict(carpeta_c.parent / "metadata.json")
+                champ_c = _extraer_campeon_clip_galeria(carpeta_c, meta_clip, meta_padre)
+                num_int, num_tag, tit_limpio = _formatear_clip_legible(carpeta_c, meta_clip, champ_c, idx_fallback=idx_c)
+                tit_completo = (
+                    str(meta_clip.get("titulo_corto") or meta_clip.get("titulo") or "").strip()
+                    or _leer_titulo_metadata_txt(carpeta_c)
+                    or carpeta_c.name
+                )
+                etiqueta_lista = f"{num_tag} · {tit_limpio}"
+                etiqueta_header = f"{nombre_carpeta} — {num_tag} {tit_limpio}"
+                tooltip_txt = f"{grupo_raw}\n{num_tag} · {tit_completo}\nCarpeta: {carpeta_c.name}"
+                clips_fmt.append({
+                    "num_orden": num_int,
+                    "carpeta": carpeta_c,
+                    "etiqueta_lista": etiqueta_lista,
+                    "etiqueta_header": etiqueta_header,
+                    "tooltip": tooltip_txt,
+                    "partida_lbl": nombre_carpeta,
+                })
+
+            clips_fmt.sort(key=lambda c: (c["num_orden"], c["carpeta"].name.lower()))
+            carpetas_ui.append({
+                "nombre": nombre_carpeta,
+                "vod_pref": vod_pref,
+                "grupo_raw": grupo_raw,
+                "mtime": max_mtime,
+                "clips": clips_fmt,
+            })
+
+        modo_ord = _orden_galeria.get("modo", "asc")
+        if modo_ord == "desc":
+            carpetas_ui.sort(key=lambda x: (_clave_orden_natural(x["nombre"]), x["mtime"]), reverse=True)
+        elif modo_ord == "reciente":
+            carpetas_ui.sort(key=lambda x: x["mtime"], reverse=True)
+        else:
+            # Default: 1° -> Último (igual que Explorador de Windows: Partida_01, Partida_02, ..., Partida_10)
+            carpetas_ui.sort(key=lambda x: (_clave_orden_natural(x["nombre"]), x["mtime"]))
+
+        for carp_info in carpetas_ui:
+            p_lbl = carp_info["nombre"]
+            lista_p_paths: list[Path] = []
+            for c_info in carp_info["clips"]:
+                carp_c = c_info["carpeta"]
+                todos_ordenados.append(carp_c)
+                lista_p_paths.append(carp_c)
+                _etiquetas_galeria[str(carp_c.resolve())] = c_info
+                opciones_dropdown.append(
+                    ft.DropdownOption(
+                        key=str(carp_c / "video.mp4"),
+                        text=c_info["etiqueta_header"],
                     )
-                clips_por_partida_lbl[p_lbl] = lista_p_paths
+                )
+            clips_por_partida_lbl[p_lbl] = lista_p_paths
 
         clip_actual["todos"] = todos_ordenados
         clip_actual["por_partida"] = clips_por_partida_lbl
@@ -4303,14 +4392,13 @@ def main(page: ft.Page) -> None:
         except Exception:
             pass
 
-        # Poblar dropdown Clip objetivo con etiqueta legible "<Campeón> · Game N · D/M — #01 Título"
         try:
             clip_listo_dropdown.options = opciones_dropdown
         except Exception:
             pass
 
         lista_clips.controls.clear()
-        if not arbol_campeones:
+        if not carpetas_ui:
             lista_clips.controls.append(
                 ft.Container(
                     padding=16,
@@ -4323,79 +4411,44 @@ def main(page: ft.Page) -> None:
                 )
             )
 
-        for idx_champ, bloque_champ in enumerate(arbol_campeones):
-            nom_champ = bloque_champ["campeon"]
-            n_part = bloque_champ["total_partidas"]
-            n_clips_c = bloque_champ["total_clips"]
-            titulo_nivel1 = f"{nom_champ} · {n_part} partida{'s' if n_part != 1 else ''}"
-            sub_nivel1 = f"{n_clips_c} clip{'s' if n_clips_c != 1 else ''}"
-
-            tiles_partidas: list[ft.Control] = []
-            for idx_p, p_info in enumerate(bloque_champ["partidas"]):
-                p_lbl = p_info["partida_lbl"]
-                c_list = p_info["clips"]
-                tiles_partidas.append(
-                    ft.ExpansionTile(
-                        title=ft.Text(
-                            p_lbl,
-                            size=11.5,
-                            weight=ft.FontWeight.W_600,
-                            color=TEXT,
-                            max_lines=1,
-                            overflow=ft.TextOverflow.ELLIPSIS,
-                            tooltip=p_lbl,
-                        ),
-                        subtitle=ft.Text(
-                            f"{len(c_list)} clip{'s' if len(c_list) != 1 else ''}",
-                            size=10,
-                            color=MUTED,
-                        ),
-                        leading=ft.Icon(ft.Icons.FOLDER_OUTLINED, size=15, color=GOLD),
-                        controls=[
-                            item_clip(
-                                c_it["etiqueta_lista"],
-                                c_it["carpeta"],
-                                p_lbl,
-                                *_estado_clip_galeria(c_it["carpeta"], clips_reg, nombres_en_cola),
-                                tooltip_texto=c_it["tooltip"],
-                                etiqueta_header=c_it["etiqueta_header"],
-                            )
-                            for c_it in c_list
-                        ],
-                        dense=True,
-                        expanded=(idx_champ == 0 and idx_p == 0),
-                        maintain_state=True,
-                        text_color=TEXT,
-                        icon_color=GOLD,
-                        collapsed_icon_color=MUTED,
-                        collapsed_text_color=TEXT,
-                        tile_padding=ft.Padding.symmetric(horizontal=6, vertical=0),
-                        controls_padding=ft.Padding.only(left=4, right=2, bottom=4),
-                        shape=ft.RoundedRectangleBorder(radius=8),
-                        collapsed_shape=ft.RoundedRectangleBorder(radius=8),
-                    )
-                )
-
+        for idx_carp, carp_info in enumerate(carpetas_ui):
+            p_lbl = carp_info["nombre"]
+            c_list = carp_info["clips"]
+            sub_txt = f"{len(c_list)} clip{'s' if len(c_list) != 1 else ''}"
+            if carp_info["vod_pref"]:
+                sub_txt += f" · {carp_info['vod_pref']}"
             lista_clips.controls.append(
                 ft.ExpansionTile(
                     title=ft.Text(
-                        titulo_nivel1,
-                        size=12.5,
-                        weight=ft.FontWeight.BOLD,
+                        p_lbl,
+                        size=12,
+                        weight=ft.FontWeight.W_600,
                         color=TEXT,
                         max_lines=1,
                         overflow=ft.TextOverflow.ELLIPSIS,
-                        tooltip=f"{titulo_nivel1} ({sub_nivel1})",
+                        tooltip=carp_info["grupo_raw"],
                     ),
                     subtitle=ft.Text(
-                        sub_nivel1,
-                        size=10.5,
+                        sub_txt,
+                        size=10,
                         color=MUTED,
+                        max_lines=1,
+                        overflow=ft.TextOverflow.ELLIPSIS,
                     ),
-                    leading=ft.Icon(ft.Icons.SHIELD, size=16, color=GOLD),
-                    controls=tiles_partidas,
+                    leading=ft.Icon(ft.Icons.FOLDER, size=16, color=GOLD),
+                    controls=[
+                        item_clip(
+                            c_it["etiqueta_lista"],
+                            c_it["carpeta"],
+                            p_lbl,
+                            *_estado_clip_galeria(c_it["carpeta"], clips_reg, nombres_en_cola),
+                            tooltip_texto=c_it["tooltip"],
+                            etiqueta_header=c_it["etiqueta_header"],
+                        )
+                        for c_it in c_list
+                    ],
                     dense=True,
-                    expanded=(idx_champ == 0),
+                    expanded=(idx_carp == 0),
                     maintain_state=True,
                     text_color=TEXT,
                     icon_color=GOLD,
@@ -4403,8 +4456,8 @@ def main(page: ft.Page) -> None:
                     collapsed_text_color=TEXT,
                     tile_padding=ft.Padding.symmetric(horizontal=6, vertical=0),
                     controls_padding=ft.Padding.only(left=6, right=2, bottom=4),
-                    shape=ft.RoundedRectangleBorder(radius=10),
-                    collapsed_shape=ft.RoundedRectangleBorder(radius=10),
+                    shape=ft.RoundedRectangleBorder(radius=8),
+                    collapsed_shape=ft.RoundedRectangleBorder(radius=8),
                 )
             )
         page.update()
@@ -4585,12 +4638,19 @@ def main(page: ft.Page) -> None:
                 ft.Row(
                     [
                         titulo_seccion("Clips listos", ft.Icons.VIDEO_LIBRARY),
-                        ft.IconButton(
-                            icon=ft.Icons.REFRESH,
-                            icon_size=17,
-                            icon_color=MUTED,
-                            tooltip="Actualizar lista",
-                            on_click=cargar_galeria,
+                        ft.Row(
+                            [
+                                btn_orden_gal,
+                                ft.IconButton(
+                                    icon=ft.Icons.REFRESH,
+                                    icon_size=17,
+                                    icon_color=MUTED,
+                                    tooltip="Actualizar lista",
+                                    on_click=cargar_galeria,
+                                ),
+                            ],
+                            spacing=2,
+                            tight=True,
                         ),
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
@@ -7347,25 +7407,28 @@ def main(page: ft.Page) -> None:
             pass
 
     def _on_preset_change(e=None):
-        nombre = preset_dropdown.value
+        val_ev = None
+        if e is not None:
+            val_ev = getattr(e, "data", None) or getattr(getattr(e, "control", None), "value", None)
+        nombre = str(val_ev or preset_dropdown.value or "Personalizado")
+        preset_dropdown.value = nombre
         config["layout_preset"] = nombre
+        config["preset_encuadre"] = nombre
         _aplicar_preset_a_campos(nombre)
         editable = (nombre == "Personalizado")
         for _f in (cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
             _f.disabled = not editable
         _actualizar_preview_encuadre()
         try:
+            marcar_cambios_sin_guardar()
+        except Exception:
+            pass
+        try:
             page.update()
         except Exception:
             pass
 
     preset_dropdown.on_select = _on_preset_change
-    # flet version compatibility
-    try:
-        preset_dropdown.on_change = _on_preset_change
-    except Exception:
-        pass
-    # algunas versiones usan on_change primero; asegurar ambos
     try:
         preset_dropdown.on_change = _on_preset_change
     except Exception:
@@ -7434,11 +7497,28 @@ def main(page: ft.Page) -> None:
         except Exception:
             pass
 
-    for _c in (watermark_switch, watermark_platform, watermark_name):
+    def _on_watermark_change(e=None):
+        if e is not None and getattr(e, "control", None) is watermark_platform:
+            val_p = getattr(e, "data", None) or getattr(watermark_platform, "value", None)
+            if val_p:
+                watermark_platform.value = str(val_p)
+        _watermark_to_config()
+        _actualizar_preview_encuadre()
         try:
-            _c.on_change = lambda e=None: (_watermark_to_config(), _actualizar_preview_encuadre())
+            marcar_cambios_sin_guardar()
         except Exception:
             pass
+
+    for _c in (watermark_switch, watermark_platform, watermark_name):
+        try:
+            _c.on_change = _on_watermark_change
+        except Exception:
+            pass
+        if hasattr(_c, "on_select"):
+            try:
+                _c.on_select = _on_watermark_change
+            except Exception:
+                pass
 
     # Vista previa en vivo (miniatura)
     def _d3_init(v, d=0):
@@ -8109,18 +8189,21 @@ def main(page: ft.Page) -> None:
 
     # Envolver on_change de controles para marcar cambios
     def _wrap_on_change(ctrl) -> None:
-        try:
-            prev = getattr(ctrl, "on_change", None)
-            def _nuevo(ev=None):
-                if callable(prev):
-                    try:
-                        prev(ev)
-                    except Exception:
-                        pass
-                marcar_cambios_sin_guardar()
-            ctrl.on_change = _nuevo
-        except Exception:
-            pass
+        for attr in ("on_change", "on_select"):
+            if not hasattr(ctrl, attr):
+                continue
+            try:
+                prev = getattr(ctrl, attr, None)
+                def _nuevo(ev=None, _p=prev):
+                    if callable(_p):
+                        try:
+                            _p(ev)
+                        except Exception:
+                            pass
+                    marcar_cambios_sin_guardar()
+                setattr(ctrl, attr, _nuevo)
+            except Exception:
+                pass
 
     for _c in (score_slider, separacion_slider, modo_dropdown, vision_switch, max_clips_field,
                quemar_gancho_switch, quemar_cta_switch, ab_layout_dropdown,

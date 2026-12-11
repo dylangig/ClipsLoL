@@ -440,10 +440,36 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
         except Exception as e_rad:
             print(f"⚠️ Radar de cámara falló en '{titulo}' (usando encuadre estático): {e_rad}")
             crop_x_expr = None
+    fc_base = filtro_ffmpeg(config=cfg_render, crop_x_expr=crop_x_expr)
+    wm_png_tmp = None
+    extra_inputs = []
+    if bool(cfg_render.get('mostrar_watermark', False)) and str(cfg_render.get('nombre_watermark') or '').strip():
+        try:
+            lay_wm = obtener_layout_activo(cfg_render)
+            gp_y_wm = int(lay_wm.get('gameplay_y', 640) or 640)
+            wm_cand = carpeta_clip / f'_tmp_wm_{os.getpid()}.png'
+            res_wm = render_graficos.generar_watermark_overlay_png(
+                cfg_render.get('plataforma_watermark', 'Twitch'),
+                cfg_render.get('nombre_watermark', ''),
+                wm_cand,
+                gameplay_y=gp_y_wm,
+            )
+            if res_wm and wm_cand.exists():
+                wm_png_tmp = wm_cand
+                extra_inputs = ['-i', str(wm_png_tmp)]
+                fc_base = fc_base.rstrip(';') + ';[vout][1:v]overlay=0:0:format=auto[vout_wm]'
+                vout_map = '[vout_wm]'
+            else:
+                vout_map = '[vout]'
+        except Exception:
+            vout_map = '[vout]'
+    else:
+        vout_map = '[vout]'
     cmd = [
         ffmpeg_bin, '-y', '-ss', f'{inicio:.3f}', '-i', str(video_path), '-t', f'{duracion:.3f}',
-        '-filter_complex', filtro_ffmpeg(config=cfg_render, crop_x_expr=crop_x_expr),
-        '-map', '[vout]', '-map', '0:a:0?', '-ac', '2', '-loglevel', 'error',
+        *extra_inputs,
+        '-filter_complex', fc_base,
+        '-map', vout_map, '-map', '0:a:0?', '-ac', '2', '-loglevel', 'error',
         *encoder_args, '-c:a', 'aac', '-b:a', '192k', str(tmp_path),
     ]
     os.makedirs(carpeta_clip, exist_ok=True)
@@ -458,6 +484,11 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
         except OSError:
             pass
         raise subprocess.CalledProcessError(proceso.returncode, cmd)
+    if wm_png_tmp is not None:
+        try:
+            wm_png_tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
     os.replace(tmp_path, output_path)
     tiempo_render = time.time() - tiempo_inicio_render
     print(f"\n✅ Clip '{titulo}' generado en {tiempo_render:.1f}s")
@@ -1212,7 +1243,7 @@ def procesar_vod(entry: dict) -> list:
         tope_duracion = 45.0
     usar_corte_completo = False
     if duracion_total < 45:
-        cortes = [{'inicio': 0.0, 'fin': duracion_total, 'titulo': 'destacado_completo'}]
+        cortes = [{'inicio': 0.0, 'fin': duracion_total, 'titulo': 'destacado_completo', 'score': 10.0, 'score_vision': 10.0}]
         usar_corte_completo = True
         print(f'⚡ Video corto ({duracion_total:.1f}s < 45s). Saltando análisis; clip = video completo.')
     else:

@@ -1326,3 +1326,91 @@ hook_overlay_png = generar_hook_overlay_png
 cta_overlay_png = generar_cta_overlay_png
 
 
+
+
+def generar_watermark_overlay_png(plataforma, nombre, salida, gameplay_y=640, log=True):
+    """Genera un PNG RGBA 1080x1920 con la marca de agua (ícono de plataforma + usuario) arriba a la derecha del gameplay."""
+    try:
+        from PIL import Image, ImageDraw
+    except Exception as e:
+        if log:
+            print(f"[Watermark] PIL no disponible: {e}")
+        return None
+    texto = sanitizar_texto_overlay(nombre)
+    if not texto:
+        return None
+    try:
+        salida = Path(salida)
+        salida.parent.mkdir(parents=True, exist_ok=True)
+        w_canvas = int(globals().get("WIDTH_V", 1080))
+        h_canvas = int(globals().get("HEIGHT_V", 1920))
+        img = Image.new("RGBA", (w_canvas, h_canvas), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        font = _cargar_fuente_overlay(30)
+
+        plat_str = str(plataforma or "Twitch").strip()
+        icono = None
+        if plat_str.lower() not in ("", "sin icono", "ninguno", "none"):
+            tmp_ico = salida.with_name(f"_tmp_wm_ico_{os.getpid()}.png")
+            try:
+                res_ico = obtener_icono_plataforma_watermark(plat_str, tmp_ico)
+                if res_ico and tmp_ico.exists():
+                    with Image.open(tmp_ico) as im_i:
+                        icono = im_i.convert("RGBA").resize((36, 36), Image.LANCZOS)
+            except Exception:
+                icono = None
+            finally:
+                try:
+                    tmp_ico.unlink(missing_ok=True)
+                except Exception:
+                    pass
+
+        try:
+            bb = draw.textbbox((0, 0), texto, font=font)
+            tw, th = max(1, bb[2] - bb[0]), max(1, bb[3] - bb[1])
+        except Exception:
+            tw, th = len(texto) * 18, 30
+
+        pad_x, pad_y = 16, 10
+        gap = 10 if icono is not None else 0
+        ico_w = icono.width if icono is not None else 0
+        ico_h = icono.height if icono is not None else 0
+        box_w = pad_x * 2 + ico_w + gap + tw
+        box_h = max(ico_h, th) + pad_y * 2
+
+        margen_x = 24
+        y_top = max(20, int(gameplay_y) + 18)
+        bx1 = w_canvas - margen_x
+        bx0 = max(20, bx1 - box_w)
+        by0 = y_top
+        by1 = by0 + box_h
+
+        draw.rounded_rectangle(
+            [bx0, by0, bx1, by1],
+            radius=box_h // 2,
+            fill=(10, 14, 22, 175),
+            outline=(255, 255, 255, 55),
+            width=1,
+        )
+
+        cx = bx0 + pad_x
+        if icono is not None:
+            iy = by0 + (box_h - ico_h) // 2
+            img.paste(icono, (cx, iy), icono)
+            cx += ico_w + gap
+
+        ty = by0 + (box_h - th) // 2 - (bb[1] if 'bb' in locals() else 0)
+        draw.text(
+            (cx, ty),
+            texto,
+            font=font,
+            fill=(255, 255, 255, 240),
+            stroke_width=1,
+            stroke_fill=(0, 0, 0, 180),
+        )
+        img.save(salida, format="PNG")
+        return str(salida)
+    except Exception as e:
+        if log:
+            print(f"[Watermark] Error generando PNG de marca de agua: {e}")
+        return None

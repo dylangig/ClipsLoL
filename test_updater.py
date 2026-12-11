@@ -58,7 +58,7 @@ def test_fallback_403_rate_limit_resuelve_tag_desde_web_redirect():
                 hdrs=None,
                 fp=io.BytesIO(b"rate limit exceeded"),
             )
-        return _FakeResponse("https://github.com/dylangig/ClipsLoL/releases/tag/v1.2.0")
+        return _FakeResponse("https://github.com/dylangig/ClipsLoL/releases/tag/v99.0.0")
 
     with patch("urllib.request.urlopen", side_effect=fake_urlopen):
         res = updater.verificar_actualizacion(repo="dylangig/ClipsLoL", timeout=5)
@@ -69,8 +69,8 @@ def test_fallback_403_rate_limit_resuelve_tag_desde_web_redirect():
     assert llamadas[1][0] == "https://github.com/dylangig/ClipsLoL/releases/latest"
     assert llamadas[1][2] == "ClipsLoL-Updater"
     assert res["disponible"] is True
-    assert res["version_nueva"] == "1.2.0"
-    assert res["url_zip"] == "https://github.com/dylangig/ClipsLoL/releases/download/v1.2.0/ClipsLoL_Tester.zip"
+    assert res["version_nueva"] == "99.0.0"
+    assert res["url_zip"] == "https://github.com/dylangig/ClipsLoL/releases/download/v99.0.0/ClipsLoL_Tester.zip"
     assert "error" not in res
 
 
@@ -181,5 +181,6 @@ def test_descargar_e_instalar_genera_bat_robusto_con_espacios(tmp_path: Path, pr
     assert "%TEMP%\\clipslol_update.log" in contenido
     assert "pause" in [ln.strip() for ln in contenido.splitlines()]
     assert b"\r\r\n" not in bat_path.read_bytes()
+
 
 
