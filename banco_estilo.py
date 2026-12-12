@@ -520,10 +520,10 @@ def _destilar_patrones_con_ia(muestras: list[dict], config: dict | None = None) 
         "Makkro, Aatreus):\n\n"
         + "\n".join(resumen)
         + "\n\nAnalizá qué hace que estos títulos enganchen y generen debate en comentarios, y generá:\n"
-        "1. `ganchos`: 18 ejemplos de ganchos cortos (<=34 caracteres, SIN emojis, en español rioplatense/LAS) "
+        "1. `ganchos`: 36 ejemplos de ganchos cortos (<=34 caracteres, SIN emojis, en español rioplatense/LAS) "
         "adaptados al estilo literal y directo de toplane (sin copiar nombres de otros streamers ni usar clichés "
         "de IA como 'épico', 'bestial', 'increíble').\n"
-        "2. `ctas`: 18 ejemplos de CTAs de cierre cortos (<=34 caracteres, SIN emojis) que disparen comentarios "
+        "2. `ctas`: 36 ejemplos de CTAs de cierre cortos (<=34 caracteres, SIN emojis) que disparen comentarios "
         "reales en LoL, repartidos equitativamente entre estos 4 tipos:\n"
         "   - Elo / ego (ej: '¿Adivinás el elo de este top?')\n"
         "   - Error puntual del rival (ej: '¿Por qué no flasheó ahí?')\n"
@@ -590,12 +590,19 @@ def investigar_canales_youtube(
 ) -> dict:
     """Extrae metadatos con yt-dlp de los canales referentes, destila con IA y guarda App/banco_estilo.json."""
     canales_eff = [c.strip() for c in (canales or CANALES_DEFECTO) if str(c).strip()]
-    muestras: list[dict] = []
+    por_canal: list[list[dict]] = []
     for canal in canales_eff:
         print(f"🔎 Analizando canal {canal} (hasta {max_por_canal} Shorts/videos)...")
         items = extraer_metadatos_canal_ytdlp(canal, max_videos=max_por_canal)
         print(f"   → {len(items)} títulos obtenidos de {canal}")
-        muestras.extend(items[:20])
+        if items:
+            por_canal.append(items)
+
+    muestras: list[dict] = []
+    if por_canal:
+        cupo_canal = max(8, min(len(max(por_canal, key=len)), 120 // len(por_canal)))
+        for grupo in por_canal:
+            muestras.extend(grupo[:cupo_canal])
 
     if not muestras:
         raise RuntimeError("No se pudieron extraer títulos de ningún canal. Revisá tu conexión y yt-dlp.")
@@ -608,9 +615,22 @@ def investigar_canales_youtube(
         data["investigados"]["ganchos"] = destilado["ganchos"]
     if destilado.get("ctas"):
         data["investigados"]["ctas"] = destilado["ctas"]
-    data["investigados"]["titulos_referencia"] = [
-        f"{m['canal']}: {m['titulo']}" for m in muestras[:40]
-    ]
+
+    refs_guardadas: list[str] = []
+    vistos_ref: set[str] = set()
+    for grupo in por_canal:
+        for m in grupo[:12]:
+            linea_ref = f"{m['canal']}: {m['titulo']}"
+            low_ref = linea_ref.lower()
+            if low_ref in vistos_ref:
+                continue
+            vistos_ref.add(low_ref)
+            refs_guardadas.append(linea_ref)
+            if len(refs_guardadas) >= 120:
+                break
+        if len(refs_guardadas) >= 120:
+            break
+    data["investigados"]["titulos_referencia"] = refs_guardadas
     ruta_guardada = guardar_banco_estilo(data, path)
     print(f"✅ Banco de estilo guardado en: {ruta_guardada}")
     return data
