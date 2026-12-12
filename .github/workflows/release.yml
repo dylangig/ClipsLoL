@@ -66,6 +66,7 @@ jobs:
           pyinstaller --noconfirm --clean ClipsLoL.spec
           pyinstaller --noconfirm --clean motor.spec
           if (-not (Test-Path "dist\ClipsLoL\ClipsLoL.exe")) { throw "Falta dist\ClipsLoL\ClipsLoL.exe" }
+          if (-not (Test-Path "dist\ClipsLoL\_internal\flet\controls\material\icons.json")) { throw "Falta icons.json de Flet en _internal" }
           if (-not (Test-Path "dist\motor.exe")) { throw "Falta dist\motor.exe" }
 
       - name: Package ClipsLoL_Tester.zip for updater

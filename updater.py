@@ -1,4 +1,4 @@
-﻿"""MÃ³dulo de verificaciÃ³n, descarga e instalaciÃ³n de actualizaciones vÃ­a GitHub Releases."""
+﻿"""Módulo de verificación, descarga e instalación de actualizaciones vía GitHub Releases."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "3.0.2"
+APP_VERSION = "3.0.3"
 GITHUB_REPO = "dylangig/ClipsLoL"
 
 
@@ -234,15 +234,25 @@ def descargar_e_instalar_actualizacion(
         "chcp 65001 >nul\r\n"
         f'set "ORIGEN={origen_str}"\r\n'
         f'set "DESTINO={destino_str}"\r\n'
+        'cd /d "%TEMP%" >nul 2>&1\r\n'
+        "echo ============================================================\r\n"
+        "echo   Actualizando ClipsLoL - NO cierres esta ventana...\r\n"
+        "echo   Esto puede tardar entre 20 y 60 segundos.\r\n"
+        "echo ============================================================\r\n"
+        "echo [1/3] Cerrando ClipsLoL en segundo plano...\r\n"
         "taskkill /F /IM ClipsLoL.exe /T >nul 2>&1\r\n"
         "taskkill /F /IM motor.exe /T >nul 2>&1\r\n"
         "taskkill /F /IM flet.exe /T >nul 2>&1\r\n"
+        "taskkill /F /IM logger.exe /T >nul 2>&1\r\n"
         "timeout /t 3 /nobreak >nul\r\n"
+        "echo [2/3] Reemplazando archivos de ClipsLoL (espera a que termine)...\r\n"
         'robocopy "%ORIGEN%\\ClipsLoL" "%DESTINO%\\ClipsLoL" /MIR /R:5 /W:1 /LOG:"%TEMP%\\clipslol_update.log"\r\n'
         "if errorlevel 8 goto :error\r\n"
+        "echo [3/3] Actualizando motor.exe e iniciando ClipsLoL...\r\n"
         'copy /Y "%ORIGEN%\\motor.exe" "%DESTINO%\\motor.exe" >>"%TEMP%\\clipslol_update.log" 2>&1\r\n'
         "if errorlevel 1 goto :error\r\n"
         'if exist "%DESTINO%\\ClipsLoL\\ClipsLoL.exe" (\r\n'
+        '    cd /d "%DESTINO%" >nul 2>&1\r\n'
         '    start "" "%DESTINO%\\ClipsLoL\\ClipsLoL.exe"\r\n'
         ")\r\n"
         f'rmdir /S /Q "{update_dir_str}" >nul 2>&1\r\n'
@@ -261,6 +271,7 @@ def descargar_e_instalar_actualizacion(
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
     subprocess.Popen(
         ["cmd.exe", "/c", "start", "Actualizando ClipsLoL", "cmd.exe", "/c", str(bat_path)],
+        cwd=str(temp_dir),
         creationflags=creationflags,
         close_fds=True,
     )

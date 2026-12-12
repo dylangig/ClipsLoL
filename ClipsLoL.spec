@@ -2,16 +2,23 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_data_files
+from PyInstaller.utils.hooks import collect_all, collect_data_files
 import flet_video
+
+flet_datas = collect_data_files('flet')
+flet_desktop_datas, flet_desktop_binaries, flet_desktop_hiddenimports = collect_all('flet_desktop')
 
 
 a = Analysis(
     ['gui.py'],
     pathex=[],
-    binaries=[],
-    datas=[(str(Path(flet_video.__file__).resolve().parent), 'flet_video'), ('assets/logos', 'assets/logos'), ('assets/logos', 'fuente/assets/logos')] + collect_data_files('faster_whisper'),
-    hiddenimports=['generador_copy', 'generador_portada', 'publicador', 'titulos_ia', 'ia_clientes', 'detector_jugadas', 'render_graficos', 'config_utils', 'transcripcion', 'lol_logger', 'radar_camara', 'subtitulos_ass'],
+    binaries=flet_desktop_binaries,
+    datas=[
+        (str(Path(flet_video.__file__).resolve().parent), 'flet_video'),
+        ('assets/logos', 'assets/logos'),
+        ('assets/logos', 'fuente/assets/logos'),
+    ] + collect_data_files('faster_whisper') + flet_datas + flet_desktop_datas,
+    hiddenimports=['generador_copy', 'generador_portada', 'publicador', 'titulos_ia', 'ia_clientes', 'detector_jugadas', 'render_graficos', 'config_utils', 'transcripcion', 'lol_logger', 'radar_camara', 'subtitulos_ass'] + flet_desktop_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

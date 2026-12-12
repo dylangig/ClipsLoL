@@ -1354,6 +1354,83 @@ def subtitulo(texto: str) -> ft.Text:
     return ft.Text(texto, size=11.5, color=MUTED)
 
 
+def abrir_dialogo(dlg, page=None) -> None:
+    """Abre un AlertDialog o SnackBar compatible con Flet 0.80+ y versiones anteriores."""
+    if page is None:
+        page = globals().get("PAGE") or globals().get("_PAGE")
+    if page is None or dlg is None:
+        return
+    # 1) Flet 0.80+: page.show_dialog(dlg)
+    show_fn = getattr(page, "show_dialog", None)
+    if callable(show_fn):
+        try:
+            show_fn(dlg)
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+        except Exception:
+            pass
+    # 2) Flet 0.24 - 0.79: page.open(dlg)
+    open_fn = getattr(page, "open", None)
+    if callable(open_fn):
+        try:
+            open_fn(dlg)
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+        except Exception:
+            pass
+    # 3) Fallback universal vía page.overlay
+    try:
+        if hasattr(page, "overlay") and dlg not in page.overlay:
+            page.overlay.append(dlg)
+        dlg.open = True
+        page.update()
+    except Exception:
+        pass
+
+
+def cerrar_dialogo(dlg=None, page=None) -> None:
+    """Cierra un AlertDialog compatible con Flet 0.80+ y versiones anteriores."""
+    if page is None:
+        page = globals().get("PAGE") or globals().get("_PAGE")
+    if dlg is not None:
+        try:
+            dlg.open = False
+        except Exception:
+            pass
+    if page is None:
+        return
+    for fn_name in ("pop_dialog", "close_dialog"):
+        fn = getattr(page, fn_name, None)
+        if callable(fn):
+            try:
+                fn()
+                break
+            except Exception:
+                pass
+    else:
+        close_fn = getattr(page, "close", None)
+        if callable(close_fn) and dlg is not None:
+            try:
+                close_fn(dlg)
+            except Exception:
+                pass
+    try:
+        if dlg is not None and hasattr(page, "overlay") and dlg in page.overlay:
+            page.overlay.remove(dlg)
+    except Exception:
+        pass
+    try:
+        page.update()
+    except Exception:
+        pass
+
+
 def mostrar_toast(mensaje, tipo="ok", page=None) -> None:
     """Muestra un SnackBar global (3 s). Verde/dorado para éxito, rojo para error."""
     if page is None:
@@ -1369,12 +1446,7 @@ def mostrar_toast(mensaje, tipo="ok", page=None) -> None:
             bgcolor=bgcolor,
             duration=3000,
         )
-        page.snack_bar = snack
-        page.open(snack)
-        try:
-            page.update()
-        except Exception:
-            pass
+        abrir_dialogo(snack, page)
         return snack
     except Exception:
         return None
@@ -4245,11 +4317,149 @@ def main(page: ft.Page) -> None:
                         tooltip="Enviar a Cola",
                         on_click=lambda e, c=carpeta: enviar_clip_a_cola(c),
                     ),
+                    ft.IconButton(
+                        icon=ft.Icons.DELETE_OUTLINE,
+                        icon_size=15,
+                        width=26,
+                        height=26,
+                        icon_color=RED,
+                        tooltip="Eliminar clip",
+                        on_click=lambda e, c=carpeta, n=nombre: confirmar_eliminar_galeria(c, n, es_carpeta=False),
+                    ),
                 ],
-                spacing=5,
+                spacing=2,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
+
+    def _liberar_reproductor_galeria() -> None:
+        try:
+            if TIENE_VIDEO and isinstance(player_host.content, Video):
+                player_ref = player_host.content
+                try:
+                    player_ref.playlist = []
+                    player_ref.update()
+                except Exception:
+                    pass
+                player_host.content = ft.Column(
+                    [
+                        ft.Icon(ft.Icons.PLAY_CIRCLE_OUTLINE, size=18, color=MUTED),
+                        ft.Text("Elegí un clip de la lista", color=MUTED, size=12.5),
+                    ],
+                    spacing=8,
+                    tight=True,
+                    alignment=ft.MainAxisAlignment.CENTER,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                )
+                try:
+                    page.update()
+                except Exception:
+                    pass
+                try:
+                    page.run_task(_pausar_video_async, player_ref)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
+    def _borrar_ruta_con_reintentos(ruta: Path) -> None:
+        ultimo_err = None
+        for _ in range(12):
+            try:
+                if not ruta.exists():
+                    return
+                if ruta.is_dir():
+                    shutil.rmtree(str(ruta))
+                else:
+                    ruta.unlink()
+                return
+            except Exception as ex:
+                ultimo_err = ex
+                time.sleep(0.2)
+        if ultimo_err is not None:
+            raise ultimo_err
+
+    def confirmar_eliminar_galeria(ruta_obj: Path, etiqueta: str, es_carpeta: bool = False) -> None:
+        ruta_obj = Path(ruta_obj)
+        base_clips = _clips_dir().resolve()
+        try:
+            res_obj = ruta_obj.resolve()
+        except Exception:
+            res_obj = ruta_obj
+        if res_obj == base_clips or base_clips not in res_obj.parents:
+            mostrar_toast("Ruta inválida para eliminar", tipo="error", page=page)
+            return
+
+        tipo_txt = "la carpeta completa" if es_carpeta else "el clip"
+
+        def _confirmar(ev=None):
+            cerrar_dialogo(dlg, page)
+
+            # Liberar reproductor si el clip actual coincide o está dentro de la carpeta
+            sel_actual = clip_actual.get("carpeta")
+            limpiar_sel = False
+            if sel_actual is not None:
+                try:
+                    res_sel = Path(sel_actual).resolve()
+                    if res_sel == res_obj or res_obj in res_sel.parents:
+                        limpiar_sel = True
+                except Exception:
+                    limpiar_sel = True
+            if limpiar_sel:
+                _liberar_reproductor_galeria()
+
+            def _worker():
+                try:
+                    if limpiar_sel:
+                        time.sleep(0.25)
+                    _borrar_ruta_con_reintentos(ruta_obj)
+                    # Limpiar carpeta padre si quedó vacía (nunca Clips_Listos)
+                    try:
+                        padre = ruta_obj.parent
+                        if padre.resolve() != base_clips and base_clips in padre.resolve().parents:
+                            if padre.exists() and not any(padre.iterdir()):
+                                padre.rmdir()
+                    except Exception:
+                        pass
+
+                    def _ui_ok():
+                        if limpiar_sel:
+                            clip_actual["carpeta"] = None
+                            clip_actual["grupo"] = None
+                            titulo_clip.value = "Ningún clip seleccionado"
+                            metadata_texto.value = "Elegí un clip para ver su título, descripción y hashtags."
+                            metadata_texto.color = MUTED
+                            gal_titulo_edit.value = ""
+                            gancho_edit_input.value = ""
+                            cta_edit_input.value = ""
+                            _actualizar_preview_overlay_916()
+                            _cargar_frame_preview_916(None)
+                        log(f"[GALERÍA] Eliminado: {etiqueta}")
+                        mostrar_toast(f"Eliminado: {etiqueta}", page=page)
+                        cargar_galeria()
+
+                    _dispatch_ui(_ui_ok)
+                except Exception as ex:
+                    _dispatch_ui(lambda: (
+                        log(f"[ERROR] No se pudo eliminar '{etiqueta}': {ex}"),
+                        mostrar_toast(f"No se pudo eliminar: {ex}", tipo="error", page=page),
+                    ))
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        dlg = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Eliminar carpeta" if es_carpeta else "Eliminar clip"),
+            content=ft.Text(
+                f"¿Querés eliminar definitivamente {tipo_txt} '{etiqueta}'?\n"
+                "Esta acción no se puede deshacer."
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda ev: cerrar_dialogo(dlg, page)),
+                ft.Button(content="Eliminar", bgcolor=RED, color=TEXT, on_click=_confirmar),
+            ],
+        )
+        abrir_dialogo(dlg, page)
 
     _orden_galeria = {"modo": "asc"}  # 'asc' (1°->Último), 'desc' (Último->1°), 'reciente'
 
@@ -4330,10 +4540,12 @@ def main(page: ft.Page) -> None:
                 })
 
             clips_fmt.sort(key=lambda c: (c["num_orden"], c["carpeta"].name.lower()))
+            ruta_carpeta_dir = (_clips_dir() / vod_pref / nombre_carpeta) if vod_pref else (_clips_dir() / nombre_carpeta)
             carpetas_ui.append({
                 "nombre": nombre_carpeta,
                 "vod_pref": vod_pref,
                 "grupo_raw": grupo_raw,
+                "ruta_dir": ruta_carpeta_dir,
                 "mtime": max_mtime,
                 "clips": clips_fmt,
             })
@@ -4417,16 +4629,33 @@ def main(page: ft.Page) -> None:
             sub_txt = f"{len(c_list)} clip{'s' if len(c_list) != 1 else ''}"
             if carp_info["vod_pref"]:
                 sub_txt += f" · {carp_info['vod_pref']}"
+            ruta_dir_c = carp_info["ruta_dir"]
             lista_clips.controls.append(
                 ft.ExpansionTile(
-                    title=ft.Text(
-                        p_lbl,
-                        size=12,
-                        weight=ft.FontWeight.W_600,
-                        color=TEXT,
-                        max_lines=1,
-                        overflow=ft.TextOverflow.ELLIPSIS,
-                        tooltip=carp_info["grupo_raw"],
+                    title=ft.Row(
+                        [
+                            ft.Text(
+                                p_lbl,
+                                size=12,
+                                weight=ft.FontWeight.W_600,
+                                color=TEXT,
+                                max_lines=1,
+                                overflow=ft.TextOverflow.ELLIPSIS,
+                                tooltip=carp_info["grupo_raw"],
+                                expand=True,
+                            ),
+                            ft.IconButton(
+                                icon=ft.Icons.DELETE_OUTLINE,
+                                icon_size=15,
+                                width=26,
+                                height=26,
+                                icon_color=RED,
+                                tooltip="Eliminar carpeta completa",
+                                on_click=lambda e, d=ruta_dir_c, n=p_lbl: confirmar_eliminar_galeria(d, n, es_carpeta=True),
+                            ),
+                        ],
+                        spacing=2,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     subtitle=ft.Text(
                         sub_txt,
@@ -4680,6 +4909,20 @@ def main(page: ft.Page) -> None:
                             content="Copiar metadata",
                             icon=ft.Icons.CONTENT_COPY,
                             on_click=copiar_metadata,
+                        ),
+                        ft.TextButton(
+                            content="Eliminar",
+                            icon=ft.Icons.DELETE_OUTLINE,
+                            style=ft.ButtonStyle(color=RED),
+                            on_click=lambda e: (
+                                confirmar_eliminar_galeria(
+                                    clip_actual["carpeta"],
+                                    titulo_clip.value or Path(clip_actual["carpeta"]).name,
+                                    es_carpeta=False,
+                                )
+                                if clip_actual.get("carpeta")
+                                else mostrar_toast("Seleccioná un clip primero", tipo="error", page=page)
+                            ),
                         ),
                     ],
                     spacing=8,
@@ -5208,11 +5451,7 @@ def main(page: ft.Page) -> None:
                  else "En TikTok la programación hay que borrarla a mano en TikTok Studio.")
 
         def _hacer(ev=None):
-            try:
-                dlg.open = False
-                page.update()
-            except Exception:
-                pass
+            cerrar_dialogo(dlg, page)
 
             def _worker():
                 try:
@@ -5234,16 +5473,11 @@ def main(page: ft.Page) -> None:
             title=ft.Text("Quitar programación"),
             content=ft.Text(f"{item['clave']} ({plat}, {_fmt_dt(item.get('dt'))}).\n{extra}"),
             actions=[
-                ft.TextButton("Cancelar", on_click=lambda ev: (setattr(dlg, "open", False), page.update())),
+                ft.TextButton("Cancelar", on_click=lambda ev: cerrar_dialogo(dlg, page)),
                 ft.Button(content="Quitar", bgcolor=RED, color=TEXT, on_click=_hacer),
             ],
         )
-        try:
-            page.open(dlg)
-        except Exception:
-            page.dialog = dlg
-            dlg.open = True
-            page.update()
+        abrir_dialogo(dlg, page)
 
     def _abrir_url(url: str) -> None:
         try:
@@ -5341,8 +5575,17 @@ def main(page: ft.Page) -> None:
                             expand=True,
                         ),
                         _badge_elemento(clave, badge_texto, badge_color),
+                        ft.IconButton(
+                            icon=ft.Icons.DELETE_OUTLINE,
+                            icon_size=16,
+                            width=26,
+                            height=26,
+                            icon_color=RED,
+                            tooltip="Eliminar clip definitivamente",
+                            on_click=lambda e, c=clip: eliminar_definitivo_cola(c),
+                        ),
                     ],
-                    spacing=8,
+                    spacing=6,
                 ),
             )
             lista_cola.controls.append(item)
@@ -6210,12 +6453,153 @@ def main(page: ft.Page) -> None:
                 ),
             ],
         )
+        abrir_dialogo(dlg, page)
+
+    def eliminar_definitivo_cola(clip_obj=None) -> None:
+        clip = clip_obj if clip_obj is not None else clip_pub_actual.get("path")
+        if not clip:
+            mostrar_toast("Seleccioná un clip primero", tipo="error", page=page)
+            return
+        p = Path(clip)
+        base_cola = _cola_dir().resolve()
         try:
-            page.open(dlg)
+            res_p = p.resolve()
         except Exception:
-            page.dialog = dlg
-            dlg.open = True
-            page.update()
+            res_p = p
+        if res_p == base_cola or base_cola not in res_p.parents:
+            mostrar_toast("Ruta inválida para eliminar", tipo="error", page=page)
+            return
+        clave = (
+            publicador._clave_clip(p)
+            if publicador is not None
+            else (p.stem if p.is_file() else p.name)
+        )
+
+        def _confirmar(ev=None):
+            cerrar_dialogo(dlg, page)
+
+            def _worker():
+                try:
+                    _borrar_ruta_con_reintentos(p)
+                    if p.suffix.lower() == ".mp4":
+                        for side in (p.with_suffix(".json"), p.with_name(f"{p.stem}_portada.png"), p.with_name(f"{p.stem}_portada.jpg")):
+                            if side.exists():
+                                try:
+                                    side.unlink()
+                                except Exception:
+                                    pass
+                    # Limpiar carpeta padre si quedó vacía dentro de la cola
+                    try:
+                        padre = p.parent
+                        if padre.resolve() != base_cola and base_cola in padre.resolve().parents:
+                            if padre.exists() and not any(padre.iterdir()):
+                                padre.rmdir()
+                    except Exception:
+                        pass
+                    # Limpiar entrada del registro si existía
+                    try:
+                        rp = _registro_path()
+                        if rp.exists():
+                            reg_d = json.loads(rp.read_text(encoding="utf-8"))
+                            if isinstance(reg_d, dict) and isinstance(reg_d.get("clips"), dict):
+                                if clave in reg_d["clips"]:
+                                    reg_d["clips"].pop(clave, None)
+                                    _guardar_registro_gui(reg_d)
+                    except Exception:
+                        pass
+
+                    def _ui_ok():
+                        if clip_pub_actual.get("path") == p:
+                            clip_pub_actual["path"] = None
+                            pub_titulo.value = ""
+                            pub_descripcion.value = ""
+                            pub_caption.value = ""
+                            pub_texto_portada.value = ""
+                            pub_campeon.value = ""
+                            actualizar_contador_pub()
+                            actualizar_preview_portada(
+                                contenedor_preview_portada,
+                                portada_path=None,
+                                placeholder=pub_portada_placeholder,
+                                page=None,
+                            )
+                        log(f"[PUBLICADOR] Clip eliminado definitivamente: {clave}")
+                        mostrar_toast(f"Eliminado: {clave}", page=page)
+                        cargar_cola()
+                        refrescar_estado_plataformas()
+
+                    _dispatch_ui(_ui_ok)
+                except Exception as ex:
+                    _dispatch_ui(lambda: (
+                        log(f"[ERROR] No se pudo eliminar '{clave}': {ex}"),
+                        mostrar_toast(f"No se pudo eliminar: {ex}", tipo="error", page=page),
+                    ))
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        dlg = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Eliminar clip definitivamente"),
+            content=ft.Text(
+                f"¿Querés borrar definitivamente '{clave}' de la cola de publicación?\n"
+                "Esta acción elimina los archivos del disco y no se puede deshacer."
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda ev: cerrar_dialogo(dlg, page)),
+                ft.Button(content="Eliminar definitivo", bgcolor=RED, color=TEXT, on_click=_confirmar),
+            ],
+        )
+        abrir_dialogo(dlg, page)
+
+    def vaciar_cola_publicador(e=None) -> None:
+        base_cola = _cola_dir()
+        if not base_cola.exists() or not any(base_cola.iterdir()):
+            mostrar_toast("La cola ya está vacía", page=page)
+            return
+
+        def _confirmar(ev=None):
+            cerrar_dialogo(dlg, page)
+
+            def _worker():
+                try:
+                    for item_c in list(base_cola.iterdir()):
+                        _borrar_ruta_con_reintentos(item_c)
+
+                    def _ui_ok():
+                        clip_pub_actual["path"] = None
+                        pub_titulo.value = ""
+                        pub_descripcion.value = ""
+                        pub_caption.value = ""
+                        pub_texto_portada.value = ""
+                        pub_campeon.value = ""
+                        actualizar_contador_pub()
+                        log("[PUBLICADOR] Carpeta de cola vaciada.")
+                        mostrar_toast("Cola vaciada", page=page)
+                        cargar_cola()
+                        refrescar_estado_plataformas()
+
+                    _dispatch_ui(_ui_ok)
+                except Exception as ex:
+                    _dispatch_ui(lambda: (
+                        log(f"[ERROR] Error vaciando cola: {ex}"),
+                        mostrar_toast(f"Error vaciando cola: {ex}", tipo="error", page=page),
+                    ))
+
+            threading.Thread(target=_worker, daemon=True).start()
+
+        dlg = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Vaciar carpeta de cola"),
+            content=ft.Text(
+                "¿Querés eliminar TODOS los clips y carpetas dentro de Clips_Para_Publicar?\n"
+                "Esta acción no se puede deshacer."
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda ev: cerrar_dialogo(dlg, page)),
+                ft.Button(content="Vaciar todo", bgcolor=RED, color=TEXT, on_click=_confirmar),
+            ],
+        )
+        abrir_dialogo(dlg, page)
 
     def guardar_config_pub(e=None) -> None:
         try:
@@ -6582,6 +6966,13 @@ def main(page: ft.Page) -> None:
                             tooltip="Reintentar errores",
                             on_click=reintentar_errores,
                         ),
+                        ft.IconButton(
+                            icon=ft.Icons.DELETE_SWEEP,
+                            icon_size=18,
+                            icon_color=RED,
+                            tooltip="Vaciar carpeta de cola",
+                            on_click=vaciar_cola_publicador,
+                        ),
                     ],
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
@@ -6644,7 +7035,8 @@ def main(page: ft.Page) -> None:
                         boton("Guardar Texto", icono=ft.Icons.SAVE, primario=True, on_click=guardar_texto_cola),
                         (btn_regen_gancho := boton("Regenerar Gancho", icono=ft.Icons.AUTO_AWESOME, on_click=regenerar_gancho)),
                         boton("Rellenar CTA y Hashtags", icono=ft.Icons.TAG, on_click=rellenar_cta_hashtags),
-                        boton("Quitar de Cola", icono=ft.Icons.DELETE, on_click=quitar_de_cola),
+                        boton("Quitar de Cola", icono=ft.Icons.REMOVE_CIRCLE_OUTLINE, on_click=quitar_de_cola),
+                        boton("Eliminar definitivo", icono=ft.Icons.DELETE_FOREVER, icon_color=RED, on_click=lambda e: eliminar_definitivo_cola()),
                     ],
                     spacing=10,
                 ),
@@ -7173,12 +7565,7 @@ def main(page: ft.Page) -> None:
                 ),
             ],
         )
-        try:
-            page.open(dlg)
-        except Exception:
-            page.dialog = dlg
-            dlg.open = True
-            page.update()
+        abrir_dialogo(dlg, page)
 
     btn_limpiar_respaldos = boton(
         "Limpiar respaldos de recorte (.orig.mp4)",
@@ -7586,16 +7973,11 @@ def main(page: ft.Page) -> None:
             title=ft.Text("Guardar preset"),
             content=ft.Column([ft.Text("Nombre del preset", size=12, color=MUTED), campo_nombre], spacing=8, tight=True),
             actions=[
-                ft.TextButton("Cancelar", on_click=lambda ev: (setattr(dlg, "open", False), page.update())),
+                ft.TextButton("Cancelar", on_click=lambda ev: cerrar_dialogo(dlg, page)),
                 ft.Button(content="Guardar", bgcolor=GOLD, color="#0A1018", on_click=confirmar),
             ],
         )
-        try:
-            page.open(dlg)
-        except Exception:
-            page.dialog = dlg
-            dlg.open = True
-            page.update()
+        abrir_dialogo(dlg, page)
 
     btn_guardar_preset = boton("Guardar Preset", icono=ft.Icons.SAVE, on_click=guardar_preset_click)
 
@@ -8314,6 +8696,7 @@ def main(page: ft.Page) -> None:
                 except Exception:
                     pass
                 time.sleep(0.3)
+                threading.Timer(1.2, lambda: os._exit(0)).start()
                 try:
                     page.window.close()
                 except Exception:
@@ -8635,6 +9018,71 @@ def main(page: ft.Page) -> None:
             )
         )
 
+    def reiniciar_app(e=None) -> None:
+        def _confirmar_reinicio(ev=None):
+            cerrar_dialogo(dlg, page)
+            # Detener procesos hijos activos y limpiar motor/ffmpeg colgados
+            for proc_ref in (estado.get("logger"), estado_pub.get("proceso")):
+                if proc_ref is not None:
+                    try:
+                        proc_ref.terminate()
+                    except Exception:
+                        pass
+            if os.name == "nt":
+                for exe_kill in ("motor.exe", "ffmpeg.exe"):
+                    try:
+                        subprocess.run(
+                            ["taskkill", "/F", "/IM", exe_kill, "/T"],
+                            stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL,
+                            timeout=5,
+                            creationflags=SIN_VENTANA,
+                        )
+                    except Exception:
+                        pass
+            # Relanzar instancia limpia (limpiando variables de PyInstaller)
+            try:
+                cmd_re = [sys.executable] if FROZEN else [sys.executable, str(Path(__file__).resolve())]
+                env_re = os.environ.copy()
+                for _k_pyi in ("_MEIPASS", "_MEIPASS2", "_PYI_APPLICATION_HOME_DIR",
+                               "_PYI_ARCHIVE_FILE", "_PYI_PARENT_PROCESS_LEVEL", "_PYI_SPLASH_IPC"):
+                    env_re.pop(_k_pyi, None)
+                flags_re = 0
+                if os.name == "nt":
+                    flags_re = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                subprocess.Popen(cmd_re, cwd=str(BASE_DIR), env=env_re, creationflags=flags_re)
+            except Exception as ex_re:
+                log(f"[ERROR] No se pudo relanzar la app: {ex_re}")
+                mostrar_toast(f"No se pudo reiniciar: {ex_re}", tipo="error", page=page)
+                return
+            threading.Timer(0.8, lambda: os._exit(0)).start()
+            try:
+                page.window.close()
+            except Exception:
+                os._exit(0)
+
+        dlg = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Reiniciar aplicación"),
+            content=ft.Text(
+                "¿Querés reiniciar ClipsLoL ahora?\n"
+                "Se cerrarán los procesos activos (logger, motor o FFmpeg) y se volverá a abrir la app."
+            ),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda ev: cerrar_dialogo(dlg, page)),
+                ft.Button(content="Reiniciar", bgcolor=GOLD, color="#0A1018", on_click=_confirmar_reinicio),
+            ],
+        )
+        abrir_dialogo(dlg, page)
+
+    btn_reiniciar_app = ft.IconButton(
+        icon=ft.Icons.RESTART_ALT,
+        icon_size=18,
+        icon_color=MUTED,
+        tooltip="Reiniciar app (cierra procesos trabados y reabre)",
+        on_click=reiniciar_app,
+    )
+
     header = ft.Container(
         height=52,
         bgcolor=SURFACE,
@@ -8652,7 +9100,7 @@ def main(page: ft.Page) -> None:
                     expand=True,
                     content=ft.Row(botones_nav, spacing=6, tight=True, alignment=ft.MainAxisAlignment.CENTER),
                 ),
-                ft.Row([chip_actualizacion, chip_logger, chip_procesando, chip_proxima_pub], spacing=6, tight=True),
+                ft.Row([chip_actualizacion, chip_logger, chip_procesando, chip_proxima_pub, btn_reiniciar_app], spacing=6, tight=True),
             ],
             spacing=14,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
