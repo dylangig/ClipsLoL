@@ -26,11 +26,13 @@ except Exception as _e:
     print("logger failed:", _e)
     raise SystemExit(1)
 
+import collections
 import json
 import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import types as _types
 import urllib.error
@@ -362,8 +364,8 @@ def _extraer_fecha_vod(video_path: Path | str | None) -> str:
 
 def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
                         subcarpeta_partida: str | None = None) -> Path:
-    inicio = float(corte['inicio'])
-    fin = float(corte['fin'])
+    inicio = max(0.0, float(corte['inicio']))
+    fin = max(inicio, float(corte['fin']))
     duracion = max(fin - inicio, 1.0)
     base_titulo = str(corte.get('titulo_corto') or corte.get('titulo') or f'momento_{indice}')
     titulo = re.sub(r'[^\w\-]+', '_', base_titulo)[:60].strip('_')
@@ -440,6 +442,7 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
         except Exception as e_rad:
             print(f"⚠️ Radar de cámara falló en '{titulo}' (usando encuadre estático): {e_rad}")
             crop_x_expr = None
+    os.makedirs(carpeta_clip, exist_ok=True)
     fc_base = filtro_ffmpeg(config=cfg_render, crop_x_expr=crop_x_expr)
     wm_png_tmp = None
     extra_inputs = []
@@ -457,7 +460,7 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
             if res_wm and wm_cand.exists():
                 wm_png_tmp = wm_cand
                 extra_inputs = ['-i', str(wm_png_tmp)]
-                fc_base = fc_base.rstrip(';') + ';[vout][1:v]overlay=0:0:format=auto[vout_wm]'
+                fc_base = fc_base.rstrip(';') + ';[vout][1:v]overlay=0:0:format=auto,format=yuv420p[vout_wm]'
                 vout_map = '[vout_wm]'
             else:
                 vout_map = '[vout]'
@@ -465,33 +468,148 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
             vout_map = '[vout]'
     else:
         vout_map = '[vout]'
-    cmd = [
-        ffmpeg_bin, '-y', '-ss', f'{inicio:.3f}', '-i', str(video_path), '-t', f'{duracion:.3f}',
-        *extra_inputs,
-        '-filter_complex', fc_base,
-        '-map', vout_map, '-map', '0:a:0?', '-ac', '2', '-loglevel', 'error',
-        *encoder_args, '-c:a', 'aac', '-b:a', '192k', str(tmp_path),
-    ]
-    os.makedirs(carpeta_clip, exist_ok=True)
+
+    def _armar_cmd_clip(args_enc: list[str], nombre_enc: str) -> list[str]:
+        pix_fmt_out = 'nv12' if nombre_enc == 'h264_qsv' else 'yuv420p'
+        # IMPORTANTE: -ss y -t ANTES de -i video_path acotan la decodificación de la entrada 0
+        # (y nunca quedan pegados a extra_inputs como el PNG de watermark), y el segundo -t
+        # antes de la salida blinda la duración final del muxer.
+        return [
+            ffmpeg_bin, '-y',
+            '-ss', f'{inicio:.3f}',
+            '-t', f'{duracion:.3f}',
+            '-i', str(video_path),
+            *extra_inputs,
+            '-filter_complex', fc_base,
+            '-map', vout_map,
+            '-map', '0:a:0?',
+            '-t', f'{duracion:.3f}',
+            '-ac', '2',
+            '-loglevel', 'error',
+            *args_enc,
+            '-pix_fmt', pix_fmt_out,
+            '-c:a', 'aac', '-b:a', '192k',
+            '-movflags', '+faststart',
+            str(tmp_path),
+        ]
+
+    try:
+        es_tty = bool(sys.stdout is not None and sys.stdout.isatty())
+    except Exception:
+        es_tty = False
+
+    timeout_render_s = max(180.0, duracion * 12.0)
     tiempo_inicio_render = time.time()
-    proceso = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, creationflags=SUBPROCESS_CREATIONFLAGS)
-    while proceso.poll() is None:
-        time.sleep(0.5)
-        print(f"⏱️  Renderizando clip '{titulo}'... {time.time() - tiempo_inicio_render:.0f}s", end='\r')
-    if proceso.returncode != 0:
+
+    def _correr_intento(cmd_intento: list[str]) -> tuple[int, str]:
+        uso_cr = False
+        siguiente_aviso_s = 10.0
+        t0_intento = time.time()
+        err_lines: collections.deque[str] = collections.deque(maxlen=80)
+        proceso = subprocess.Popen(
+            cmd_intento,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+            creationflags=SUBPROCESS_CREATIONFLAGS,
+        )
+        t_err = None
+        if getattr(proceso, 'stderr', None) is not None:
+            def _drenar_stderr(pipe) -> None:
+                try:
+                    for raw in iter(pipe.readline, b''):
+                        if not raw:
+                            break
+                        linea = raw.decode('utf-8', errors='replace').rstrip()
+                        if linea:
+                            err_lines.append(linea)
+                except Exception:
+                    pass
+                finally:
+                    try:
+                        pipe.close()
+                    except Exception:
+                        pass
+
+            t_err = threading.Thread(target=_drenar_stderr, args=(proceso.stderr,), daemon=True)
+            t_err.start()
+
+        timed_out = False
         try:
-            tmp_path.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise subprocess.CalledProcessError(proceso.returncode, cmd)
-    if wm_png_tmp is not None:
-        try:
-            wm_png_tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-    os.replace(tmp_path, output_path)
+            while proceso.poll() is None:
+                time.sleep(0.5)
+                transcurrido = time.time() - tiempo_inicio_render
+                if (time.time() - t0_intento) > timeout_render_s:
+                    timed_out = True
+                    try:
+                        proceso.kill()
+                    except Exception:
+                        pass
+                    break
+                if es_tty:
+                    try:
+                        sys.stdout.write(f"⏱️  Renderizando clip '{titulo}'... {transcurrido:.0f}s\r")
+                        sys.stdout.flush()
+                        uso_cr = True
+                    except Exception:
+                        pass
+                elif transcurrido >= siguiente_aviso_s:
+                    print(f"⏱️  Renderizando clip '{titulo}'... {transcurrido:.0f}s")
+                    siguiente_aviso_s = (int(transcurrido) // 10 + 1) * 10.0
+            try:
+                proceso.wait(timeout=5)
+            except Exception:
+                pass
+            if t_err is not None:
+                t_err.join(timeout=2.0)
+        finally:
+            if uso_cr:
+                try:
+                    sys.stdout.write('\n')
+                    sys.stdout.flush()
+                except Exception:
+                    pass
+
+        detalle_err = '\n'.join(err_lines).strip()
+        if timed_out:
+            detalle_err = (detalle_err + f'\nTimeout de render excedido ({timeout_render_s:.0f}s)').strip()
+            return (-9, detalle_err)
+        rc = proceso.returncode if proceso.returncode is not None else 1
+        return (rc, detalle_err)
+
+    cmd = _armar_cmd_clip(encoder_args, encoder)
+    try:
+        rc, detalle_err = _correr_intento(cmd)
+        if rc != 0 and encoder != 'libx264':
+            print(f"⚠️ Encoder '{encoder}' falló en '{titulo}' (código {rc}); reintentando con libx264...")
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            fallback_args = list(
+                render_graficos._ENCODER_ARGS_MAP.get(
+                    'libx264', ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '21']
+                )
+            )
+            cmd = _armar_cmd_clip(fallback_args, 'libx264')
+            rc, detalle_err = _correr_intento(cmd)
+        if rc != 0:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            if detalle_err:
+                print(f"❌ FFmpeg error en '{titulo}': {detalle_err[-400:]}")
+            raise subprocess.CalledProcessError(rc, cmd, stderr=detalle_err)
+        os.replace(tmp_path, output_path)
+    finally:
+        if wm_png_tmp is not None:
+            try:
+                wm_png_tmp.unlink(missing_ok=True)
+            except OSError:
+                pass
     tiempo_render = time.time() - tiempo_inicio_render
-    print(f"\n✅ Clip '{titulo}' generado en {tiempo_render:.1f}s")
+    print(f"✅ Clip '{titulo}' generado en {tiempo_render:.1f}s")
     return output_path
 
 
@@ -1488,6 +1606,8 @@ class _Tee:
         if self.consola is None or not callable(getattr(self.consola, "write", None)):
             self.consola = _EscritorSeguro()
         self.archivo = archivo
+        self._buf_archivo = ""
+        self._tras_cr = False
 
     def write(self, datos):
         try:
@@ -1496,9 +1616,19 @@ class _Tee:
         except Exception:
             pass
         try:
-            if '\r' not in datos:
-                self.archivo.write(datos)
-                self.archivo.flush()
+            texto = str(datos or "").replace("\r\n", "\n")
+            for ch in texto:
+                if ch == "\r":
+                    self._buf_archivo = ""
+                    self._tras_cr = True
+                elif ch == "\n":
+                    if self._buf_archivo or not self._tras_cr:
+                        self.archivo.write(self._buf_archivo + "\n")
+                        self.archivo.flush()
+                    self._buf_archivo = ""
+                    self._tras_cr = False
+                else:
+                    self._buf_archivo += ch
         except Exception:
             pass
 

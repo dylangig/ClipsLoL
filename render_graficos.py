@@ -40,8 +40,8 @@ def _resolucion_video(video_path: Path) -> tuple[int, int] | None:
 
 _ENCODER_ARGS_MAP = {
     "h264_nvenc": ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "21"],
-    "h264_amf": ["-c:v", "h264_amf", "-quality", "quality", "-rc", "cqp", "-qp_i", "20", "-qp_p", "22"],
-    "h264_qsv": ["-c:v", "h264_qsv", "-global_quality", "21"],
+    "h264_amf": ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", "20", "-qp_p", "22"],
+    "h264_qsv": ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "21"],
     "libx264": ["-c:v", "libx264", "-preset", "veryfast", "-crf", "21"],
 }
 
@@ -55,10 +55,12 @@ def _detectar_encoder_video(ffmpeg_bin):
     resultado = None
     for enc in orden:
         try:
-            cmd = [str(ffmpeg_bin), "-y", "-f", "lavfi", "-i", "color=c=black:s=256x256:d=0.1",
-                   "-c:v", enc, "-f", "null", "-"]
+            enc_args = list(_ENCODER_ARGS_MAP.get(enc, ["-c:v", enc]))
+            pix_fmt = "nv12" if enc == "h264_qsv" else "yuv420p"
+            cmd = [str(ffmpeg_bin), "-y", "-f", "lavfi", "-i", "color=c=black:s=1080x1920:d=0.1",
+                   *enc_args, "-pix_fmt", pix_fmt, "-f", "null", "-"]
             r = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                               stderr=subprocess.DEVNULL, timeout=60,
+                               stderr=subprocess.DEVNULL, timeout=15,
                                creationflags=SUBPROCESS_CREATIONFLAGS)
             if r.returncode == 0:
                 resultado = enc
@@ -660,8 +662,8 @@ def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **
 
     if upper_h > 0:
         partes.append(
-            f"[bg_src]scale=1080:{upper_h}:force_original_aspect_ratio=increase,"
-            f"crop=1080:{upper_h},scale=270:160,boxblur=8:4,scale=1080:{upper_h}[upper_bg]"
+            f"[bg_src]scale=270:160:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+            f"crop=270:160,boxblur=8:2,scale=1080:{upper_h}:flags=fast_bilinear[upper_bg]"
         )
         actual = "upper_bg"
         if mostrar_camara:

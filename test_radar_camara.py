@@ -308,3 +308,32 @@ def test_trayectoria_casteo_impacto_lejano():
     # vuelta: cerca del ancla
     i_ret = int(5.5 * fps)
     assert abs(x[i_ret] - ancla) < 80
+
+
+def test_obtener_trayectoria_clip_directo_ventana(tmp_path):
+    from radar_camara import obtener_trayectoria_clip
+
+    fps_src = 15
+    dur_total = 6
+    frames = []
+    amarillo = (230, 200, 40)
+    for f in range(dur_total * fps_src):
+        fr = np.zeros((486, 864, 3), dtype=np.uint8)
+        fr[:] = (30, 30, 50)
+        cx = 400 + min(220, f * 3)
+        cv2.rectangle(fr, (cx - 30, 240), (cx + 30, 246), amarillo, -1)
+        full = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        full[:] = (30, 30, 50)
+        roi = cv2.resize(fr, (1728, 972), interpolation=cv2.INTER_NEAREST)
+        full[50:50 + 972, 108:108 + 1728] = roi
+        frames.append(full)
+    video = tmp_path / "vod_ventana.mp4"
+    _generar_video_rgb(frames, video, fps=fps_src)
+
+    pts = obtener_trayectoria_clip(video, inicio=2.0, fin=4.0, fps=15)
+    assert len(pts) >= 2
+    assert pts[0][0] == 0.0
+    # Todos los tiempos relativos deben caer en la ventana [0, ~2.0s], no en el resto del VOD
+    assert all(0.0 <= t <= 2.3 for t, _x in pts)
+    assert all(0.0 <= x <= MAX_IZQUIERDA for _t, x in pts)
+

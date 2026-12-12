@@ -167,31 +167,58 @@ def duracion_video(video_path: Path) -> float:
         return 0.0
 
 
-def leer_frames(video_path: Path, fps: int):
+def leer_frames(video_path: Path, fps: int, inicio: float | None = None, duracion: float | None = None):
     """Genera (t, frame_rgb) a escala de análisis, recortados con GAME_CROP, a `fps` fps."""
+    input_opts: list[str] = []
+    output_opts: list[str] = []
+    if inicio is not None:
+        input_opts.extend(["-ss", f"{max(0.0, float(inicio)):.3f}"])
+    if duracion is not None:
+        dur_str = f"{max(0.1, float(duracion)):.3f}"
+        input_opts.extend(["-t", dur_str])
+        output_opts.extend(["-t", dur_str])
     cmd = [
         FFMPEG, "-hide_banner", "-loglevel", "error",
+        *input_opts,
         "-i", str(video_path),
         "-vf", f"crop={GAME_CROP},scale={ANCHO_ANALISIS}:{ALTO_ANALISIS},fps={fps}",
+        *output_opts,
+        "-an",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
     ]
     proc = subprocess.Popen(
         cmd,
+        stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
         creationflags=SUBPROCESS_CREATIONFLAGS,
     )
     frame_bytes = ANCHO_ANALISIS * ALTO_ANALISIS * 3
     idx = 0
-    while True:
-        data = proc.stdout.read(frame_bytes)
-        if len(data) < frame_bytes:
-            break
-        arr = np.frombuffer(data, dtype=np.uint8).reshape(ALTO_ANALISIS, ANCHO_ANALISIS, 3)
-        t = idx / float(fps)
-        yield t, arr.copy()
-        idx += 1
-    proc.wait()
+    try:
+        while True:
+            data = proc.stdout.read(frame_bytes) if proc.stdout is not None else b""
+            if len(data) < frame_bytes:
+                break
+            arr = np.frombuffer(data, dtype=np.uint8).reshape(ALTO_ANALISIS, ANCHO_ANALISIS, 3)
+            t = idx / float(fps)
+            yield t, arr.copy()
+            idx += 1
+    finally:
+        try:
+            if proc.stdout is not None:
+                proc.stdout.close()
+        except Exception:
+            pass
+        if proc.poll() is None:
+            try:
+                proc.kill()
+            except Exception:
+                pass
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
 
 
 # ------------------------------------------------------------------ Detección de barras
@@ -319,9 +346,13 @@ def a_escala_original(v):
     return int(round(v / ESCALA_ANALISIS))
 
 
-def analizar(video_path: Path, salida: Path, fps: int, momentos_rel=None, generar_debug: bool = True, seguir_dano=None):
-    salida.mkdir(parents=True, exist_ok=True)
-    dur = duracion_video(video_path)
+def analizar(video_path: Path, salida: Path | None, fps: int, momentos_rel=None,
+             generar_debug: bool = True, seguir_dano=None, *,
+             inicio: float | None = None, duracion: float | None = None,
+             silencioso: bool = False):
+    if salida is not None:
+        salida.mkdir(parents=True, exist_ok=True)
+    dur = float(duracion) if duracion is not None else duracion_video(video_path)
     t0 = time.time()
 
     # Estado de seguimiento.
@@ -337,7 +368,7 @@ def analizar(video_path: Path, salida: Path, fps: int, momentos_rel=None, genera
     idx_frame = 0
     prev_global = None    # (dx_med, dy_med) del cuadro anterior
 
-    for t, frame in leer_frames(video_path, fps):
+    for t, frame in leer_frames(video_path, fps, inicio=inicio, duracion=duracion):
         barras = detectar_barras(frame)
         # Convertir coords a escala original.
         for b in barras:
@@ -583,6 +614,18 @@ def analizar(video_path: Path, salida: Path, fps: int, momentos_rel=None, genera
     trayectoria = calcular_trayectoria(frames_info, yo_series, dano_eventos, saltos, fps, momentos_rel, seguir_dano=seguir_dano)
 
     # ------------------------------------------------------------------ Guardar detecciones.json
+    camino = {
+        "fps_analisis": fps,
+        "ancho_ventana": ANCHO_VENTANA,
+        "max_izquierda": MAX_IZQUIERDA,
+        "trayectoria": [{"t": round(frames_info[i]["t"], 4), "x": int(trayectoria[i])}
+                        for i in range(len(frames_info))],
+        "eventos_dano": dano_eventos,
+        "saltos": [round(s, 4) for s in saltos],
+    }
+    if salida is None:
+        return camino
+
     detecciones = {
         "video": str(video_path),
         "fps_analisis": fps,
@@ -594,15 +637,6 @@ def analizar(video_path: Path, salida: Path, fps: int, momentos_rel=None, genera
         json.dumps(detecciones, ensure_ascii=False, indent=1), encoding="utf-8")
 
     # camino_camara.json
-    camino = {
-        "fps_analisis": fps,
-        "ancho_ventana": ANCHO_VENTANA,
-        "max_izquierda": MAX_IZQUIERDA,
-        "trayectoria": [{"t": round(frames_info[i]["t"], 4), "x": int(trayectoria[i])}
-                        for i in range(len(frames_info))],
-        "eventos_dano": dano_eventos,
-        "saltos": [round(s, 4) for s in saltos],
-    }
     (salida / "camino_camara.json").write_text(
         json.dumps(camino, ensure_ascii=False, indent=1), encoding="utf-8")
 
@@ -644,7 +678,9 @@ def analizar(video_path: Path, salida: Path, fps: int, momentos_rel=None, genera
               "ANTICIPACION_S", "DURACION_MOVIMIENTO_S", "MANTENER_S", "DURACION_VUELTA_S"):
         resumen.append(f"  {k} = {globals()[k]}")
     (salida / "resumen.txt").write_text("\n".join(resumen), encoding="utf-8")
-    print("\n".join(resumen))
+    if not silencioso:
+        print("\n".join(resumen))
+    return camino
 
 
 # ------------------------------------------------------------------ Trayectoria
@@ -1025,37 +1061,27 @@ def _simplificar_rdp_trayectoria(puntos: list[tuple[float, float]], tol_px: floa
 
 def obtener_trayectoria_clip(video_path: Path, inicio: float, fin: float, fps: int = 15,
                              momentos_rel=None, seguir_dano=None):
-    """Analiza el segmento [inicio, fin] del video original y devuelve puntos clave
-    [(t_rel, x_izq), ...] con t_rel en segundos relativos al inicio del clip."""
-    import json as _json
-    import tempfile
-    from pathlib import Path as _Path
-
-    dur = max(float(fin) - float(inicio), 0.1)
-    with tempfile.TemporaryDirectory() as td:
-        td = _Path(td)
-        seg = td / "segmento.mp4"
-        salida = td / "radar"
-        salida.mkdir(parents=True, exist_ok=True)
-        cmd = [
-            FFMPEG, "-y", "-hide_banner", "-loglevel", "error",
-            "-ss", f"{float(inicio):.3f}",
-            "-t", f"{dur:.3f}",
-            "-i", str(video_path),
-            "-an",
-            "-c:v", "libx264", "-preset", "fast", "-crf", "18",
-            "-pix_fmt", "yuv420p",
-            str(seg),
-        ]
-        subprocess.run(cmd, check=True, capture_output=True, creationflags=SUBPROCESS_CREATIONFLAGS)
-        analizar(seg, salida, int(fps), momentos_rel=momentos_rel,
-                 generar_debug=False, seguir_dano=seguir_dano)
-        camino = _json.loads((salida / "camino_camara.json").read_text(encoding="utf-8"))
-        puntos = []
-        for item in camino.get("trayectoria", []):
-            t_rel = float(item["t"])
-            x = max(0.0, min(float(MAX_IZQUIERDA), float(item["x"])))
-            puntos.append((t_rel, x))
+    """Analiza el segmento [inicio, fin] del video original leyendo directo por pipe
+    (sin recodificar un MP4 intermedio) y devuelve puntos clave [(t_rel, x_izq), ...]
+    con t_rel en segundos relativos al inicio del clip."""
+    ini = max(0.0, float(inicio))
+    dur = max(float(fin) - ini, 0.1)
+    camino = analizar(
+        video_path,
+        None,
+        int(fps),
+        momentos_rel=momentos_rel,
+        generar_debug=False,
+        seguir_dano=seguir_dano,
+        inicio=ini,
+        duracion=dur,
+        silencioso=True,
+    ) or {}
+    puntos = []
+    for item in camino.get("trayectoria", []):
+        t_rel = float(item["t"])
+        x = max(0.0, min(float(MAX_IZQUIERDA), float(item["x"])))
+        puntos.append((t_rel, x))
 
     if not puntos:
         return []
