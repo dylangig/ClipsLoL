@@ -573,11 +573,14 @@ def generar_ideas_cta(contexto_usuario="", campeon="", evento="", cantidad=3, ap
         return s
 
     ejemplos_cta_ref = "'¿Adivinás el elo de este top?', '¿Por qué no flasheó ahí?', 'Decime que esto está balanceado', 'Y encima me pingueaban'"
+    bloque_estilo_cta = ""
     if banco_estilo is not None:
         try:
             _ej_b = banco_estilo.obtener_ejemplos_estilo(n_ganchos=0, n_ctas=6)
             if _ej_b.get("ctas"):
                 ejemplos_cta_ref = ", ".join(repr(x) for x in _ej_b["ctas"])
+            if hasattr(banco_estilo, "construir_bloque_estilo_prompt"):
+                bloque_estilo_cta = banco_estilo.construir_bloque_estilo_prompt(n_ganchos=2, n_ctas=6, n_refs=3)
         except Exception:
             pass
 
@@ -591,7 +594,8 @@ def generar_ideas_cta(contexto_usuario="", campeon="", evento="", cantidad=3, ap
         "- Cada opción debe usar un disparador distinto entre: debate de elo/ego, señalar un error puntual del rival, "
         "polémica de balance del campeón, o remate seco/irónico (sin pregunta forzada).\n"
         f"- Referencia de estilo real del canal (NO copiar literal): {ejemplos_cta_ref}.\n"
-        "- Máximo 34 caracteres cada una.\n"
+        + (f"Biblioteca de estilo del canal:\n{bloque_estilo_cta}\n" if bloque_estilo_cta else "")
+        + "- Máximo 34 caracteres cada una.\n"
         "- SIN emojis, SIN hashtags, SIN comillas, SIN numeración.\n"
         "- PROHIBIDO formato encuesta ('¿1 o 2?', '¿A o B?', 'Nota del 1 al 10', '¿Lo peleabas o te ibas?').\n"
         "- Devolvé una opción por línea.\n"
@@ -1272,9 +1276,17 @@ def generar_opciones_titulo(contexto_usuario, titulo_actual="", campeon="", api_
     if campeon:
         user_text += f"Campeón: {campeon}\n"
 
+    bloque_estilo_tit = ""
+    if banco_estilo is not None and hasattr(banco_estilo, "construir_bloque_estilo_prompt"):
+        try:
+            bloque_estilo_tit = banco_estilo.construir_bloque_estilo_prompt(n_ganchos=6, n_ctas=2, n_refs=4)
+        except Exception:
+            bloque_estilo_tit = ""
+
     semilla = random.randint(1, 9999)
     prompt = (
         PROMPT_FEW_SHOT.format(contexto=contexto or "jugada de LoL", cantidad=cantidad)
+        + (f"\nBiblioteca de estilo personalizada del canal:\n{bloque_estilo_tit}\n" if bloque_estilo_tit else "")
         + f"\nSemilla: {semilla}\n"
         + user_text
         + "\nOpciones:"

@@ -22,6 +22,11 @@ try:
 except Exception:
     _titulos_ia = None
 
+try:
+    import banco_estilo as _banco_estilo
+except Exception:
+    _banco_estilo = None
+
 
 from config_utils import (
     BASE_DIR,
@@ -900,6 +905,13 @@ def _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases) -> tuple:
         "Usa el campeón y el contexto solo como inspiración interna, sin pegar citas. "
         "No incluyas hashtags ni links."
     )
+    if _banco_estilo is not None and hasattr(_banco_estilo, "construir_bloque_estilo_prompt"):
+        try:
+            _blq = _banco_estilo.construir_bloque_estilo_prompt(n_ganchos=5, n_ctas=4, n_refs=4)
+            if _blq:
+                prompt += "\n\nBiblioteca de estilo personalizada del canal (imitar tono y ritmo, NO copiar literal):\n" + _blq
+        except Exception:
+            pass
     user = json.dumps({
         "estilo": estilo,
         "campeon": campeon,

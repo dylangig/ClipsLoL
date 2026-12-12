@@ -477,6 +477,7 @@ CONFIG_DEFECTO = {
     "plataforma_watermark": "Twitch",
     "nombre_watermark": "",
     "auto_iniciar_logger": False,
+    "auto_comentar_youtube": True,
 }
 
 # Tiempo que un VOD que falló queda en cuarentena antes de reintentarse.
@@ -3620,14 +3621,21 @@ def main(page: ft.Page) -> None:
         on_click=_rerender_gancho_clip_ui,
     )
 
+    gal_desc_input = campo(
+        "Contexto para generar Gancho y CTA con IA",
+        hint_text="¿Qué pasó? Ej: oneshot a Zed, 1vs2 en top...",
+        expand=True,
+    )
+
     tarjeta_editar_gancho = tarjeta(
         titulo_seccion("Gancho y CTA en video", ft.Icons.SUBTITLES),
-        subtitulo("Modificá los textos quemados sobre el video. Usá 'Aplicar al video' para renderizar los cambios."),
+        subtitulo("Escribí qué pasó en el clip para generar ideas de Gancho y CTA, o editalos a mano y usá 'Aplicar al video'."),
         ft.Row(
             [
                 ft.Column(
                     [
                         clip_listo_dropdown,
+                        gal_desc_input,
                         gancho_edit_input,
                         gal_chips_overlay_lbl,
                         gal_chips_overlay,
@@ -3833,11 +3841,6 @@ def main(page: ft.Page) -> None:
             spacing=4,
             tight=True,
         ),
-    )
-    gal_desc_input = campo(
-        "Contexto para ganchos IA",
-        hint_text="¿Qué pasó? Ej: oneshot a Zed...",
-        expand=True,
     )
     btn_ganchos = boton(
         "Ganchos",
@@ -4948,11 +4951,10 @@ def main(page: ft.Page) -> None:
                                 [
                                     tarjeta(
                                         titulo_seccion("Título y recorte del clip", ft.Icons.CONTENT_CUT),
-                                        ft.Row([gal_titulo_edit, gal_sin_guardar], spacing=8),
                                         ft.Row(
                                             [
-                                                gal_desc_input,
-                                                btn_ganchos,
+                                                gal_titulo_edit,
+                                                gal_sin_guardar,
                                                 boton(
                                                     "Guardar",
                                                     icono=ft.Icons.SAVE,
@@ -4965,7 +4967,6 @@ def main(page: ft.Page) -> None:
                                             ],
                                             spacing=8,
                                         ),
-                                        gal_chips,
                                         ft.Column(
                                             [
                                                 ft.Row([gal_inicio_lbl, gal_sel_lbl, gal_fin_lbl], spacing=12),
@@ -5096,6 +5097,11 @@ def main(page: ft.Page) -> None:
     pub_auto_rellenar = ft.Switch(
         label="Auto-rellenar desde Clips_Listos si la cola está vacía",
         value=bool(config.get("auto_rellenar_cola", True)),
+        active_color=GOLD,
+    )
+    pub_auto_comentar_yt = ft.Switch(
+        label="Primer comentario automático en YouTube (pregunta de interacción)",
+        value=bool(config.get("auto_comentar_youtube", True)),
         active_color=GOLD,
     )
     pub_puntaje_minimo_auto = campo(
@@ -6614,6 +6620,7 @@ def main(page: ft.Page) -> None:
         config["hashtags_base"] = [t for t in raw_tags if t]
         config["mover_al_publicar"] = bool(pub_mover.value)
         config["auto_rellenar_cola"] = bool(pub_auto_rellenar.value)
+        config["auto_comentar_youtube"] = bool(pub_auto_comentar_yt.value)
         try:
             config["puntaje_minimo_auto"] = float(pub_puntaje_minimo_auto.value)
         except (TypeError, ValueError):
@@ -6931,6 +6938,7 @@ def main(page: ft.Page) -> None:
         ft.Row([pub_cta, pub_link], spacing=10),
         pub_hashtags,
         ft.Row([pub_mover, pub_auto_rellenar, pub_puntaje_minimo_auto], spacing=14),
+        pub_auto_comentar_yt,
         ft.Row([boton("Guardar Configuración", icono=ft.Icons.SAVE, primario=True, on_click=guardar_config_pub), pub_estado], spacing=14),
         padding=12,
     )
@@ -8605,19 +8613,25 @@ def main(page: ft.Page) -> None:
         ir_a(3)
         _ir_seccion_config("Avanzado")
 
-    chip_actualizacion_texto = ft.Text("", size=11, color=GOLD, weight=ft.FontWeight.W_600)
+    chip_actualizacion_texto = ft.Text("", size=12, color=GOLD, weight=ft.FontWeight.W_600)
     chip_actualizacion = ft.Container(
         visible=False,
-        bgcolor=SURFACE_ALT,
-        border=ft.Border.all(1, GOLD),
-        border_radius=12,
-        padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+        bgcolor=ft.Colors.with_opacity(0.10, GOLD),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.45, GOLD)),
+        border_radius=10,
+        padding=ft.Padding.symmetric(horizontal=14, vertical=6),
+        ink=True,
         on_click=_ir_a_actualizaciones,
-        tooltip="Ir a Configuración → Avanzado para actualizar",
+        tooltip="Clic para ir a Configuración → Avanzado e instalar la actualización",
         content=ft.Row(
-            [ft.Icon(ft.Icons.SYSTEM_UPDATE_ALT, size=14, color=GOLD), chip_actualizacion_texto],
-            spacing=5,
-            tight=True,
+            [
+                ft.Icon(ft.Icons.SYSTEM_UPDATE_ALT, size=16, color=GOLD),
+                chip_actualizacion_texto,
+                ft.Container(expand=True),
+                ft.Text("Ir a actualizar →", size=11.5, color=GOLD, weight=ft.FontWeight.BOLD),
+            ],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )
 
@@ -8944,6 +8958,330 @@ def main(page: ft.Page) -> None:
         expand=True,
     )
 
+    # ---------------------------------------------------------- Vista 6: Biblioteca de Estilo
+    bib_tono = ft.Dropdown(
+        label="Tono del canal",
+        value="mixto",
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=10, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=10, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=13,
+        label_style=ft.TextStyle(size=12, color=MUTED),
+        options=[
+            ft.DropdownOption(key="mixto", text="Mixto (equilibrado)"),
+            ft.DropdownOption(key="tryhard", text="Tryhard / Competitivo"),
+            ft.DropdownOption(key="humor", text="Humor / Reacción"),
+            ft.DropdownOption(key="picante", text="Picante / Debate"),
+        ],
+        width=210,
+    )
+    bib_muletillas = campo(
+        "Muletillas / expresiones propias",
+        hint_text="Ej: amigo, qué locura, gap de top, ni me pegó...",
+        expand=True,
+    )
+    bib_mains = campo(
+        "Campeones main (separados por coma)",
+        hint_text="Ej: Rumble, Jax, Zaahen, Ambessa, Aatrox",
+        expand=True,
+    )
+    bib_canales_input = campo(
+        "Canales referentes de YouTube (separados por coma)",
+        hint_text="Ej: @Werlyb, @AloisNL, @Th3Antonio, @Makkro, @Aatreuslol",
+        expand=True,
+    )
+    bib_info_actualizado = ft.Text("", size=11.5, color=MUTED)
+
+    bib_nuevo_gancho = campo("Nuevo gancho propio (<=34 chars)", hint_text="Ej: me divean a 1 de vida en top", expand=True)
+    bib_nuevo_cta = campo("Nuevo CTA / pregunta de cierre", hint_text="Ej: ¿Adivinás el elo de este top?", expand=True)
+    bib_nueva_ref = campo("Título o ejemplo de creador referente", hint_text="Ej: Asi juegan los masters de LAS", expand=True)
+
+    bib_lista_ganchos = ft.ListView(expand=True, spacing=4, padding=0)
+    bib_lista_ctas = ft.ListView(expand=True, spacing=4, padding=0)
+    bib_lista_refs = ft.ListView(expand=True, spacing=4, padding=0)
+
+    def _item_biblioteca(texto: str, on_delete) -> ft.Container:
+        return ft.Container(
+            bgcolor=SURFACE_ALT,
+            border=ft.Border.all(1, BORDER),
+            border_radius=8,
+            padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+            content=ft.Row(
+                [
+                    ft.Text(texto, size=12, color=TEXT, expand=True, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
+                    ft.IconButton(
+                        icon=ft.Icons.DELETE_OUTLINE,
+                        icon_size=16,
+                        width=28,
+                        height=28,
+                        icon_color=RED,
+                        tooltip="Eliminar",
+                        on_click=lambda e, t=texto: on_delete(t),
+                    ),
+                ],
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
+    def cargar_biblioteca_ui(e=None) -> None:
+        if banco_estilo is None:
+            bib_info_actualizado.value = "Módulo banco_estilo no disponible."
+            return
+        try:
+            data = banco_estilo.cargar_banco_estilo()
+        except Exception as ex:
+            bib_info_actualizado.value = f"Error leyendo banco_estilo.json: {ex}"
+            return
+
+        pv = data.get("perfil_voz") or {}
+        bib_tono.value = str(pv.get("tono") or "mixto")
+        bib_muletillas.value = str(pv.get("muletillas") or "")
+        bib_mains.value = ", ".join(pv.get("campeones_main") or [])
+        bib_canales_input.value = ", ".join(data.get("canales") or [])
+        act = str(data.get("actualizado") or "").strip()
+        n_inv_g = len((data.get("investigados") or {}).get("ganchos") or [])
+        n_inv_c = len((data.get("investigados") or {}).get("ctas") or [])
+        bib_info_actualizado.value = (
+            f"Última actualización: {act or 'sin cambios'} · Investigados: {n_inv_g} ganchos / {n_inv_c} CTAs"
+        )
+
+        ej_u = data.get("ejemplos_usuario") or {}
+        inv = data.get("investigados") or {}
+
+        def _item_investigado(texto: str) -> ft.Container:
+            return ft.Container(
+                bgcolor=ft.Colors.with_opacity(0.06, CYAN),
+                border=ft.Border.all(1, ft.Colors.with_opacity(0.22, CYAN)),
+                border_radius=8,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+                content=ft.Text(texto, size=11.5, color=MUTED, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS),
+            )
+
+        bib_lista_ganchos.controls.clear()
+        ganchos_u = ej_u.get("ganchos") or []
+        ganchos_inv = inv.get("ganchos") or []
+        if not ganchos_u and not ganchos_inv:
+            bib_lista_ganchos.controls.append(ft.Text("Sin ganchos todavía.", size=11.5, color=MUTED, italic=True))
+        else:
+            for g in ganchos_u:
+                bib_lista_ganchos.controls.append(
+                    _item_biblioteca(g, lambda t: (banco_estilo.eliminar_gancho_usuario(t), cargar_biblioteca_ui(), mostrar_toast("Gancho eliminado", page=page)))
+                )
+            if ganchos_inv:
+                bib_lista_ganchos.controls.append(
+                    ft.Container(
+                        padding=ft.Padding.only(top=6, bottom=2),
+                        content=ft.Text(f"Investigados ({len(ganchos_inv)})", size=11, weight=ft.FontWeight.BOLD, color=CYAN),
+                    )
+                )
+                for g in ganchos_inv:
+                    bib_lista_ganchos.controls.append(_item_investigado(g))
+
+        bib_lista_ctas.controls.clear()
+        ctas_u = ej_u.get("ctas") or []
+        ctas_inv = inv.get("ctas") or []
+        if not ctas_u and not ctas_inv:
+            bib_lista_ctas.controls.append(ft.Text("Sin CTAs todavía.", size=11.5, color=MUTED, italic=True))
+        else:
+            for c in ctas_u:
+                bib_lista_ctas.controls.append(
+                    _item_biblioteca(c, lambda t: (banco_estilo.eliminar_cta_usuario(t), cargar_biblioteca_ui(), mostrar_toast("CTA eliminado", page=page)))
+                )
+            if ctas_inv:
+                bib_lista_ctas.controls.append(
+                    ft.Container(
+                        padding=ft.Padding.only(top=6, bottom=2),
+                        content=ft.Text(f"Investigados ({len(ctas_inv)})", size=11, weight=ft.FontWeight.BOLD, color=CYAN),
+                    )
+                )
+                for c in ctas_inv:
+                    bib_lista_ctas.controls.append(_item_investigado(c))
+
+        bib_lista_refs.controls.clear()
+        refs_u = ej_u.get("referencias") or []
+        refs_inv = inv.get("titulos_referencia") or []
+        if not refs_u and not refs_inv:
+            bib_lista_refs.controls.append(ft.Text("Sin referencias todavía.", size=11.5, color=MUTED, italic=True))
+        else:
+            for r in refs_u:
+                bib_lista_refs.controls.append(
+                    _item_biblioteca(r, lambda t: (banco_estilo.eliminar_referencia_usuario(t), cargar_biblioteca_ui(), mostrar_toast("Referencia eliminada", page=page)))
+                )
+            if refs_inv:
+                bib_lista_refs.controls.append(
+                    ft.Container(
+                        padding=ft.Padding.only(top=6, bottom=2),
+                        content=ft.Text(f"Investigados ({len(refs_inv)})", size=11, weight=ft.FontWeight.BOLD, color=CYAN),
+                    )
+                )
+                for r in refs_inv:
+                    bib_lista_refs.controls.append(_item_investigado(r))
+
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _guardar_perfil_biblioteca(e=None) -> None:
+        if banco_estilo is None:
+            return
+        try:
+            banco_estilo.actualizar_perfil_voz(
+                tono=bib_tono.value or "mixto",
+                muletillas=bib_muletillas.value or "",
+                campeones_main=bib_mains.value or "",
+            )
+            banco_estilo.actualizar_canales_referencia(bib_canales_input.value or "")
+            cargar_biblioteca_ui()
+            mostrar_toast("Perfil de voz y canales guardados", page=page)
+        except Exception as ex:
+            mostrar_toast(f"Error guardando perfil: {ex}", tipo="error", page=page)
+
+    def _agregar_gancho_bib(e=None) -> None:
+        val = (bib_nuevo_gancho.value or "").strip()
+        if not val or banco_estilo is None:
+            return
+        banco_estilo.agregar_gancho_usuario(val)
+        bib_nuevo_gancho.value = ""
+        cargar_biblioteca_ui()
+        mostrar_toast("Gancho agregado a tu biblioteca", page=page)
+
+    def _agregar_cta_bib(e=None) -> None:
+        val = (bib_nuevo_cta.value or "").strip()
+        if not val or banco_estilo is None:
+            return
+        banco_estilo.agregar_cta_usuario(val)
+        bib_nuevo_cta.value = ""
+        cargar_biblioteca_ui()
+        mostrar_toast("CTA agregado a tu biblioteca", page=page)
+
+    def _agregar_ref_bib(e=None) -> None:
+        val = (bib_nueva_ref.value or "").strip()
+        if not val or banco_estilo is None:
+            return
+        banco_estilo.agregar_referencia_usuario(val)
+        bib_nueva_ref.value = ""
+        cargar_biblioteca_ui()
+        mostrar_toast("Referencia agregada a tu biblioteca", page=page)
+
+    def _investigar_canales_bib_click(e=None) -> None:
+        if banco_estilo is None:
+            return
+        canales_raw = (bib_canales_input.value or "").strip()
+        canales_lst = [c.strip() for c in canales_raw.replace(";", ",").split(",") if c.strip()]
+        if not canales_lst:
+            mostrar_toast("Agregá al menos un canal de YouTube (ej. @AloisNL)", tipo="error", page=page)
+            return
+        btn_bib_investigar.disabled = True
+        btn_bib_investigar.content = "Investigando..."
+        page.update()
+
+        def _worker():
+            try:
+                banco_estilo.actualizar_canales_referencia(canales_lst)
+                with _capturar_salida_consola(log):
+                    banco_estilo.investigar_canales_youtube(canales=canales_lst, max_por_canal=30)
+                _dispatch_ui(lambda: (
+                    cargar_biblioteca_ui(),
+                    mostrar_toast("Canales investigados y patrones guardados", page=page),
+                ))
+            except Exception as ex:
+                _dispatch_ui(lambda: (
+                    log(f"[ERROR] Error investigando canales: {ex}"),
+                    mostrar_toast(f"Error investigando canales: {ex}", tipo="error", page=page),
+                ))
+            finally:
+                def _fin():
+                    btn_bib_investigar.disabled = False
+                    btn_bib_investigar.content = "Investigar canales (yt-dlp)"
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
+                _dispatch_ui(_fin)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    btn_bib_investigar = boton(
+        "Investigar canales (yt-dlp)",
+        icono=ft.Icons.TRAVEL_EXPLORE,
+        on_click=_investigar_canales_bib_click,
+    )
+
+    tarjeta_bib_perfil = tarjeta(
+        ft.Row(
+            [
+                titulo_seccion("Perfil de voz y canales referentes", ft.Icons.RECORD_VOICE_OVER),
+                bib_info_actualizado,
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+        ),
+        subtitulo("Cada tester entrena su propio estilo en App/banco_estilo.json. La IA usa estos ejemplos al generar ganchos, títulos y CTAs."),
+        ft.Row([bib_tono, bib_mains], spacing=10),
+        bib_muletillas,
+        ft.Row(
+            [
+                bib_canales_input,
+                boton("Guardar perfil", icono=ft.Icons.SAVE, primario=True, on_click=_guardar_perfil_biblioteca),
+                btn_bib_investigar,
+            ],
+            spacing=8,
+        ),
+        padding=14,
+    )
+
+    def _columna_lista_bib(titulo_txt, icono_col, campo_in, on_add, list_view) -> ft.Container:
+        return ft.Container(
+            expand=True,
+            bgcolor=SURFACE,
+            border=ft.Border.all(1, BORDER),
+            border_radius=12,
+            padding=12,
+            content=ft.Column(
+                [
+                    titulo_seccion(titulo_txt, icono_col),
+                    ft.Row(
+                        [
+                            campo_in,
+                            ft.IconButton(
+                                icon=ft.Icons.ADD_CIRCLE,
+                                icon_size=22,
+                                icon_color=GOLD,
+                                tooltip="Agregar",
+                                on_click=on_add,
+                            ),
+                        ],
+                        spacing=4,
+                    ),
+                    ft.Divider(height=1, color=BORDER),
+                    list_view,
+                ],
+                spacing=8,
+                expand=True,
+            ),
+        )
+
+    vista_biblioteca = ft.Column(
+        [
+            tarjeta_bib_perfil,
+            ft.Row(
+                [
+                    _columna_lista_bib("Mis ganchos", ft.Icons.AUTO_AWESOME, bib_nuevo_gancho, _agregar_gancho_bib, bib_lista_ganchos),
+                    _columna_lista_bib("Mis CTAs / preguntas", ft.Icons.FORUM, bib_nuevo_cta, _agregar_cta_bib, bib_lista_ctas),
+                    _columna_lista_bib("Referencias / títulos", ft.Icons.BOOKMARK, bib_nueva_ref, _agregar_ref_bib, bib_lista_refs),
+                ],
+                spacing=12,
+                expand=True,
+            ),
+        ],
+        spacing=12,
+        expand=True,
+    )
+
     # ---------------------------------------------------------- Header + Navegación
     logo = ft.Container(
         width=42,
@@ -8978,7 +9316,7 @@ def main(page: ft.Page) -> None:
         content=ft.Row([ft.Icon(ft.Icons.SCHEDULE, size=16, color=MUTED), ft.Text("Próxima pub. --:--", size=11, color=MUTED)], spacing=5, tight=True),
     )
 
-    vistas = [vista_procesar, vista_galeria, vista_publicador, vista_config, vista_estadisticas]
+    vistas = [vista_procesar, vista_galeria, vista_publicador, vista_config, vista_estadisticas, vista_biblioteca]
     contenido = ft.Container(content=vista_procesar, expand=True)
     botones_nav: list[ft.Button] = []
 
@@ -8987,6 +9325,11 @@ def main(page: ft.Page) -> None:
         if indice == 2:
             try:
                 refrescar_estado_plataformas()
+            except Exception:
+                pass
+        elif indice == 5:
+            try:
+                cargar_biblioteca_ui()
             except Exception:
                 pass
         for i, b in enumerate(botones_nav):
@@ -9002,6 +9345,7 @@ def main(page: ft.Page) -> None:
             ("Publicador", ft.Icons.UPLOAD),
             ("Configuración", ft.Icons.SETTINGS),
             ("Estadísticas", ft.Icons.BAR_CHART),
+            ("Biblioteca", ft.Icons.AUTO_STORIES),
         ]
     ):
         botones_nav.append(
@@ -9013,7 +9357,7 @@ def main(page: ft.Page) -> None:
                 style=ft.ButtonStyle(
                     shape=ft.RoundedRectangleBorder(radius=10),
                     elevation=0,
-                    padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+                    padding=ft.Padding.symmetric(horizontal=9, vertical=6),
                 ),
             )
         )
@@ -9088,21 +9432,21 @@ def main(page: ft.Page) -> None:
         bgcolor=SURFACE,
         border=ft.Border.all(1, BORDER),
         border_radius=12,
-        padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+        padding=ft.Padding.symmetric(horizontal=12, vertical=8),
         content=ft.Row(
             [
                 ft.Row(
-                    [ft.Icon(ft.Icons.SPORTS_ESPORTS, size=26, color=GOLD), ft.Text("Automatizador de Clips", size=15, weight=ft.FontWeight.BOLD, color=TEXT)],
-                    spacing=8,
+                    [ft.Icon(ft.Icons.SPORTS_ESPORTS, size=24, color=GOLD), ft.Text("ClipsLoL", size=15, weight=ft.FontWeight.BOLD, color=TEXT)],
+                    spacing=6,
                     tight=True,
                 ),
                 ft.Container(
                     expand=True,
-                    content=ft.Row(botones_nav, spacing=6, tight=True, alignment=ft.MainAxisAlignment.CENTER),
+                    content=ft.Row(botones_nav, spacing=4, tight=True, scroll=ft.ScrollMode.AUTO, alignment=ft.MainAxisAlignment.CENTER),
                 ),
-                ft.Row([chip_actualizacion, chip_logger, chip_procesando, chip_proxima_pub, btn_reiniciar_app], spacing=6, tight=True),
+                ft.Row([chip_logger, chip_procesando, chip_proxima_pub, btn_reiniciar_app], spacing=5, tight=True),
             ],
-            spacing=14,
+            spacing=10,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )
@@ -9111,9 +9455,10 @@ def main(page: ft.Page) -> None:
         ft.Column(
             [
                 header,
+                chip_actualizacion,
                 contenido,
             ],
-            spacing=14,
+            spacing=10,
             expand=True,
         )
     )

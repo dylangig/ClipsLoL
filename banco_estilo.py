@@ -106,9 +106,15 @@ def _estructura_vacia() -> dict:
     return {
         "actualizado": "",
         "canales": list(CANALES_DEFECTO),
+        "perfil_voz": {
+            "tono": "mixto",
+            "muletillas": "",
+            "campeones_main": [],
+        },
         "ejemplos_usuario": {
             "ganchos": [],
             "ctas": [],
+            "referencias": [],
         },
         "investigados": {
             "ganchos": [],
@@ -132,6 +138,18 @@ def cargar_banco_estilo(path: Path | None = None) -> dict:
                 data["actualizado"] = str(raw.get("actualizado") or "")
                 if isinstance(raw.get("canales"), list) and raw["canales"]:
                     data["canales"] = [str(c).strip() for c in raw["canales"] if str(c).strip()]
+                if isinstance(raw.get("perfil_voz"), dict):
+                    pv = raw["perfil_voz"]
+                    tono_val = str(pv.get("tono") or "mixto").strip().lower()
+                    if tono_val not in ("mixto", "tryhard", "humor", "picante"):
+                        tono_val = "mixto"
+                    data["perfil_voz"]["tono"] = tono_val
+                    data["perfil_voz"]["muletillas"] = str(pv.get("muletillas") or "").strip()
+                    cm = pv.get("campeones_main")
+                    if isinstance(cm, list):
+                        data["perfil_voz"]["campeones_main"] = [str(x).strip() for x in cm if str(x).strip()]
+                    elif isinstance(cm, str) and cm.strip():
+                        data["perfil_voz"]["campeones_main"] = [x.strip() for x in cm.split(",") if x.strip()]
                 for sec in ("ejemplos_usuario", "investigados", "base"):
                     if isinstance(raw.get(sec), dict):
                         for k in data[sec]:
@@ -252,6 +270,162 @@ def obtener_pool_ctas_fallback(path: Path | None = None) -> list[str]:
     return out
 
 
+def actualizar_perfil_voz(
+    tono: str = "mixto",
+    muletillas: str = "",
+    campeones_main: list[str] | str | None = None,
+    path: Path | None = None,
+) -> dict:
+    """Actualiza el perfil de voz del creador/tester en banco_estilo.json."""
+    data = cargar_banco_estilo(path)
+    t = str(tono or "mixto").strip().lower()
+    if t not in ("mixto", "tryhard", "humor", "picante"):
+        t = "mixto"
+    if isinstance(campeones_main, str):
+        champs = [x.strip() for x in campeones_main.replace(";", ",").split(",") if x.strip()]
+    elif isinstance(campeones_main, (list, tuple)):
+        champs = [str(x).strip() for x in campeones_main if str(x).strip()]
+    else:
+        champs = list(data["perfil_voz"].get("campeones_main") or [])
+    data["perfil_voz"] = {
+        "tono": t,
+        "muletillas": str(muletillas or "").strip(),
+        "campeones_main": champs[:30],
+    }
+    data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+    guardar_banco_estilo(data, path)
+    return data
+
+
+def agregar_gancho_usuario(gancho: str, path: Path | None = None) -> dict:
+    """Agrega un gancho personalizado del usuario al principio de la lista."""
+    g = _limpiar_frase(gancho, max_len=34)
+    data = cargar_banco_estilo(path)
+    if not g:
+        return data
+    lst = [x for x in data["ejemplos_usuario"]["ganchos"] if x.lower() != g.lower()]
+    lst.insert(0, g)
+    data["ejemplos_usuario"]["ganchos"] = lst[:60]
+    data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+    guardar_banco_estilo(data, path)
+    return data
+
+
+def eliminar_gancho_usuario(gancho: str, path: Path | None = None) -> dict:
+    """Elimina un gancho de ejemplos_usuario."""
+    target = str(gancho or "").strip().lower()
+    data = cargar_banco_estilo(path)
+    data["ejemplos_usuario"]["ganchos"] = [
+        x for x in data["ejemplos_usuario"]["ganchos"] if x.strip().lower() != target
+    ]
+    data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+    guardar_banco_estilo(data, path)
+    return data
+
+
+def agregar_cta_usuario(cta: str, path: Path | None = None) -> dict:
+    """Agrega un CTA / pregunta de cierre personalizada del usuario."""
+    c = _limpiar_frase(cta, max_len=40)
+    data = cargar_banco_estilo(path)
+    if not c:
+        return data
+    lst = [x for x in data["ejemplos_usuario"]["ctas"] if x.lower() != c.lower()]
+    lst.insert(0, c)
+    data["ejemplos_usuario"]["ctas"] = lst[:60]
+    data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+    guardar_banco_estilo(data, path)
+    return data
+
+
+def eliminar_cta_usuario(cta: str, path: Path | None = None) -> dict:
+    """Elimina un CTA de ejemplos_usuario."""
+    target = str(cta or "").strip().lower()
+    data = cargar_banco_estilo(path)
+    data["ejemplos_usuario"]["ctas"] = [
+        x for x in data["ejemplos_usuario"]["ctas"] if x.strip().lower() != target
+    ]
+    data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+    guardar_banco_estilo(data, path)
+    return data
+
+
+def agregar_referencia_usuario(referencia: str, path: Path | None = None) -> dict:
+    """Agrega un título o ejemplo de creador referente para que la IA imite el estilo."""
+    r = _limpiar_frase(referencia, max_len=90)
+    data = cargar_banco_estilo(path)
+    if not r:
+        return data
+    lst = [x for x in data["ejemplos_usuario"]["referencias"] if x.lower() != r.lower()]
+    lst.insert(0, r)
+    data["ejemplos_usuario"]["referencias"] = lst[:60]
+    data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+    guardar_banco_estilo(data, path)
+    return data
+
+
+def eliminar_referencia_usuario(referencia: str, path: Path | None = None) -> dict:
+    """Elimina una referencia de ejemplos_usuario."""
+    target = str(referencia or "").strip().lower()
+    data = cargar_banco_estilo(path)
+    data["ejemplos_usuario"]["referencias"] = [
+        x for x in data["ejemplos_usuario"]["referencias"] if x.strip().lower() != target
+    ]
+    data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+    guardar_banco_estilo(data, path)
+    return data
+
+
+def actualizar_canales_referencia(canales: list[str] | str, path: Path | None = None) -> dict:
+    """Guarda la lista personalizada de canales de YouTube para investigar con yt-dlp."""
+    data = cargar_banco_estilo(path)
+    if isinstance(canales, str):
+        lista = [c.strip() for c in canales.replace(";", ",").replace("\n", ",").split(",") if c.strip()]
+    else:
+        lista = [str(c).strip() for c in (canales or []) if str(c).strip()]
+    if lista:
+        data["canales"] = lista[:25]
+        data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+        guardar_banco_estilo(data, path)
+    return data
+
+
+def construir_bloque_estilo_prompt(
+    n_ganchos: int = 5,
+    n_ctas: int = 5,
+    n_refs: int = 5,
+    path: Path | None = None,
+) -> str:
+    """Arma un bloque compacto de estilo (perfil de voz + ganchos + CTAs + referencias) para prompts IA."""
+    data = cargar_banco_estilo(path)
+    pv = data.get("perfil_voz") or {}
+    partes: list[str] = []
+
+    tono = str(pv.get("tono") or "mixto").strip()
+    muletillas = str(pv.get("muletillas") or "").strip()
+    mains = [str(x).strip() for x in (pv.get("campeones_main") or []) if str(x).strip()]
+    if tono or muletillas or mains:
+        linea_pv = f"Perfil de voz del canal: tono={tono}"
+        if muletillas:
+            linea_pv += f" | muletillas/expresiones propias: {muletillas}"
+        if mains:
+            linea_pv += f" | campeones main: {', '.join(mains[:10])}"
+        partes.append(linea_pv)
+
+    ej = obtener_ejemplos_estilo(n_ganchos=n_ganchos, n_ctas=n_ctas, path=path)
+    if ej.get("ganchos"):
+        partes.append("Ejemplos de ganchos del canal (NO copiar literal, imitar ritmo): " + " | ".join(ej["ganchos"]))
+    if ej.get("ctas"):
+        partes.append("Ejemplos de CTAs/preguntas del canal: " + " | ".join(ej["ctas"]))
+
+    refs_u = list(data.get("ejemplos_usuario", {}).get("referencias") or [])
+    refs_inv = list(data.get("investigados", {}).get("titulos_referencia") or [])
+    refs = (refs_u[:n_refs] + refs_inv[:max(0, n_refs - len(refs_u))])[:n_refs]
+    if refs:
+        partes.append("Títulos de referencia que le gustan al creador: " + " | ".join(refs))
+
+    return "\n".join(partes).strip()
+
+
 # ------------------------------------------------------------------ Investigación automática con yt-dlp + IA
 def _normalizar_url_canal(canal: str, pestana: str = "shorts") -> str:
     c = str(canal or "").strip()
@@ -272,6 +446,10 @@ def extraer_metadatos_canal_ytdlp(canal: str, max_videos: int = 35) -> list[dict
             "--flat-playlist",
             "--dump-json",
             "--no-warnings",
+            "--extractor-args",
+            "youtube:lang=es",
+            "--add-header",
+            "Accept-Language:es-AR,es;q=0.9",
             "--playlist-end",
             str(max(5, int(max_videos))),
             url,

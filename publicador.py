@@ -39,6 +39,11 @@ try:
 except Exception:
     titulos_ia = None
 
+try:
+    import banco_estilo
+except Exception:
+    banco_estilo = None
+
 # ------------------------------------------------------------------ Resolución de rutas fuente/ -> App/
 from config_utils import (
     BASE_DIR,
@@ -2283,6 +2288,74 @@ def _aplicar_miniatura_youtube(youtube, video_id: str, ruta_portada: Path, max_r
     return False
 
 
+def _elegir_texto_comentario_youtube(metadata: dict | None = None, config: dict | None = None) -> str:
+    """Elige una pregunta corta para publicar como primer comentario en YouTube Shorts."""
+    import random as _rnd
+    meta = metadata if isinstance(metadata, dict) else {}
+    candidato = str(meta.get("cta") or meta.get("cta_overlay") or "").strip()
+    low = candidato.lower()
+    if candidato and not any(bad in low for bad in ("seguime", "twitch.tv", "http://", "https://", "streams en vivo")):
+        if titulos_ia is not None and hasattr(titulos_ia, "sanitizar_texto_overlay_ti"):
+            candidato = titulos_ia.sanitizar_texto_overlay_ti(candidato)
+        if len(candidato) >= 6:
+            return candidato[:200]
+
+    # Buscar en banco_estilo (prioriza CTAs del usuario e investigados)
+    if banco_estilo is not None and hasattr(banco_estilo, "obtener_pool_ctas_fallback"):
+        try:
+            pool = banco_estilo.obtener_pool_ctas_fallback()
+            if pool:
+                return str(_rnd.choice(pool[:12])).strip()[:200]
+        except Exception:
+            pass
+
+    # Fallback local variado
+    fallback = [
+        "¿Adivinás el elo de esta partida?",
+        "¿La peleabas o te ibas?",
+        "¿Gap de top o pura suerte?",
+        "¿Por qué no flasheó ahí?",
+        "Decime que esto está balanceado",
+    ]
+    return _rnd.choice(fallback)
+
+
+def publicar_comentario_youtube(youtube, video_id: str, texto_comentario: str) -> bool:
+    """Publica el primer comentario en un Short de YouTube usando commentThreads().insert.
+
+    Devuelve True si se publicó, False si falló (nunca lanza excepción para no romper la subida).
+    """
+    texto = str(texto_comentario or "").strip()
+    if not video_id or not texto:
+        return False
+    try:
+        youtube.commentThreads().insert(
+            part="snippet",
+            body={
+                "snippet": {
+                    "videoId": str(video_id),
+                    "topLevelComment": {
+                        "snippet": {
+                            "textOriginal": texto,
+                        }
+                    },
+                }
+            },
+        ).execute()
+        print(f"   [YouTube] Primer comentario publicado: '{texto}'")
+        return True
+    except Exception as e_com:
+        err_str = _formatear_error_youtube(e_com)
+        if "insufficient" in err_str.lower() or "403" in err_str or "scope" in err_str.lower():
+            print(
+                f"   ⚠️ [YouTube] No se pudo publicar el comentario automático (el video sí se subió bien). "
+                f"Si el video está programado/privado o el token es viejo, reautenticá YouTube si hace falta: {err_str[:180]}"
+            )
+        else:
+            print(f"   ⚠️ [YouTube] Aviso publicando comentario automático: {err_str[:180]}")
+        return False
+
+
 def subir_youtube(carpeta_clip, metadata=None, cada_horas: int = 0, indice: int = 0,
                   programar: bool | None = None, programado_para=None,
                   ruta_portada_png=None, ruta_video_subida=None) -> dict:
@@ -2397,6 +2470,12 @@ def subir_youtube(carpeta_clip, metadata=None, cada_horas: int = 0, indice: int 
                             fd_c.close()
                     except Exception:
                         pass
+
+        # Primer comentario automático para disparar interacción (si está activado en config.json)
+        if video_id and bool(_config_publicador().get("auto_comentar_youtube", True)):
+            texto_com = _elegir_texto_comentario_youtube(metadata=metadata, config=_config_publicador())
+            if texto_com:
+                publicar_comentario_youtube(youtube, video_id, texto_com)
 
         estado = "programado" if programar else "publicado"
         programado_str = body["status"].get("publishAt") if programar else None
