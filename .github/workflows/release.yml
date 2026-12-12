@@ -1,0 +1,99 @@
+name: Build and Release ClipsLoL
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+          cache-dependency-path: 'requirements.txt'
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller flet flet-desktop flet-video faster-whisper tzdata pillow yt-dlp
+
+      - name: Update APP_VERSION in updater.py
+        shell: pwsh
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          @'
+          import os
+          import re
+          from pathlib import Path
+
+          tag = os.environ["TAG_NAME"].strip().lstrip("vV")
+          if not tag:
+              raise SystemExit("TAG_NAME vacío tras quitar prefijo 'v'")
+
+          updater_path = Path("updater.py")
+          text = updater_path.read_text(encoding="utf-8")
+          new_text, count = re.subn(
+              r'^APP_VERSION\s*=\s*"[^"]*"',
+              f'APP_VERSION = "{tag}"',
+              text,
+              count=1,
+              flags=re.MULTILINE,
+          )
+          if count != 1:
+              raise SystemExit(f"No se pudo actualizar APP_VERSION en updater.py (coincidencias={count})")
+
+          updater_path.write_text(new_text, encoding="utf-8")
+          print(f"APP_VERSION actualizado a {tag}")
+          '@ | python -
+
+      - name: Build ClipsLoL.exe and motor.exe
+        shell: pwsh
+        run: |
+          pyinstaller --noconfirm --clean ClipsLoL.spec
+          pyinstaller --noconfirm --clean motor.spec
+          if (-not (Test-Path "dist\ClipsLoL\ClipsLoL.exe")) { throw "Falta dist\ClipsLoL\ClipsLoL.exe" }
+          if (-not (Test-Path "dist\motor.exe")) { throw "Falta dist\motor.exe" }
+
+      - name: Package ClipsLoL_Tester.zip for updater
+        shell: pwsh
+        run: |
+          @'
+          import zipfile
+          from pathlib import Path
+
+          dist_dir = Path("dist")
+          zip_path = Path("ClipsLoL_Tester.zip")
+          if zip_path.exists():
+              zip_path.unlink()
+
+          with zipfile.ZipFile(zip_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+              zf.write(dist_dir / "motor.exe", arcname="motor.exe")
+              clipslol_dir = dist_dir / "ClipsLoL"
+              for item in sorted(clipslol_dir.rglob("*")):
+                  if item.is_file():
+                      arcname = (Path("ClipsLoL") / item.relative_to(clipslol_dir)).as_posix()
+                      zf.write(item, arcname=arcname)
+
+          size_mb = zip_path.stat().st_size / (1024 * 1024)
+          print(f"Generado {zip_path} ({size_mb:.1f} MB)")
+          '@ | python -
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: ClipsLoL_Tester.zip
+          generate_release_notes: true
