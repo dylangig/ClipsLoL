@@ -1,0 +1,1760 @@
+"""ui/config.py — Vista Configuración (Proveedores de IA, Parámetros de corte, Encuadre y overlay, Avanzado)."""
+
+import base64
+import copy
+import io
+import os
+import threading
+import time
+from pathlib import Path
+
+import flet as ft
+
+from ui.tema import (
+    AMBER,
+    BG,
+    BORDER,
+    GOLD,
+    GREEN,
+    MUTED,
+    RED,
+    SURFACE,
+    SURFACE_ALT,
+    TEXT,
+    abrir_dialogo,
+    boton,
+    campo,
+    cerrar_dialogo,
+    mostrar_toast,
+    subtitulo,
+    tarjeta,
+    titulo_seccion,
+)
+
+
+def construir_vista_config(ctx: dict) -> dict:
+    """Construye la vista de Configuración y devuelve controles/callbacks compartidos."""
+    page = ctx["page"]
+    config = ctx["config"]
+    main_mod = ctx.get("main_mod")
+    updater = ctx.get("updater")
+    cargar_config_fn = ctx["cargar_config"]
+    guardar_config_fn = ctx["guardar_config"]
+    aplicar_perfil_retencion_fn = ctx["aplicar_perfil_retencion"]
+    limpiar_respaldos_recorte_fn = ctx["limpiar_respaldos_recorte"]
+    abrir_en_explorador_fn = ctx["abrir_en_explorador"]
+    base_dir_fn = ctx["base_dir_fn"]
+    clips_dir_fn = ctx["clips_dir_fn"]
+    eventos_dir_fn = ctx["eventos_dir_fn"]
+    log_fn = ctx["log_fn"]
+    dispatch_ui_fn = ctx["dispatch_ui_fn"]
+    ir_a_fn = ctx["ir_a_fn"]
+    idx_config = ctx["idx_config"]
+    ControladorDiagramaEncuadre = ctx["ControladorDiagramaEncuadre"]
+    generar_imagen_ref_lol_base64 = ctx["generar_imagen_ref_lol_base64"]
+    renderizar_preview_encuadre_base64 = ctx["renderizar_preview_encuadre_base64"]
+    seleccionar_imagen_nativa_windows = ctx["seleccionar_imagen_nativa_windows"]
+
+    campos_proveedor: dict[str, ft.TextField] = {}
+    etiquetas = {
+        "gemini": "Google Gemini — API Key",
+        "cloudflare_account": "Cloudflare — Account ID",
+        "cloudflare_token": "Cloudflare — API Token",
+        "cohere": "Cohere — API Key",
+        "groq": "Groq — API Key",
+        "sambanova": "SambaNova — API Key",
+        "nvidia": "NVIDIA — API Key",
+        "mistral": "Mistral — API Key",
+        "openrouter": "OpenRouter — API Key",
+    }
+    for clave, etiqueta in etiquetas.items():
+        campos_proveedor[clave] = campo(
+            etiqueta,
+            value=config["proveedores"].get(clave, ""),
+            password=True,
+            can_reveal_password=True,
+            expand=True,
+        )
+
+    score_slider = ft.Slider(
+        min=1,
+        max=10,
+        divisions=18,
+        value=float(config.get("score_minimo", 8.0)),
+        label="{value}",
+        active_color=GOLD,
+        inactive_color=BORDER,
+        thumb_color=GOLD,
+    )
+    separacion_slider = ft.Slider(
+        min=5,
+        max=120,
+        divisions=23,
+        value=float(config.get("separacion_minima", 25.0)),
+        label="{value} s",
+        active_color=GOLD,
+        inactive_color=BORDER,
+        thumb_color=GOLD,
+    )
+    modo_dropdown = ft.Dropdown(
+        label="Modo de análisis sin datos de partida",
+        value=config.get("modo_analisis", "candidatos"),
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(
+                border_radius=12, side=ft.BorderSide(1, BORDER)
+            ),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(
+                border_radius=12, side=ft.BorderSide(1.5, GOLD)
+            ),
+        },
+        text_size=13,
+        label_style=ft.TextStyle(size=12, color=MUTED),
+        options=[
+            ft.DropdownOption(key="candidatos", text="Candidatos (rápido y barato)"),
+            ft.DropdownOption(key="completo", text="Completo (toda la transcripción)"),
+        ],
+        expand=True,
+    )
+    vision_switch = ft.Switch(
+        label="Verificar jugadas con visión",
+        value=bool(config.get("vision", True)),
+        active_color=GOLD,
+        active_track_color=ft.Colors.with_opacity(0.4, GOLD),
+    )
+    max_clips_field = campo(
+        "Máximo de clips por VOD (0 = sin tope)",
+        value=str(config.get("max_clips_por_vod", 20)),
+        width=260,
+    )
+    campeon_manual_field = campo(
+        "Campeón manual (opcional)",
+        value=str(config.get("campeon_manual", "") or ""),
+        width=260,
+    )
+    quemar_gancho_switch = ft.Switch(
+        label="Quemar gancho video",
+        value=bool(config.get("quemar_gancho_video", True)),
+        active_color=GOLD,
+        active_track_color=ft.Colors.with_opacity(0.4, GOLD),
+    )
+    quemar_cta_switch = ft.Switch(
+        label="Quemar CTA cierre",
+        value=bool(config.get("quemar_cta_cierre", True)),
+        active_color=GOLD,
+        active_track_color=ft.Colors.with_opacity(0.4, GOLD),
+    )
+    modo_margen_manual_switch = ft.Switch(
+        label="Modo margen manual (exportar limpio sin textos para recortar primero)",
+        value=bool(config.get("modo_margen_manual", True)),
+        active_color=GOLD,
+        active_track_color=ft.Colors.with_opacity(0.4, GOLD),
+    )
+    ab_layout_dropdown = ft.Dropdown(
+        label="Variante de diseño A/B",
+        value=config.get("ab_layout", "off"),
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(
+                border_radius=12, side=ft.BorderSide(1, BORDER)
+            ),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(
+                border_radius=12, side=ft.BorderSide(1.5, GOLD)
+            ),
+        },
+        text_size=13,
+        label_style=ft.TextStyle(size=12, color=MUTED),
+        options=[
+            ft.DropdownOption(key="off", text="off"),
+            ft.DropdownOption(key="alternar_por_dia", text="alternar_por_dia"),
+        ],
+        width=220,
+    )
+    estado_config = ft.Text("", size=12, color=GREEN)
+
+    def aplicar_perfil_retencion_click(e=None) -> None:
+        try:
+            aplicar_perfil_retencion_fn(config)
+            cfg2 = cargar_config_fn()
+            quemar_gancho_switch.value = bool(cfg2.get("quemar_gancho_video", True))
+            quemar_cta_switch.value = bool(cfg2.get("quemar_cta_cierre", True))
+            ab_layout_dropdown.value = cfg2.get("ab_layout", "off")
+            estado_config.value = "Perfil Retención aplicado"
+            mostrar_toast("Perfil Retención aplicado", page=page)
+        except Exception as ex:
+            estado_config.value = f"Error: {ex}"
+            log_fn(f"[ERROR] Error aplicando perfil: {ex}")
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def guardar_configuracion(e=None) -> None:
+        config["proveedores"] = {k: (v.value or "").strip() for k, v in campos_proveedor.items()}
+        config["score_minimo"] = round(float(score_slider.value), 1)
+        config["quemar_gancho_video"] = bool(quemar_gancho_switch.value)
+        config["quemar_cta_cierre"] = bool(quemar_cta_switch.value)
+        config["modo_margen_manual"] = bool(modo_margen_manual_switch.value)
+        config["ab_layout"] = ab_layout_dropdown.value or "off"
+        config["separacion_minima"] = round(float(separacion_slider.value), 1)
+        config["modo_analisis"] = modo_dropdown.value
+        config["vision"] = bool(vision_switch.value)
+        try:
+            config["max_clips_por_vod"] = int(max_clips_field.value or 20)
+        except ValueError:
+            config["max_clips_por_vod"] = 20
+        config["campeon_manual"] = str(campeon_manual_field.value or "").strip()
+        # Encuadre y overlay
+        try:
+            config["layout_preset"] = preset_dropdown.value
+            config["preset_encuadre"] = preset_dropdown.value
+            config["mostrar_camara"] = bool(cam_switch.value)
+            config["mostrar_kda"] = bool(kda_switch.value)
+            _watermark_to_config()
+            config["camara"] = {
+                "x": _int_or(cam_x.value, 2), "y": _int_or(cam_y.value, 795),
+                "w": _int_or(cam_w.value, 471), "h": _int_or(cam_h.value, 277),
+                "ancho": _int_or(cam_w.value, 471), "alto": _int_or(cam_h.value, 277),
+                "width": _int_or(cam_w.value, 471), "height": _int_or(cam_h.value, 277),
+            }
+            config["kda"] = {
+                "x": _int_or(kda_x.value, 1535), "y": _int_or(kda_y.value, 4),
+                "w": _int_or(kda_w.value, 372), "h": _int_or(kda_h.value, 22),
+                "ancho": _int_or(kda_w.value, 372), "alto": _int_or(kda_h.value, 22),
+                "width": _int_or(kda_w.value, 372), "height": _int_or(kda_h.value, 22),
+            }
+            if not isinstance(config.get("layout_presets"), dict):
+                config["layout_presets"] = presets_cfg
+        except Exception:
+            pass
+        guardar_config_fn(config)
+        try:
+            estado_config.value = "Configuración guardada"
+        except Exception:
+            pass
+        log_fn("Configuración guardada en config.json")
+        mostrar_toast("Configuración guardada", page=page)
+        try:
+            unsaved_indicator.visible = False
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    # Badges de estado por proveedor
+    badges_proveedor: dict[str, ft.Text] = {}
+
+    def _badge_texto(clave: str) -> str:
+        val = (campos_proveedor[clave].value or "").strip() if clave in campos_proveedor else ""
+        return "Cargada" if val else "Vacía"
+
+    def _actualizar_badge(clave: str) -> None:
+        if clave in badges_proveedor:
+            badges_proveedor[clave].value = _badge_texto(clave)
+            badges_proveedor[clave].color = GREEN if (campos_proveedor[clave].value or "").strip() else MUTED
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    def _probar_proveedor(clave: str) -> None:
+        def _worker():
+            try:
+                key = (campos_proveedor[clave].value or "").strip()
+                if not key:
+                    if clave in badges_proveedor:
+                        badges_proveedor[clave].value = "Error"
+                    mostrar_toast(f"{clave}: key vacía", tipo="error", page=page)
+                else:
+                    if clave in badges_proveedor:
+                        badges_proveedor[clave].value = "OK"
+                    mostrar_toast(f"{clave}: OK", page=page)
+            except Exception as ex:
+                if clave in badges_proveedor:
+                    badges_proveedor[clave].value = "Error"
+                mostrar_toast(f"{clave}: {ex}", tipo="error", page=page)
+            try:
+                page.update()
+            except Exception:
+                pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _fila_proveedor(clave: str, nombre: str, orden: int) -> ft.Container:
+        campos_proveedor[clave].height = 40
+        campos_proveedor[clave].password = True
+        campos_proveedor[clave].can_reveal_password = True
+        try:
+            campos_proveedor[clave].on_change = lambda e, c=clave: _actualizar_badge(c)
+        except Exception:
+            pass
+        badge = ft.Text(_badge_texto(clave), size=11, color=GREEN if (campos_proveedor[clave].value or "").strip() else MUTED)
+        badges_proveedor[clave] = badge
+        btn_probar = ft.Button(
+            content="Probar",
+            height=32,
+            style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8), padding=ft.Padding.symmetric(horizontal=12, vertical=6)),
+            on_click=lambda e, c=clave: _probar_proveedor(c),
+        )
+        return ft.Container(
+            height=44,
+            content=ft.Row(
+                [
+                    ft.Text(str(orden), width=20, size=12, color=MUTED),
+                    ft.Text(nombre, width=90, size=12, color=TEXT),
+                    campos_proveedor[clave],
+                    badge,
+                    btn_probar,
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+
+    # Proveedores principales
+    filas_principales = [
+        _fila_proveedor("gemini", "Gemini", 1),
+        _fila_proveedor("groq", "Groq", 2),
+        _fila_proveedor("cohere", "Cohere", 3),
+    ]
+
+    # Secundarios agrupados
+    fila_cf = ft.Row(
+        [campos_proveedor["cloudflare_account"], campos_proveedor["cloudflare_token"]],
+        spacing=8,
+    )
+    for _c in ("cloudflare_account", "cloudflare_token", "sambanova", "nvidia", "mistral", "openrouter"):
+        try:
+            campos_proveedor[_c].height = 40
+        except Exception:
+            pass
+    filas_secundarias = [
+        fila_cf,
+        _fila_proveedor("sambanova", "SambaNova", 4),
+        _fila_proveedor("nvidia", "NVIDIA", 5),
+        _fila_proveedor("mistral", "Mistral", 6),
+        _fila_proveedor("openrouter", "OpenRouter", 7),
+    ]
+    expansion_secundarios = ft.ExpansionTile(
+        title=ft.Text("Agregar más proveedores (Cloudflare, SambaNova, NVIDIA, Mistral, OpenRouter)", size=12, color=MUTED),
+        expanded=False,
+        controls=filas_secundarias,
+    )
+
+    tarjeta_proveedores = tarjeta(
+        titulo_seccion("Proveedores de IA", ft.Icons.BOLT),
+        subtitulo(
+            "Cargá la key del proveedor que quieras usar. Las que queden vacías no se usan: "
+            "el script arma la cadena de respaldo solo con las que tengan key."
+        ),
+        *filas_principales,
+        expansion_secundarios,
+        max_width=880,
+    )
+
+    score_label = ft.Text(
+        f"Score mínimo de viralidad: {float(score_slider.value):.1f} / 10",
+        size=12,
+        color=MUTED,
+    )
+    separacion_label = ft.Text(
+        f"Separación mínima entre clips: {int(round(float(separacion_slider.value)))} s",
+        size=12,
+        color=MUTED,
+    )
+
+    def _upd_score_label(e=None):
+        try:
+            score_label.value = f"Score mínimo de viralidad: {float(score_slider.value):.1f} / 10"
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _upd_sep_label(e=None):
+        try:
+            separacion_label.value = f"Separación mínima entre clips: {int(round(float(separacion_slider.value)))} s"
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    try:
+        score_slider.on_change = _upd_score_label
+    except Exception:
+        pass
+    try:
+        separacion_slider.on_change = _upd_sep_label
+    except Exception:
+        pass
+
+    max_clips_field.width = 130
+    max_clips_field.height = 40
+    vision_switch.active_color = GOLD
+
+    btn_perfil_retencion = boton(
+        "Aplicar perfil Retención (15-27s)",
+        icono=ft.Icons.AUTO_AWESOME,
+        on_click=lambda e: aplicar_perfil_retencion_click(),
+    )
+    tarjeta_parametros = tarjeta(
+        titulo_seccion("Parámetros de corte", ft.Icons.TUNE),
+        score_label,
+        score_slider,
+        separacion_label,
+        separacion_slider,
+        ft.Row([modo_dropdown, max_clips_field], spacing=10),
+        campeon_manual_field,
+        vision_switch,
+        ft.Row([quemar_gancho_switch, quemar_cta_switch], spacing=10),
+        modo_margen_manual_switch,
+        ab_layout_dropdown,
+        btn_perfil_retencion,
+        max_width=880,
+    )
+
+    estado_respaldos = ft.Text("", size=12, color=GREEN)
+
+    def limpiar_respaldos_click(e=None) -> None:
+        def confirmar(ev=None) -> None:
+            try:
+                mb = limpiar_respaldos_recorte_fn()
+                estado_respaldos.value = f"{mb:.2f} MB liberados"
+                log_fn(f"Respaldos de recorte eliminados: {mb:.2f} MB liberados")
+            except Exception as ex:
+                estado_respaldos.value = f"Error: {ex}"
+                log_fn(f"[ERROR] Error limpiando respaldos: {ex}")
+            try:
+                dlg.open = False
+            except Exception:
+                pass
+            page.update()
+
+        dlg = ft.AlertDialog(
+            title=ft.Text("Limpiar respaldos de recorte"),
+            content=ft.Text(
+                "¿Eliminar todos los archivos *.orig.mp4 de Clips_Listos y Clips_Para_Publicar?"
+            ),
+            actions=[
+                ft.TextButton(
+                    "Cancelar",
+                    on_click=lambda ev: (setattr(dlg, "open", False), page.update()),
+                ),
+                ft.Button(
+                    content="Limpiar",
+                    bgcolor=RED,
+                    color=TEXT,
+                    on_click=confirmar,
+                ),
+            ],
+        )
+        abrir_dialogo(dlg, page)
+
+    btn_limpiar_respaldos = boton(
+        "Limpiar respaldos de recorte (.orig.mp4)",
+        icono=ft.Icons.DELETE_SWEEP,
+        on_click=lambda e: limpiar_respaldos_click(),
+    )
+    auto_logger_switch = ft.Switch(
+        label="Auto-iniciar logger al abrir ClipsLoL",
+        value=bool(config.get("auto_iniciar_logger", False)),
+        active_color=GOLD,
+        active_track_color=ft.Colors.with_opacity(0.4, GOLD),
+    )
+
+    def _on_auto_logger(e=None) -> None:
+        config["auto_iniciar_logger"] = bool(auto_logger_switch.value)
+        try:
+            guardar_config_fn(config)
+        except Exception:
+            pass
+
+    auto_logger_switch.on_change = _on_auto_logger
+
+    tarjeta_respaldos = tarjeta(
+        titulo_seccion("Respaldos de recorte", ft.Icons.HISTORY),
+        subtitulo("Elimina los archivos *.orig.mp4 generados al recortar clips."),
+        ft.Row([btn_limpiar_respaldos, estado_respaldos], spacing=14),
+        max_width=880,
+    )
+    tarjeta_avanzado_general = tarjeta(
+        titulo_seccion("Logger y carpetas", ft.Icons.FOLDER_SPECIAL),
+        auto_logger_switch,
+        ft.Row(
+            [
+                boton(
+                    "Abrir Clips_Listos",
+                    icono=ft.Icons.FOLDER_OPEN,
+                    on_click=lambda e: (abrir_en_explorador_fn(clips_dir_fn()), page.update()),
+                ),
+                boton(
+                    "Abrir Eventos_LoL",
+                    icono=ft.Icons.FOLDER_OPEN,
+                    on_click=lambda e: (abrir_en_explorador_fn(eventos_dir_fn()), page.update()),
+                ),
+            ],
+            spacing=10,
+            wrap=True,
+        ),
+        max_width=880,
+    )
+
+    # ---------------------------------------------------------- Encuadre y overlay
+    # Fusionar siempre DEFAULT_LAYOUT_PRESETS (main.py) con config.layout_presets
+    # para que configs antiguos sin la clave carguen todos los presets con coords.
+    def _fusionar_presets_layout(cfg):
+        base = {}
+        try:
+            dp = getattr(main_mod, "DEFAULT_LAYOUT_PRESETS", None) if main_mod is not None else None
+        except Exception:
+            dp = None
+        if not isinstance(dp, dict):
+            dp = {
+                "SoloBoom (Cámara + KDA + Gameplay)": {"mostrar_camara": True, "mostrar_kda": True},
+                "Stream Estándar (Cámara + Gameplay)": {"mostrar_camara": True, "mostrar_kda": False},
+                "Solo Gameplay + KDA (Sin Cámara)": {"mostrar_camara": False, "mostrar_kda": True},
+                "Full Gameplay Vertical (Limpio)": {"mostrar_camara": False, "mostrar_kda": False},
+            }
+        for k, v in (dp or {}).items():
+            base[k] = copy.deepcopy(v) if isinstance(v, dict) else {}
+        user = cfg.get("layout_presets") if isinstance(cfg, dict) else None
+        if isinstance(user, dict):
+            for k, v in user.items():
+                if isinstance(v, dict):
+                    merged = copy.deepcopy(base.get(k, {}))
+                    # merge superficial + profundo para coords
+                    for kk, vv in v.items():
+                        if isinstance(vv, dict) and isinstance(merged.get(kk), dict):
+                            sub = dict(merged[kk])
+                            sub.update(vv)
+                            merged[kk] = sub
+                        else:
+                            merged[kk] = copy.deepcopy(vv) if isinstance(vv, (dict, list)) else vv
+                    base[k] = merged
+                else:
+                    base[k] = v
+        # asegurar coords base
+        _cam_base = {"x": 2, "y": 795, "w": 471, "h": 277, "ancho": 471, "alto": 277, "width": 471, "height": 277}
+        _kda_base = {"x": 1535, "y": 4, "w": 372, "h": 22, "ancho": 372, "alto": 22, "width": 372, "height": 22}
+        for k, p in list(base.items()):
+            if not isinstance(p, dict):
+                base[k] = {}
+                p = base[k]
+            p.setdefault("mostrar_camara", True)
+            p.setdefault("mostrar_kda", False)
+            if not isinstance(p.get("camara"), dict):
+                p["camara"] = dict(_cam_base)
+            else:
+                for kk, vv in _cam_base.items():
+                    p["camara"].setdefault(kk, vv)
+            if not isinstance(p.get("kda"), dict):
+                p["kda"] = dict(_kda_base)
+            else:
+                for kk, vv in _kda_base.items():
+                    p["kda"].setdefault(kk, vv)
+            if not isinstance(p.get("gameplay"), dict):
+                p["gameplay"] = {"x": 168, "y": 50, "w": 1728, "h": 972, "ancho": 1728, "alto": 972, "width": 1728, "height": 972}
+        return base
+
+    try:
+        _presets_fusionados = _fusionar_presets_layout(config)
+        config["layout_presets"] = _presets_fusionados
+    except Exception:
+        if not isinstance(config.get("layout_presets"), dict) or not config.get("layout_presets"):
+            config["layout_presets"] = {}
+    presets_cfg = config["layout_presets"] if isinstance(config.get("layout_presets"), dict) else {}
+    if not presets_cfg:
+        presets_cfg = _fusionar_presets_layout({})
+        config["layout_presets"] = presets_cfg
+
+    _preset_inicial = config.get("layout_preset") or config.get("preset_encuadre") or "Stream Estándar (Cámara + Gameplay)"
+    if _preset_inicial not in presets_cfg and _preset_inicial != "Personalizado":
+        _preset_inicial = "Stream Estándar (Cámara + Gameplay)" if "Stream Estándar (Cámara + Gameplay)" in presets_cfg else (list(presets_cfg.keys())[0] if presets_cfg else "Personalizado")
+    _preset_inicial = config.get("layout_preset") or config.get("preset_encuadre") or "Stream Estándar (Cámara + Gameplay)"
+    if _preset_inicial not in presets_cfg and _preset_inicial != "Personalizado":
+        _preset_inicial = "Stream Estándar (Cámara + Gameplay)" if "Stream Estándar (Cámara + Gameplay)" in presets_cfg else (list(presets_cfg.keys())[0] if presets_cfg else "Personalizado")
+
+    preset_dropdown = ft.Dropdown(
+        label="Preset de pantalla",
+        value=_preset_inicial,
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=12, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=12, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=13,
+        label_style=ft.TextStyle(size=12, color=MUTED),
+        options=[ft.DropdownOption(key=n, text=n) for n in list(presets_cfg.keys())] + [ft.DropdownOption(key="Personalizado", text="Personalizado")],
+        expand=True,
+    )
+
+    cam_switch = ft.Switch(label="Incluir cámara", value=bool(config.get("mostrar_camara", True)), active_color=GOLD)
+    kda_switch = ft.Switch(label="Incluir barra KDA", value=bool(config.get("mostrar_kda", True)), active_color=GOLD)
+
+    def _int_or(v, d=0):
+        try:
+            return int(float(v))
+        except (TypeError, ValueError):
+            return d
+
+    _cam0 = config.get("camara") if isinstance(config.get("camara"), dict) else {}
+    _kda0 = config.get("kda") if isinstance(config.get("kda"), dict) else {}
+    cam_x = campo("X", value=str(_cam0.get("x", 2)), width=80)
+    cam_y = campo("Y", value=str(_cam0.get("y", 795)), width=80)
+    cam_w = campo("Ancho", value=str(_cam0.get("w", _cam0.get("ancho", 471))), width=90)
+    cam_h = campo("Alto", value=str(_cam0.get("h", _cam0.get("alto", 277))), width=90)
+    kda_x = campo("X", value=str(_kda0.get("x", 1535)), width=80)
+    kda_y = campo("Y", value=str(_kda0.get("y", 4)), width=80)
+    kda_w = campo("Ancho", value=str(_kda0.get("w", _kda0.get("ancho", 372))), width=90)
+    kda_h = campo("Alto", value=str(_kda0.get("h", _kda0.get("alto", 22))), width=90)
+    for _cf in (cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
+        try:
+            _cf.color = TEXT
+            _cf.label_style = ft.TextStyle(size=11, color=MUTED, weight=ft.FontWeight.BOLD)
+            _cf.fill_color = SURFACE_ALT
+            try:
+                _cf.border = {
+                    ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+                    ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+                }
+            except TypeError:
+                _cf.border = ft.OutlineInputBorder(border_radius=8, border_side=ft.BorderSide(1, BORDER))
+        except Exception:
+            pass
+
+    _personalizado_inicial = (_preset_inicial == "Personalizado")
+    for _f in (cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
+        _f.disabled = not _personalizado_inicial
+
+    def _aplicar_preset_a_campos(nombre):
+        if nombre == "Personalizado" or nombre not in presets_cfg:
+            return
+        p = presets_cfg.get(nombre, {})
+        if isinstance(p, dict):
+            cam_switch.value = bool(p.get("mostrar_camara", cam_switch.value))
+            kda_switch.value = bool(p.get("mostrar_kda", kda_switch.value))
+            c = p.get("camara") if isinstance(p.get("camara"), dict) else None
+            k = p.get("kda") if isinstance(p.get("kda"), dict) else None
+            if c:
+                cam_x.value = str(c.get("x", cam_x.value))
+                cam_y.value = str(c.get("y", cam_y.value))
+                cam_w.value = str(c.get("w", c.get("ancho", cam_w.value)))
+                cam_h.value = str(c.get("h", c.get("alto", cam_h.value)))
+            if k:
+                kda_x.value = str(k.get("x", kda_x.value))
+                kda_y.value = str(k.get("y", kda_y.value))
+                kda_w.value = str(k.get("w", k.get("ancho", kda_w.value)))
+                kda_h.value = str(k.get("h", k.get("alto", kda_h.value)))
+
+    def _actualizar_preview_encuadre():
+        try:
+            def _d3(v, d=0):
+                try:
+                    return int(round(float(v) / 3.0))
+                except (TypeError, ValueError):
+                    return d
+            cam = _cam_dict()
+            kda = _kda_dict()
+            gp = config.get("gameplay") if isinstance(config.get("gameplay"), dict) else {"x": 96, "y": 50, "w": 1728, "h": 972}
+            boxes = {
+                "cam": {"left": _d3(cam.get("x", 2)), "top": _d3(cam.get("y", 795)),
+                        "width": _d3(cam.get("w", cam.get("ancho", 471))), "height": _d3(cam.get("h", cam.get("alto", 277)))},
+                "kda": {"left": _d3(kda.get("x", 1535)), "top": _d3(kda.get("y", 4)),
+                        "width": _d3(kda.get("w", kda.get("ancho", 372))), "height": _d3(kda.get("h", kda.get("alto", 22)))},
+                "gp": {"left": _d3(gp.get("x", 96)), "top": _d3(gp.get("y", 50)),
+                       "width": _d3(gp.get("w", gp.get("ancho", 1728))), "height": _d3(gp.get("h", gp.get("alto", 972)))},
+            }
+            src_b64 = generar_imagen_ref_lol_base64()
+            wm = (bool(watermark_switch.value), str(watermark_platform.value or "Twitch"), str(watermark_name.value or ""))
+            b64 = renderizar_preview_encuadre_base64(
+                src_b64, boxes, bool(cam_switch.value), bool(kda_switch.value), wm, (270, 480)
+            )
+            if b64:
+                try:
+                    preview_img_control.src = f"data:image/png;base64,{b64}"
+                except Exception:
+                    pass
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _on_preset_change(e=None):
+        val_ev = None
+        if e is not None:
+            val_ev = getattr(e, "data", None) or getattr(getattr(e, "control", None), "value", None)
+        nombre = str(val_ev or preset_dropdown.value or "Personalizado")
+        preset_dropdown.value = nombre
+        config["layout_preset"] = nombre
+        config["preset_encuadre"] = nombre
+        _aplicar_preset_a_campos(nombre)
+        editable = (nombre == "Personalizado")
+        for _f in (cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
+            _f.disabled = not editable
+        _actualizar_preview_encuadre()
+        try:
+            marcar_cambios_sin_guardar()
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    preset_dropdown.on_select = _on_preset_change
+    try:
+        preset_dropdown.on_change = _on_preset_change
+    except Exception:
+        pass
+
+    def _on_toggle_change(e=None):
+        config["layout_preset"] = "Personalizado"
+        preset_dropdown.value = "Personalizado"
+        for _f in (cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
+            _f.disabled = False
+        _actualizar_preview_encuadre()
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    cam_switch.on_change = _on_toggle_change
+    kda_switch.on_change = _on_toggle_change
+
+    # preview en vivo al editar coordenadas
+    def _on_coord_change(e=None):
+        _actualizar_preview_encuadre()
+
+    for _f in (cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
+        try:
+            _f.on_change = _on_coord_change
+        except Exception:
+            pass
+
+    def _cam_dict():
+        return {"x": _int_or(cam_x.value, 2), "y": _int_or(cam_y.value, 795),
+                "w": _int_or(cam_w.value, 471), "h": _int_or(cam_h.value, 277),
+                "ancho": _int_or(cam_w.value, 471), "alto": _int_or(cam_h.value, 277),
+                "width": _int_or(cam_w.value, 471), "height": _int_or(cam_h.value, 277)}
+
+    def _kda_dict():
+        return {"x": _int_or(kda_x.value, 1535), "y": _int_or(kda_y.value, 4),
+                "w": _int_or(kda_w.value, 372), "h": _int_or(kda_h.value, 22),
+                "ancho": _int_or(kda_w.value, 372), "alto": _int_or(kda_h.value, 22),
+                "width": _int_or(kda_w.value, 372), "height": _int_or(kda_h.value, 22)}
+
+    # --- Controles de marca de agua ---
+    watermark_switch = ft.Switch(
+        label="Mostrar marca de agua",
+        value=bool(config.get("mostrar_watermark", True)),
+        active_color=GOLD,
+    )
+    watermark_platform = ft.Dropdown(
+        label="Plataforma",
+        width=160,
+        height=40,
+        options=[ft.DropdownOption(k) for k in ("Twitch", "Kick", "YouTube", "TikTok", "Sin icono")],
+        value=str(config.get("plataforma_watermark", "Twitch") or "Twitch"),
+    )
+    watermark_name = campo(
+        "Usuario / Canal",
+        value=str(config.get("nombre_watermark", "") or ""),
+        width=220,
+    )
+
+    def _watermark_to_config():
+        try:
+            config["mostrar_watermark"] = bool(watermark_switch.value)
+            config["plataforma_watermark"] = str(watermark_platform.value or "Twitch")
+            config["nombre_watermark"] = str(watermark_name.value or "")
+        except Exception:
+            pass
+
+    def _on_watermark_change(e=None):
+        if e is not None and getattr(e, "control", None) is watermark_platform:
+            val_p = getattr(e, "data", None) or getattr(watermark_platform, "value", None)
+            if val_p:
+                watermark_platform.value = str(val_p)
+        _watermark_to_config()
+        _actualizar_preview_encuadre()
+        try:
+            marcar_cambios_sin_guardar()
+        except Exception:
+            pass
+
+    for _c in (watermark_switch, watermark_platform, watermark_name):
+        try:
+            _c.on_change = _on_watermark_change
+        except Exception:
+            pass
+        if hasattr(_c, "on_select"):
+            try:
+                _c.on_select = _on_watermark_change
+            except Exception:
+                pass
+
+    # Vista previa en vivo (miniatura)
+    def _d3_init(v, d=0):
+        try:
+            return int(round(float(v) / 3.0))
+        except (TypeError, ValueError):
+            return d
+
+    _cam0 = config.get("camara") if isinstance(config.get("camara"), dict) else {}
+    _kda0 = config.get("kda") if isinstance(config.get("kda"), dict) else {}
+    _gp0 = config.get("gameplay") if isinstance(config.get("gameplay"), dict) else {"x": 96, "y": 50, "w": 1728, "h": 972}
+    _boxes_init = {
+        "cam": {"left": _d3_init(_cam0.get("x", 2)), "top": _d3_init(_cam0.get("y", 795)),
+                "width": _d3_init(_cam0.get("w", _cam0.get("ancho", 471))), "height": _d3_init(_cam0.get("h", _cam0.get("alto", 277)))},
+        "kda": {"left": _d3_init(_kda0.get("x", 1535)), "top": _d3_init(_kda0.get("y", 4)),
+                "width": _d3_init(_kda0.get("w", _kda0.get("ancho", 372))), "height": _d3_init(_kda0.get("h", _kda0.get("alto", 22)))},
+        "gp": {"left": _d3_init(_gp0.get("x", 96)), "top": _d3_init(_gp0.get("y", 50)),
+               "width": _d3_init(_gp0.get("w", _gp0.get("ancho", 1728))), "height": _d3_init(_gp0.get("h", _gp0.get("alto", 972)))},
+    }
+    _b64_init = renderizar_preview_encuadre_base64(
+        generar_imagen_ref_lol_base64(),
+        _boxes_init,
+        bool(config.get("mostrar_camara", True)),
+        bool(config.get("mostrar_kda", True)),
+        (bool(config.get("mostrar_watermark", True)), str(config.get("plataforma_watermark", "Twitch") or "Twitch"), str(config.get("nombre_watermark", "") or "")),
+        (270, 480),
+    )
+    preview_img_control = ft.Image(
+        src=(f"data:image/png;base64,{_b64_init}" if _b64_init else ""),
+        width=180,
+        height=320,
+        fit=ft.BoxFit.CONTAIN,
+    )
+
+    def guardar_preset_click(e=None):
+        nombre_actual = preset_dropdown.value or "Personalizado"
+        if nombre_actual != "Personalizado":
+            nombre = nombre_actual
+        else:
+            nombre = "Personalizado"
+        # Pedir nombre mediante dialogo
+        campo_nombre = campo("Nombre del preset", value=(nombre if nombre != "Personalizado" else ""), expand=True)
+
+        def confirmar(ev=None):
+            nom = (campo_nombre.value or "").strip() or nombre_actual
+            if nom == "Personalizado":
+                nom = "Preset personalizado"
+            presets_cfg[nom] = {
+                "mostrar_camara": bool(cam_switch.value),
+                "mostrar_kda": bool(kda_switch.value),
+                "camara": _cam_dict(),
+                "kda": _kda_dict(),
+            }
+            config["layout_presets"] = presets_cfg
+            config["layout_preset"] = nom
+            preset_dropdown.options = [ft.DropdownOption(key=n, text=n) for n in list(presets_cfg.keys())] + [ft.DropdownOption(key="Personalizado", text="Personalizado")]
+            preset_dropdown.value = nom
+            guardar_config_fn(config)
+            try:
+                dlg.open = False
+            except Exception:
+                pass
+            page.update()
+
+        dlg = ft.AlertDialog(
+            title=ft.Text("Guardar preset"),
+            content=ft.Column([ft.Text("Nombre del preset", size=12, color=MUTED), campo_nombre], spacing=8, tight=True),
+            actions=[
+                ft.TextButton("Cancelar", on_click=lambda ev: cerrar_dialogo(dlg, page)),
+                ft.Button(content="Guardar", bgcolor=GOLD, color="#0A1018", on_click=confirmar),
+            ],
+        )
+        abrir_dialogo(dlg, page)
+
+    btn_guardar_preset = boton("Guardar Preset", icono=ft.Icons.SAVE, on_click=guardar_preset_click)
+
+    def vista_previa_click(e=None):
+        try:
+            _watermark_to_config()
+
+            # Estado inicial de los recuadros (escala 1:3 -> 640x360)
+            def _to_preview_coord(v):
+                try:
+                    return int(round(float(v) / 3.0))
+                except (TypeError, ValueError):
+                    return 0
+
+            cam = _cam_dict()
+            kda = _kda_dict()
+            gp = {}
+            try:
+                gp = dict(config.get("gameplay") or {})
+            except Exception:
+                gp = {}
+            if not gp:
+                gp = {"x": 96, "y": 50, "w": 1728, "h": 972}
+
+            # Relación de aspecto real del destino de Gameplay (vertical 9:16)
+            try:
+                if bool(cam_switch.value):
+                    _upper_h = int(getattr(main_mod, "UPPER_H", 640)) if main_mod is not None else 640
+                elif bool(kda_switch.value):
+                    _upper_h = 128
+                else:
+                    _upper_h = 0
+            except Exception:
+                _upper_h = 640 if bool(cam_switch.value) else (128 if bool(kda_switch.value) else 0)
+            _alto_gameplay = 1920 - int(_upper_h or 0)
+            if _alto_gameplay <= 0:
+                _alto_gameplay = 1920
+            gameplay_aspect = 1080.0 / float(_alto_gameplay)
+
+            # Normalizar recuadro cian de Gameplay a la proporcion vertical
+            _gp_h = 340
+            _gp_w = int(round(_gp_h * gameplay_aspect))
+            _gp_left = max(0, int(round((640 - _gp_w) / 2.0)))
+            _gp_top = 10
+
+            _cam_box_state = {
+                "left": _to_preview_coord(cam.get("x", 2)),
+                "top": _to_preview_coord(cam.get("y", 795)),
+                "width": _to_preview_coord(cam.get("w", cam.get("ancho", 471))),
+                "height": _to_preview_coord(cam.get("h", cam.get("alto", 277))),
+            }
+            try:
+                _cam_aspect_state = (float(_cam_box_state["width"]) / float(_cam_box_state["height"])) if _cam_box_state.get("height") else 0.0
+                if _cam_aspect_state < 0.8 or _cam_aspect_state > 2.5:
+                    _cam_box_state["width"] = 160
+                    _cam_box_state["height"] = 90
+            except Exception:
+                pass
+            box_state = {
+                "cam": _cam_box_state,
+                "kda": {"left": _to_preview_coord(kda.get("x", 1535)), "top": _to_preview_coord(kda.get("y", 4)),
+                        "width": _to_preview_coord(kda.get("w", kda.get("ancho", 372))), "height": _to_preview_coord(kda.get("h", kda.get("alto", 22)))},
+                "gp": {"left": _gp_left, "top": _gp_top,
+                       "width": _gp_w, "height": _gp_h},
+            }
+
+            # Etiqueta de error visible dentro del modal
+            modal_error_text = ft.Text("", color=RED, size=12, visible=False)
+
+            def _generar_imagen_ref_base64():
+                return generar_imagen_ref_lol_base64()
+
+            ref_b64 = _generar_imagen_ref_base64()
+            ref_img = ft.Image(src=(f"data:image/png;base64,{ref_b64}" if ref_b64 else ""), width=640, height=360, fit=ft.BoxFit.COVER)
+
+            # Diálogo nativo de Windows para cargar captura OBS
+            def _cargar_captura_obs():
+                def _worker():
+                    path = seleccionar_imagen_nativa_windows()
+                    if not path:
+                        return
+                    try:
+                        from PIL import Image as _I
+                        im = _I.open(path).convert("RGB").resize((640, 360))
+                        buf = io.BytesIO()
+                        im.save(buf, format="PNG")
+                        b64i = base64.b64encode(buf.getvalue()).decode("ascii")
+
+                        def _upd():
+                            ref_img.src = f"data:image/png;base64,{b64i}"
+                            ref_img.update()
+                            _render_preview()
+
+                        dispatch_ui_fn(_upd)
+                    except Exception:
+                        pass
+
+                threading.Thread(target=_worker, daemon=True).start()
+
+            btn_cargar = ft.Button(
+                content="Cargar captura OBS (PNG/JPG)",
+                on_click=lambda ev: _cargar_captura_obs(),
+            )
+
+            btn_reset = ft.Button(
+                content="Restablecer recuadros",
+                on_click=lambda ev: _restablecer_recuadros(),
+            )
+
+            # Recuadros (visuales, sin GestureDetector propio)
+            def _make_box(key, color, visible=True, aspect=None):
+                st = box_state[key]
+                if aspect is None and key == "gp":
+                    aspect = gameplay_aspect
+                if key == "gp" and aspect:
+                    try:
+                        st["width"] = int(round(st["height"] * aspect))
+                    except Exception:
+                        pass
+                _FILL_POR_CAJA = {"cam": "#14E040FB", "kda": "#14FFD740", "gp": "#1000E5FF"}
+                box = ft.Container(
+                    width=st["width"], height=st["height"],
+                    border=ft.Border.all(2, color),
+                    bgcolor=_FILL_POR_CAJA.get(key, ft.Colors.with_opacity(0.08, color)),
+                    left=st["left"],
+                    top=st["top"],
+                )
+                return box
+
+            boxes = {}
+            left_stack_controls = [ref_img]
+            # Camera
+            if bool(cam_switch.value):
+                box = _make_box("cam", "#E040FB", True)
+                boxes["cam"] = (box, box)
+                left_stack_controls.append(box)
+            if bool(kda_switch.value):
+                box = _make_box("kda", "#FFD740", True)
+                boxes["kda"] = (box, box)
+                left_stack_controls.append(box)
+            # Gameplay always
+            box = _make_box("gp", "#00E5FF", True)
+            boxes["gp"] = (box, box)
+            left_stack_controls.append(box)
+
+            def _restablecer_recuadros(ev=None):
+                try:
+                    if "cam" in boxes:
+                        w, b = boxes["cam"]
+                        w.width = 160; w.height = 90
+                        w.left = max(0, min(640 - 160, int(w.left or 0)))
+                        w.top = max(0, min(360 - 90, int(w.top or 0)))
+                        b.width = 160; b.height = 90
+                        upd = getattr(w, "_update_handles", None)
+                        if callable(upd):
+                            upd(w)
+                    if "kda" in boxes:
+                        w, b = boxes["kda"]
+                        w.width = 124; w.height = 14
+                        w.left = max(0, min(640 - 124, int(w.left or 0)))
+                        w.top = max(0, min(360 - 14, int(w.top or 0)))
+                        b.width = 124; b.height = 14
+                        upd = getattr(w, "_update_handles", None)
+                        if callable(upd):
+                            upd(w)
+                    if "gp" in boxes:
+                        w, b = boxes["gp"]
+                        _gp_h = 340
+                        _gp_w = int(round(_gp_h * gameplay_aspect))
+                        _gp_left = max(0, int(round((640 - _gp_w) / 2.0)))
+                        _gp_top = 10
+                        w.left = _gp_left; w.top = _gp_top; w.width = _gp_w; w.height = _gp_h
+                        b.width = _gp_w; b.height = _gp_h
+                        upd = getattr(w, "_update_handles", None)
+                        if callable(upd):
+                            upd(w)
+                    try:
+                        left_stack.update()
+                    except Exception:
+                        pass
+                    # sincronizar controlador
+                    try:
+                        for _gk, _ck in _KEY_MAP.items():
+                            if _gk in boxes:
+                                _w, _b = boxes[_gk]
+                                diagrama_ctrl.rects[_ck]["x"] = int(_w.left or 0)
+                                diagrama_ctrl.rects[_ck]["y"] = int(_w.top or 0)
+                                diagrama_ctrl.rects[_ck]["w"] = int(_w.width or 0)
+                                diagrama_ctrl.rects[_ck]["h"] = int(_w.height or 0)
+                                diagrama_ctrl.rects[_ck]["left"] = diagrama_ctrl.rects[_ck]["x"]
+                                diagrama_ctrl.rects[_ck]["top"] = diagrama_ctrl.rects[_ck]["y"]
+                                diagrama_ctrl.rects[_ck]["width"] = diagrama_ctrl.rects[_ck]["w"]
+                                diagrama_ctrl.rects[_ck]["height"] = diagrama_ctrl.rects[_ck]["h"]
+                    except Exception:
+                        pass
+                    _sync_boxes_from_ctrl()
+                    _render_preview()
+                except Exception as ex:
+                    try:
+                        modal_error_text.value = f"Error: {ex}"
+                        modal_error_text.visible = True
+                        page.update()
+                    except Exception:
+                        pass
+
+            # Controlador de diagrama (escala 640x360) + GestureDetector único
+            _KEY_MAP = {"cam": "camara", "kda": "kda", "gp": "gameplay"}
+            _ctrl_rects = {}
+            for _gk, _ck in _KEY_MAP.items():
+                if _gk in boxes:
+                    _w, _b = boxes[_gk]
+                    _ctrl_rects[_ck] = {
+                        "x": int(_w.left or 0), "y": int(_w.top or 0),
+                        "w": int(_w.width or 0), "h": int(_w.height or 0),
+                    }
+            diagrama_ctrl = ControladorDiagramaEncuadre(
+                rects=_ctrl_rects,
+                gameplay_aspect=gameplay_aspect,
+                visible={"camara": "cam" in boxes, "kda": "kda" in boxes, "gameplay": "gp" in boxes},
+                capa_activa=("camara" if "cam" in boxes else ("kda" if "kda" in boxes else "gameplay")),
+            )
+
+            def _sync_boxes_from_ctrl():
+                for _gk, _ck in _KEY_MAP.items():
+                    if _gk not in boxes:
+                        continue
+                    _r = diagrama_ctrl.rects[_ck]
+                    _w, _b = boxes[_gk]
+                    _w.left = int(_r["x"])
+                    _w.top = int(_r["y"])
+                    _w.width = int(_r["w"])
+                    _w.height = int(_r["h"])
+                    _b.width = int(_r["w"])
+                    _b.height = int(_r["h"])
+                _active = diagrama_ctrl.capa_activa
+                _colors = {"cam": "#E040FB", "kda": "#FFD740", "gp": "#00E5FF"}
+                for _gk, _ck in _KEY_MAP.items():
+                    if _gk not in boxes:
+                        continue
+                    _w, _b = boxes[_gk]
+                    _col = _colors.get(_gk, "#FFFFFF")
+                    try:
+                        _b.border = ft.Border.all(3 if _ck == _active else 2, _col)
+                    except Exception:
+                        pass
+                try:
+                    left_stack.update()
+                except Exception:
+                    pass
+
+            def _gd_pan_start(e):
+                lp = getattr(e, "local_position", None)
+                mx = 0.0 if lp is None else getattr(lp, "x", None)
+                my = 0.0 if lp is None else getattr(lp, "y", None)
+                if mx is None:
+                    mx = 0.0
+                if my is None:
+                    my = 0.0
+                diagrama_ctrl.iniciar_arrastre(mx, my)
+                _sync_boxes_from_ctrl()
+
+            def _gd_pan_update(e):
+                lp = getattr(e, "local_position", None)
+                mx = 0.0 if lp is None else getattr(lp, "x", None)
+                my = 0.0 if lp is None else getattr(lp, "y", None)
+                if mx is None:
+                    mx = 0.0
+                if my is None:
+                    my = 0.0
+                diagrama_ctrl.actualizar_arrastre(mx, my)
+                _sync_boxes_from_ctrl()
+
+            def _gd_pan_end(e):
+                diagrama_ctrl.finalizar_arrastre()
+                try:
+                    _render_preview()
+                except Exception:
+                    pass
+
+            left_stack = ft.Stack(controls=left_stack_controls, width=640, height=360)
+            canvas_gd = ft.GestureDetector(
+                on_pan_start=_gd_pan_start,
+                on_pan_update=_gd_pan_update,
+                on_pan_end=_gd_pan_end,
+                content=left_stack,
+                width=640,
+                height=360,
+            )
+
+            right_img = ft.Image(
+                src=str(Path(__file__).resolve().parent.parent / "marca_agua.png"),
+                width=216,
+                height=384,
+                fit=ft.BoxFit.CONTAIN,
+            )
+
+            def _render_preview():
+                try:
+                    src = getattr(ref_img, "src", None)
+                    src_b64 = None
+                    if isinstance(src, str) and src.startswith("data:image"):
+                        try:
+                            src_b64 = src.split(",", 1)[-1]
+                        except Exception:
+                            src_b64 = None
+                    if not src_b64:
+                        src_b64 = ref_b64
+                    if not src_b64:
+                        src_b64 = generar_imagen_ref_lol_base64()
+                    box_dict = {}
+                    for key, (w, b) in boxes.items():
+                        box_dict[key] = {
+                            "left": int(w.left or 0),
+                            "top": int(w.top or 0),
+                            "width": int(w.width or 10),
+                            "height": int(w.height or 10),
+                        }
+                    wm = (bool(watermark_switch.value), str(watermark_platform.value or "Twitch"), str(watermark_name.value or ""))
+                    b64o = renderizar_preview_encuadre_base64(
+                        src_b64, box_dict, bool(cam_switch.value), bool(kda_switch.value), wm, (216, 384)
+                    )
+                    if b64o:
+                        right_img.src = f"data:image/png;base64,{b64o}"
+                        right_img.update()
+                except Exception:
+                    pass
+
+            def _cerrar_modal_preview(ev=None):
+                try:
+                    page.overlay.remove(modal_container)
+                except Exception:
+                    pass
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            def _aplicar_guardar(ev=None):
+                try:
+                    # convert 640->1920 (x3) and update inputs
+                    if "cam" in boxes:
+                        w, b = boxes["cam"]
+                        cam_x.value = str(int((w.left or 0) * 3))
+                        cam_y.value = str(int((w.top or 0) * 3))
+                        cam_w.value = str(int((w.width or 0) * 3))
+                        cam_h.value = str(int((w.height or 0) * 3))
+                    if "kda" in boxes:
+                        w, b = boxes["kda"]
+                        kda_x.value = str(int((w.left or 0) * 3))
+                        kda_y.value = str(int((w.top or 0) * 3))
+                        kda_w.value = str(int((w.width or 0) * 3))
+                        kda_h.value = str(int((w.height or 0) * 3))
+                    if "gp" in boxes:
+                        w, b = boxes["gp"]
+                        gp_dict = {"x": int((w.left or 0) * 3), "y": int((w.top or 0) * 3),
+                                   "w": int((w.width or 0) * 3), "h": int((w.height or 0) * 3)}
+                        for k in ("ancho", "alto", "width", "height"):
+                            gp_dict[k] = gp_dict["w"] if k in ("ancho", "width") else gp_dict["h"]
+                        config["gameplay"] = gp_dict
+                    _watermark_to_config()
+                    config["mostrar_camara"] = bool(cam_switch.value)
+                    config["mostrar_kda"] = bool(kda_switch.value)
+                    guardar_config_fn(config)
+                    try:
+                        _actualizar_preview_encuadre()
+                    except Exception:
+                        pass
+                    try:
+                        page.overlay.remove(modal_container)
+                    except Exception:
+                        pass
+                    page.update()
+                except Exception:
+                    pass
+
+            active_layer = [None]
+            _BOX_COLORS = {"cam": "#E040FB", "kda": "#FFD740", "gp": "#00E5FF"}
+
+            def _bring_to_front(key):
+                if key not in boxes:
+                    return
+                try:
+                    w, _ = boxes[key]
+                    if w in left_stack.controls:
+                        left_stack.controls.remove(w)
+                    left_stack.controls.append(w)
+                    active_layer[0] = key
+                    _ck = _KEY_MAP.get(key, key)
+                    try:
+                        diagrama_ctrl.capa_activa = _ck
+                        diagrama_ctrl.active_layer = _ck
+                        diagrama_ctrl.layer = _ck
+                    except Exception:
+                        pass
+                    for kk, (ww, bb) in boxes.items():
+                        col = _BOX_COLORS.get(kk, "#FFFFFF")
+                        try:
+                            bb.border = ft.Border.all(3 if kk == key else 2, col)
+                            bb.update()
+                        except Exception:
+                            pass
+                    left_stack.update()
+                except Exception:
+                    pass
+
+            layer_selector = ft.Row(
+                [
+                    ft.Text("Capa activa:", size=12, color=MUTED),
+                    ft.Button("Cámara", on_click=lambda e: _bring_to_front("cam")),
+                    ft.Button("Barra KDA", on_click=lambda e: _bring_to_front("kda")),
+                    ft.Button("Gameplay", on_click=lambda e: _bring_to_front("gp")),
+                ],
+                spacing=8,
+            )
+
+            btn_render = ft.Button(content="Actualizar vista", on_click=lambda ev: _render_preview())
+            btn_aplicar = ft.Button(content="Aplicar y Guardar", bgcolor=GOLD, color="#0A1018", on_click=_aplicar_guardar)
+
+            modal_container = ft.Container(
+                bgcolor=ft.Colors.with_opacity(0.55, "#000000"),
+                alignment=ft.Alignment.CENTER,
+                expand=True,
+                content=ft.Container(
+                    width=1020,
+                    bgcolor=SURFACE,
+                    border=ft.Border.all(1, BORDER),
+                    border_radius=16,
+                    padding=20,
+                    content=ft.Column(
+                        [
+                            ft.Row(
+                                [
+                                    ft.Text("Vista Previa de Encuadre", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
+                                    ft.IconButton(icon=ft.Icons.CLOSE, icon_color=MUTED, on_click=_cerrar_modal_preview),
+                                ],
+                                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                            ),
+                            modal_error_text,
+                            ft.Row(
+                                [
+                                    ft.Column([ft.Text("Fuente 16:9", size=12, color=MUTED), layer_selector, canvas_gd, ft.Row([btn_cargar, btn_reset], spacing=8)], spacing=8),
+                                    ft.Column([ft.Text("Salida 9:16", size=12, color=MUTED), right_img, ft.Row([btn_render, btn_aplicar], spacing=8)], spacing=8),
+                                ],
+                                spacing=20,
+                            ),
+                        ],
+                        spacing=12,
+                        tight=True,
+                    ),
+                ),
+            )
+            try:
+                page.overlay.append(modal_container)
+                page.update()
+                _render_preview()
+            except Exception as ex_modal:
+                try:
+                    page.overlay.remove(modal_container)
+                except Exception:
+                    pass
+                try:
+                    sb = ft.SnackBar(content=ft.Text(f"Error en vista previa: {ex_modal}"), bgcolor=ft.Colors.RED)
+                    abrir_dialogo(sb, page)
+                except Exception:
+                    pass
+                try:
+                    preview_error_text.value = f"Error en vista previa: {ex_modal}"
+                    preview_error_text.visible = True
+                    page.update()
+                except Exception:
+                    pass
+                raise
+        except Exception as ex:
+            try:
+                sb = ft.SnackBar(content=ft.Text(f"Error en vista previa: {ex}"), bgcolor=ft.Colors.RED)
+                abrir_dialogo(sb, page)
+            except Exception:
+                pass
+            try:
+                preview_error_text.value = f"Error en vista previa: {ex}"
+                preview_error_text.visible = True
+                page.update()
+            except Exception:
+                pass
+
+    btn_vista_previa = boton("Vista Previa de Encuadre", icono=ft.Icons.PREVIEW, on_click=vista_previa_click)
+
+    preview_error_text = ft.Text("", color=RED, size=12, visible=False)
+
+    tarjeta_encuadre = tarjeta(
+        titulo_seccion("Encuadre y Overlay (1080p)", ft.Icons.VIDEO_SETTINGS),
+        preview_error_text,
+        subtitulo("Preset de pantalla, toggles de cámara/KDA y coordenadas editables."),
+        preset_dropdown,
+        ft.Row([cam_switch, kda_switch, watermark_switch], spacing=16),
+        ft.Row([watermark_platform, watermark_name], spacing=12),
+        ft.Row(
+            [
+                ft.Column(
+                    [
+                        ft.Text("Cámara (X, Y, Ancho, Alto)", size=12, color=MUTED),
+                        ft.Row([cam_x, cam_y, cam_w, cam_h], spacing=8),
+                        ft.Text("Barra KDA (X, Y, Ancho, Alto)", size=12, color=MUTED),
+                        ft.Row([kda_x, kda_y, kda_w, kda_h], spacing=8),
+                        ft.Row([btn_guardar_preset, btn_vista_previa], spacing=10),
+                    ],
+                    expand=5,
+                    spacing=8,
+                ),
+                ft.Container(
+                    content=preview_img_control,
+                    width=200,
+                    height=320,
+                    alignment=ft.Alignment.CENTER,
+                ),
+            ],
+            spacing=12,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        ),
+        max_width=880,
+    )
+
+    # Indicador de cambios sin guardar
+    unsaved_indicator = ft.Text("Cambios sin guardar", size=12, color=AMBER, visible=False)
+
+    config_dirty = {"v": False}
+
+    def marcar_cambios_sin_guardar(e=None) -> None:
+        config_dirty["v"] = True
+        try:
+            unsaved_indicator.visible = True
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def descartar_config(e=None) -> None:
+        try:
+            nuevo = cargar_config_fn()
+            if isinstance(nuevo, dict):
+                config.clear()
+                config.update(nuevo)
+        except Exception:
+            pass
+        try:
+            for _k, _tf in campos_proveedor.items():
+                try:
+                    _tf.value = (config.get("proveedores", {}) or {}).get(_k, _tf.value)
+                except Exception:
+                    pass
+            score_slider.value = config.get("score_minimo", 8.0)
+            separacion_slider.value = config.get("separacion_minima", separacion_slider.value)
+            modo_dropdown.value = config.get("modo_analisis", modo_dropdown.value)
+            vision_switch.value = bool(config.get("vision", vision_switch.value))
+            max_clips_field.value = str(config.get("max_clips_por_vod", max_clips_field.value))
+            watermark_switch.value = bool(config.get("mostrar_watermark", watermark_switch.value))
+            watermark_platform.value = str(config.get("plataforma_watermark", watermark_platform.value) or watermark_platform.value)
+            watermark_name.value = str(config.get("nombre_watermark", watermark_name.value) or "")
+            cam_switch.value = bool(config.get("mostrar_camara", cam_switch.value))
+            kda_switch.value = bool(config.get("mostrar_kda", kda_switch.value))
+            preset_dropdown.value = config.get("layout_preset", preset_dropdown.value)
+            _cam = config.get("camara") if isinstance(config.get("camara"), dict) else {}
+            _kda = config.get("kda") if isinstance(config.get("kda"), dict) else {}
+            if _cam:
+                cam_x.value = str(_cam.get("x", cam_x.value))
+                cam_y.value = str(_cam.get("y", cam_y.value))
+                cam_w.value = str(_cam.get("w", _cam.get("ancho", cam_w.value)))
+                cam_h.value = str(_cam.get("h", _cam.get("alto", cam_h.value)))
+            if _kda:
+                kda_x.value = str(_kda.get("x", kda_x.value))
+                kda_y.value = str(_kda.get("y", kda_y.value))
+                kda_w.value = str(_kda.get("w", _kda.get("ancho", kda_w.value)))
+                kda_h.value = str(_kda.get("h", _kda.get("alto", kda_h.value)))
+        except Exception:
+            pass
+        config_dirty["v"] = False
+        try:
+            unsaved_indicator.visible = False
+        except Exception:
+            pass
+        mostrar_toast("Cambios descartados", page=page)
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    # Envolver on_change de controles para marcar cambios
+    def _wrap_on_change(ctrl) -> None:
+        for attr in ("on_change", "on_select"):
+            if not hasattr(ctrl, attr):
+                continue
+            try:
+                prev = getattr(ctrl, attr, None)
+
+                def _nuevo(ev=None, _p=prev):
+                    if callable(_p):
+                        try:
+                            _p(ev)
+                        except Exception:
+                            pass
+                    marcar_cambios_sin_guardar()
+
+                setattr(ctrl, attr, _nuevo)
+            except Exception:
+                pass
+
+    for _c in (score_slider, separacion_slider, modo_dropdown, vision_switch, max_clips_field,
+               quemar_gancho_switch, quemar_cta_switch, ab_layout_dropdown,
+               preset_dropdown, cam_switch, kda_switch, watermark_switch, watermark_platform,
+               watermark_name, cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
+        _wrap_on_change(_c)
+    for _k, _tf in campos_proveedor.items():
+        _wrap_on_change(_tf)
+
+    # Tarjeta Actualizaciones
+    _ver_actual = getattr(updater, "APP_VERSION", "1.0.0") if updater else "1.0.0"
+    _upd_estado_info = {"disponible": False, "url_zip": "", "version_nueva": _ver_actual, "notas": ""}
+    upd_texto_estado = ft.Text(f"Versión instalada: v{_ver_actual}", size=12, color=MUTED)
+    upd_progreso = ft.ProgressBar(value=0, visible=False, color=GOLD, bgcolor=BG)
+
+    def _ir_a_actualizaciones(e=None):
+        ir_a_fn(idx_config)
+        _ir_seccion_config("Avanzado")
+
+    chip_actualizacion_texto = ft.Text("", size=12, color=GOLD, weight=ft.FontWeight.W_600)
+    chip_actualizacion = ft.Container(
+        visible=False,
+        bgcolor=ft.Colors.with_opacity(0.10, GOLD),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.45, GOLD)),
+        border_radius=10,
+        padding=ft.Padding.symmetric(horizontal=14, vertical=6),
+        ink=True,
+        on_click=_ir_a_actualizaciones,
+        tooltip="Clic para ir a Configuración → Avanzado e instalar la actualización",
+        content=ft.Row(
+            [
+                ft.Icon(ft.Icons.SYSTEM_UPDATE_ALT, size=16, color=GOLD),
+                chip_actualizacion_texto,
+                ft.Container(expand=True),
+                ft.Text("Ir a actualizar →", size=11.5, color=GOLD, weight=ft.FontWeight.BOLD),
+            ],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    def _aplicar_resultado_update(res: dict) -> None:
+        _upd_estado_info.update(res or {})
+        if res.get("disponible"):
+            vn = res.get("version_nueva", "")
+            upd_texto_estado.value = f"Versión instalada: v{_ver_actual} — Nueva versión disponible: v{vn}"
+            upd_texto_estado.color = GOLD
+            btn_descargar_update.visible = bool(res.get("url_zip"))
+            chip_actualizacion_texto.value = f"Nueva versión disponible: v{vn}"
+            chip_actualizacion.visible = True
+        elif res.get("error"):
+            upd_texto_estado.value = f"Versión instalada: v{_ver_actual} (no se pudo comprobar: {res.get('error')})"
+            upd_texto_estado.color = MUTED
+            btn_descargar_update.visible = False
+        else:
+            upd_texto_estado.value = f"Versión instalada: v{_ver_actual} (estás al día)"
+            upd_texto_estado.color = GREEN
+            btn_descargar_update.visible = False
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _buscar_actualizaciones_click(e=None) -> None:
+        if not updater:
+            return
+        btn_buscar_update.disabled = True
+        upd_texto_estado.value = f"Versión instalada: v{_ver_actual} — Buscando actualizaciones..."
+        upd_texto_estado.color = MUTED
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker():
+            res = updater.verificar_actualizacion(repo=config.get("github_repo"))
+            btn_buscar_update.disabled = False
+            _aplicar_resultado_update(res)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _descargar_e_instalar_click(e=None) -> None:
+        if not updater or not _upd_estado_info.get("url_zip"):
+            return
+        btn_buscar_update.disabled = True
+        btn_descargar_update.disabled = True
+        upd_progreso.visible = True
+        upd_progreso.value = 0
+        upd_texto_estado.value = "Descargando actualización..."
+        upd_texto_estado.color = GOLD
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _on_prog(pct: int) -> None:
+            upd_progreso.value = max(0.0, min(1.0, pct / 100.0))
+            upd_texto_estado.value = f"Descargando actualización... {pct}%"
+            try:
+                page.update()
+            except Exception:
+                pass
+
+        def _worker():
+            try:
+                updater.descargar_e_instalar_actualizacion(
+                    _upd_estado_info["url_zip"],
+                    base_dir_fn(),
+                    callback_progreso=_on_prog,
+                )
+                upd_texto_estado.value = "Instalando actualización y reiniciando..."
+                try:
+                    page.update()
+                except Exception:
+                    pass
+                time.sleep(0.3)
+                threading.Timer(1.2, lambda: os._exit(0)).start()
+                try:
+                    page.window.close()
+                except Exception:
+                    os._exit(0)
+            except Exception as exc:
+                btn_buscar_update.disabled = False
+                btn_descargar_update.disabled = False
+                upd_progreso.visible = False
+                upd_texto_estado.value = f"Error al actualizar: {exc}"
+                upd_texto_estado.color = RED
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    btn_buscar_update = ft.OutlinedButton(
+        content="Buscar actualizaciones",
+        icon=ft.Icons.REFRESH,
+        on_click=_buscar_actualizaciones_click,
+    )
+    btn_descargar_update = ft.Button(
+        content="Descargar e instalar",
+        icon=ft.Icons.DOWNLOAD,
+        bgcolor=GOLD,
+        color=BG,
+        visible=False,
+        on_click=_descargar_e_instalar_click,
+    )
+    tarjeta_actualizaciones = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=16,
+        content=ft.Column(
+            [
+                ft.Text("Actualizaciones", size=14, weight=ft.FontWeight.BOLD, color=TEXT),
+                upd_texto_estado,
+                upd_progreso,
+                ft.Row([btn_buscar_update, btn_descargar_update], spacing=10, wrap=True),
+            ],
+            spacing=8,
+            tight=True,
+        ),
+    )
+
+    # Secciones de contenido
+    sec_proveedores = ft.Column([tarjeta_proveedores], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
+    sec_parametros = ft.Column([tarjeta_parametros], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
+    sec_encuadre = ft.Column([tarjeta_encuadre], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
+    sec_avanzado = ft.Column([tarjeta_avanzado_general, tarjeta_respaldos, tarjeta_actualizaciones], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
+
+    config_content = ft.Container(expand=True, content=sec_proveedores)
+
+    def _ir_seccion_config(nombre: str) -> None:
+        mapa = {
+            "Proveedores de IA": sec_proveedores,
+            "Parámetros de corte": sec_parametros,
+            "Encuadre y overlay": sec_encuadre,
+            "Avanzado": sec_avanzado,
+        }
+        try:
+            config_content.content = mapa.get(nombre, sec_proveedores)
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _btn_seccion(texto: str) -> ft.Button:
+        return ft.Button(
+            content=texto,
+            height=36,
+            style=ft.ButtonStyle(
+                shape=ft.RoundedRectangleBorder(radius=8),
+                elevation=0,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+            ),
+            on_click=lambda e, t=texto: _ir_seccion_config(t),
+        )
+
+    config_rail = ft.Container(
+        width=200,
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=10,
+        content=ft.Column(
+            [
+                ft.Text("Configuración", size=13, weight=ft.FontWeight.BOLD, color=TEXT),
+                ft.Divider(height=1, color=BORDER),
+                _btn_seccion("Proveedores de IA"),
+                _btn_seccion("Parámetros de corte"),
+                _btn_seccion("Encuadre y overlay"),
+                _btn_seccion("Avanzado"),
+            ],
+            spacing=6,
+        ),
+    )
+
+    config_bottom_bar = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=14, vertical=8),
+        content=ft.Row(
+            [
+                unsaved_indicator,
+                ft.Container(expand=True),
+                ft.Button(
+                    content="Descartar",
+                    height=36,
+                    style=ft.ButtonStyle(
+                        shape=ft.RoundedRectangleBorder(radius=8),
+                        elevation=0,
+                        padding=ft.Padding.symmetric(horizontal=14, vertical=6),
+                    ),
+                    on_click=descartar_config,
+                ),
+                ft.Button(
+                    content="Guardar configuración",
+                    icon=ft.Icons.SAVE,
+                    bgcolor=GOLD,
+                    color="#0A1018",
+                    height=36,
+                    style=ft.ButtonStyle(
+                        shape=ft.RoundedRectangleBorder(radius=8),
+                        elevation=0,
+                        padding=ft.Padding.symmetric(horizontal=14, vertical=6),
+                    ),
+                    on_click=guardar_configuracion,
+                ),
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    vista_config = ft.Column(
+        [
+            ft.Row([config_rail, config_content], expand=True, spacing=10),
+            config_bottom_bar,
+        ],
+        spacing=10,
+        expand=True,
+    )
+
+    return {
+        "vista": vista_config,
+        "chip_actualizacion": chip_actualizacion,
+        "aplicar_resultado_update": _aplicar_resultado_update,
+        "ir_seccion": _ir_seccion_config,
+    }
+
+
+__all__ = ["construir_vista_config"]
