@@ -651,7 +651,7 @@ def generar_titulo_yt_unificado(campeon, jugada, gancho="", max_len=70):
     return base
 
 
-def generar_caption_tiktok_unificado(gancho, campeon, categoria, cta_overlay, jugada_palabras_override=None):
+def generar_caption_tiktok_unificado(gancho, campeon, categoria, cta_overlay, jugada_palabras_override=None, hashtags=None):
     jp = jugada_palabras_override or jugada_en_palabras(categoria, gancho, campeon)
     if campeon:
         line2 = f"{campeon} · {jp}"
@@ -664,19 +664,39 @@ def generar_caption_tiktok_unificado(gancho, campeon, categoria, cta_overlay, ju
             continue
         dedup.append(w)
     line2 = " ".join(dedup)
-    tags = ["#leagueoflegends"]
+    if hashtags is None:
+        try:
+            cfg_h = config_copy()
+            hashtags = cfg_h.get("hashtags_base") or []
+        except Exception:
+            hashtags = []
+    tags = []
     if campeon:
         tags.append("#" + re.sub(r"[^A-Za-z0-9Á-ÿ]", "", campeon).lower())
+    if isinstance(hashtags, str):
+        extras_h = hashtags.replace(",", " ").split()
+    elif isinstance(hashtags, (list, tuple, set)):
+        extras_h = [str(x).strip() for x in hashtags if str(x).strip()]
     else:
-        tags.append("#lol")
-    tags.append("#lollatam")
-    tags.append("#soloboom")
+        extras_h = []
+    if extras_h:
+        tags.extend(extras_h)
+    else:
+        tags.extend(["#leagueoflegends", "#lol", "#lollatam"])
     seen = set(); out = []
     for t in tags:
-        if t.lower() in seen:
+        t_str = str(t).strip()
+        if not t_str:
             continue
-        seen.add(t.lower()); out.append(t)
-    tags = out[:4]
+        if not t_str.startswith("#"):
+            t_str = "#" + t_str
+        low = t_str.lower()
+        if low in ("#shorts", "#parati", "#fyp", "#foryou", "#foryoupage"):
+            continue
+        if low in seen:
+            continue
+        seen.add(low); out.append(t_str)
+    tags = out[:5]
     linea3 = f"{cta_overlay} " + " ".join(tags)
     return f"{gancho}\n{line2}\n{linea3}"
 

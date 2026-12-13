@@ -431,10 +431,10 @@ def comando_logger() -> list[str]:
 
 # ------------------------------------------------------------------ Paleta
 BG = "#070C14"
-SURFACE = "#0D1624"
-SURFACE_ALT = "#122033"
+SURFACE = "#0F1A2B"
+SURFACE_ALT = "#16263D"
 CONSOLA_BG = "#05090F"
-BORDER = "#1B2A3F"
+BORDER = "#22344D"
 GOLD = "#C8AA6E"
 CYAN = "#0AC8B9"
 TEXT = "#E6ECF5"
@@ -2336,11 +2336,30 @@ def main(page: ft.Page) -> None:
         cola_logs.put(mensaje)
 
     # ---------------------------------------------------------- Consola
-    placeholder = ft.Text(
-        "La salida del proceso va a aparecer acá…",
-        size=12,
-        color=MUTED,
-        italic=True,
+    placeholder = ft.Container(
+        padding=ft.Padding.symmetric(vertical=48, horizontal=16),
+        alignment=ft.Alignment.CENTER,
+        content=ft.Column(
+            [
+                ft.Icon(ft.Icons.TERMINAL, size=28, color=MUTED),
+                ft.Text(
+                    "Pegá un link de Twitch o elegí un VOD detectado para empezar",
+                    size=12.5,
+                    color=MUTED,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+                ft.Text(
+                    "La salida del proceso y los logs en vivo van a aparecer acá.",
+                    size=11,
+                    color=ft.Colors.with_opacity(0.7, MUTED),
+                    italic=True,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
     )
     log_view = ft.ListView(expand=True, spacing=3, auto_scroll=True, padding=12)
     log_view.controls.append(placeholder)
@@ -2821,6 +2840,7 @@ def main(page: ft.Page) -> None:
                     estado["procesando"] = False
                     try:
                         chip_procesando.visible = False
+                        _actualizar_barra_estado_global(False, "")
                     except Exception:
                         pass
                     btn_procesar.disabled = False
@@ -2992,6 +3012,10 @@ def main(page: ft.Page) -> None:
                 linea_ctrl.bgcolor = BORDER
         if motivo:
             proc_status_text.value = motivo
+            try:
+                _actualizar_barra_estado_global(estado.get("procesando", False), motivo)
+            except Exception:
+                pass
         try:
             page.update()
         except Exception:
@@ -3049,10 +3073,23 @@ def main(page: ft.Page) -> None:
         on_click=_generar_ideas_gancho_ui,
     )
 
-    tarjeta_gancho = tarjeta(
-        titulo_seccion("Gancho inicial", ft.Icons.AUTO_AWESOME),
-        gancho_input,
-        btn_generar_ideas,
+    tarjeta_gancho = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+        content=ft.ExpansionTile(
+            title=titulo_seccion("Gancho para este lote (opcional)", ft.Icons.AUTO_AWESOME),
+            subtitle=ft.Text("Vacío = automático variado por clip", size=11, color=MUTED),
+            expanded=False,
+            dense=True,
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=12, top=4),
+            controls=[
+                ft.Column([gancho_input, btn_generar_ideas], spacing=10, tight=True),
+            ],
+        ),
     )
 
     clip_listo_dropdown = ft.Dropdown(
@@ -3634,7 +3671,6 @@ def main(page: ft.Page) -> None:
             [
                 ft.Column(
                     [
-                        clip_listo_dropdown,
                         gal_desc_input,
                         gancho_edit_input,
                         gal_chips_overlay_lbl,
@@ -3679,9 +3715,18 @@ def main(page: ft.Page) -> None:
                 rep = 1
             if rep > 1:
                 texto = f"{texto} (×{rep})"
+            nivel_ln = (entrada or {}).get("nivel", "info")
+            if nivel_ln == "error":
+                color_ln = RED
+            elif nivel_ln == "aviso":
+                color_ln = AMBER
+            elif "[OK]" in texto or "✅" in texto:
+                color_ln = GREEN
+            else:
+                color_ln = "#C3D0E0"
             try:
                 log_view.controls.append(
-                    ft.Text(texto, size=12, font_family="Consolas", color="#C3D0E0")
+                    ft.Text(texto, size=12, font_family="Consolas", color=color_ln)
                 )
             except Exception:
                 pass
@@ -4855,7 +4900,7 @@ def main(page: ft.Page) -> None:
     gal_range_slider = ft.RangeSlider(min=0, max=1, start_value=0, end_value=1, divisions=1, active_color=GOLD, inactive_color=BORDER)
     gal_range_slider.on_change = lambda e: _on_gal_range_change(e)
     gal_duracion = ft.Text("", size=11, color=MUTED)
-    btn_recortar_gal = boton("Recortar Video", icono=ft.Icons.CONTENT_CUT, on_click=lambda e: recortar_clip_galeria())
+    btn_recortar_gal = boton("Recortar Video", icono=ft.Icons.CONTENT_CUT, primario=True, on_click=lambda e: recortar_clip_galeria())
     btn_restaurar_gal = boton("Restaurar Original", icono=ft.Icons.RESTORE, on_click=lambda e: restaurar_original_galeria())
     _actualizar_restaurar_gal()
 
@@ -5128,6 +5173,8 @@ def main(page: ft.Page) -> None:
     lista_cola = ft.ListView(expand=True, spacing=6, padding=0)
     lista_prog = ft.ListView(expand=True, spacing=4, padding=0)
     lista_hist = ft.ListView(expand=True, spacing=4, padding=0)
+    pub_prog_titulo = ft.Text("Próximos programados (0)", size=12, weight=ft.FontWeight.W_600, color=TEXT)
+    pub_hist_titulo = ft.Text("Historial ya subidos (0)", size=12, weight=ft.FontWeight.W_600, color=MUTED)
 
     pub_titulo = campo("Título YouTube", expand=True)
     pub_contador = ft.Text("0/90", size=11, color=MUTED)
@@ -5522,6 +5569,11 @@ def main(page: ft.Page) -> None:
             lista_hist.controls.append(ft.Row(fila, spacing=2))
         if not lista_hist.controls:
             lista_hist.controls.append(ft.Text("Sin historial aún.", size=11, color=MUTED, italic=True))
+        try:
+            pub_prog_titulo.value = f"Próximos programados ({len(res.get('programados') or [])})"
+            pub_hist_titulo.value = f"Historial ya subidos ({len(res.get('historial') or [])})"
+        except Exception:
+            pass
 
     def cargar_cola(e=None) -> None:
         lista_cola.controls.clear()
@@ -5639,8 +5691,17 @@ def main(page: ft.Page) -> None:
         except Exception as ex:
             log(f"[ERROR] No se pudieron reintentar los errores: {ex}")
 
+    def _actualizar_visibilidad_inspector_pub() -> None:
+        hay_clip = clip_pub_actual.get("path") is not None
+        try:
+            pub_inspector_vacio.visible = not hay_clip
+            pub_inspector_cuerpo.visible = hay_clip
+        except Exception:
+            pass
+
     def seleccionar_clip_cola(clip) -> None:
         clip_pub_actual["path"] = Path(clip)
+        _actualizar_visibilidad_inspector_pub()
         # Si el clip está marcado en error en el registro, mostrar el motivo como tooltip
         try:
             _clave_sel = publicador._clave_clip(clip) if publicador is not None else (clip.stem if clip.is_file() else clip.name)
@@ -6432,7 +6493,7 @@ def main(page: ft.Page) -> None:
                         except Exception:
                             pass
                 log(f"Clip quitado de la cola: {p.name}")
-                clip_pub_actual["path"] = None
+                clip_pub_actual["path"] = None; _actualizar_visibilidad_inspector_pub()
                 try:
                     dlg.open = False
                 except Exception:
@@ -6516,7 +6577,7 @@ def main(page: ft.Page) -> None:
 
                     def _ui_ok():
                         if clip_pub_actual.get("path") == p:
-                            clip_pub_actual["path"] = None
+                            clip_pub_actual["path"] = None; _actualizar_visibilidad_inspector_pub()
                             pub_titulo.value = ""
                             pub_descripcion.value = ""
                             pub_caption.value = ""
@@ -6572,7 +6633,7 @@ def main(page: ft.Page) -> None:
                         _borrar_ruta_con_reintentos(item_c)
 
                     def _ui_ok():
-                        clip_pub_actual["path"] = None
+                        clip_pub_actual["path"] = None; _actualizar_visibilidad_inspector_pub()
                         pub_titulo.value = ""
                         pub_descripcion.value = ""
                         pub_caption.value = ""
@@ -6910,43 +6971,73 @@ def main(page: ft.Page) -> None:
         icono=ft.Icons.STOP,
         on_click=lambda e: detener_publicador(),
     )
-    btn_login_tt = boton(
-        "Conectar TikTok",
-        icono=ft.Icons.LINK,
-        on_click=lambda e: conectar_tiktok(),
-    )
-    btn_abrir_cola = boton(
-        "Abrir Carpeta Cola",
-        icono=ft.Icons.FOLDER_OPEN,
-        on_click=lambda e: (abrir_en_explorador(_cola_dir()), page.update()),
-    )
-    btn_refrescar = boton(
-        "Refrescar Cola",
-        icono=ft.Icons.REFRESH,
-        on_click=lambda e: cargar_cola(),
-    )
-    btn_reintentar = boton(
-        "Reintentar Errores",
-        icono=ft.Icons.REDO,
-        on_click=lambda e: reintentar_errores(),
-    )
+
     btn_regen_portada = boton("Regenerar Portada", icono=ft.Icons.IMAGE, on_click=lambda e: regenerar_portada())
 
-    tarjeta_config_pub = tarjeta(
-        titulo_seccion("Panel de Configuración", ft.Icons.TUNE),
-        ft.Row([pub_intervalo, pub_plataformas, pub_estilo, pub_visibilidad], spacing=10),
-        ft.Row([pub_cta, pub_link], spacing=10),
-        pub_hashtags,
-        ft.Row([pub_mover, pub_auto_rellenar, pub_puntaje_minimo_auto], spacing=14),
-        pub_auto_comentar_yt,
-        ft.Row([boton("Guardar Configuración", icono=ft.Icons.SAVE, primario=True, on_click=guardar_config_pub), pub_estado], spacing=14),
-        padding=12,
-    )
+    # Ajustes del Publicador: se abre como panel lateral derecho (no empuja la cola ni el Inspector).
+    # Nota: pub_estado ya vive en la barra de acciones; un control no puede tener dos padres,
+    # por eso NO se repite acá (el guardado avisa por toast).
+    def _contenido_ajustes_pub() -> ft.Control:
+        return ft.Column(
+            [
+                ft.Row([pub_intervalo, pub_plataformas], spacing=10),
+                ft.Row([pub_estilo, pub_visibilidad], spacing=10),
+                ft.Row([pub_cta], spacing=10),
+                ft.Row([pub_link], spacing=10),
+                ft.Row([pub_hashtags], spacing=10),
+                ft.Divider(height=1, color=BORDER),
+                pub_mover,
+                pub_auto_rellenar,
+                ft.Row([pub_puntaje_minimo_auto], spacing=10),
+                pub_auto_comentar_yt,
+            ],
+            spacing=12,
+            tight=True,
+            scroll=ft.ScrollMode.AUTO,
+        )
 
-    config_expansion = ft.ExpansionTile(
-        title=ft.Row([ft.Icon(ft.Icons.TUNE, size=16, color=MUTED), ft.Text("Configuración de publicación (intervalo, plataformas, estilo, puntaje mínimo)", size=12, color=MUTED)], spacing=6, tight=True),
-        expanded=False,
-        controls=[tarjeta_config_pub],
+    def abrir_ajustes_pub(e=None) -> None:
+        ancho = int(min(520, max(400, (page.width or 1200) * 0.42)))
+        alto = int(max(360, (page.height or 800) - 190))
+
+        def _guardar(ev=None):
+            guardar_config_pub()
+            cerrar_dialogo(dlg, page)
+
+        dlg = ft.AlertDialog(
+            modal=False,
+            bgcolor=SURFACE,
+            alignment=ft.Alignment.CENTER_RIGHT,
+            inset_padding=ft.Padding.symmetric(horizontal=16, vertical=16),
+            shape=ft.RoundedRectangleBorder(radius=14),
+            title=titulo_seccion("Ajustes de publicación", ft.Icons.TUNE),
+            content=ft.Container(width=ancho, height=alto, content=_contenido_ajustes_pub()),
+            actions=[
+                ft.TextButton("Cerrar", on_click=lambda ev: cerrar_dialogo(dlg, page)),
+                boton("Guardar", icono=ft.Icons.SAVE, primario=True, on_click=_guardar),
+            ],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        abrir_dialogo(dlg, page)
+
+    btn_ajustes_pub = ft.IconButton(
+        icon=ft.Icons.TUNE,
+        icon_color=GOLD,
+        tooltip="Ajustes de publicación (intervalo, plataformas, estilo, CTA, hashtags)",
+        on_click=abrir_ajustes_pub,
+    )
+    menu_mas_pub = ft.PopupMenuButton(
+        icon=ft.Icons.MORE_VERT,
+        icon_color=MUTED,
+        tooltip="Más acciones",
+        items=[
+            ft.PopupMenuItem(content="Conectar / reconectar TikTok", icon=ft.Icons.LINK,
+                             on_click=lambda e: conectar_tiktok()),
+            ft.PopupMenuItem(content="Abrir carpeta de la cola", icon=ft.Icons.FOLDER_OPEN,
+                             on_click=lambda e: (abrir_en_explorador(_cola_dir()), page.update())),
+            ft.PopupMenuItem(content="Reintentar errores", icon=ft.Icons.REDO,
+                             on_click=lambda e: reintentar_errores()),
+        ],
     )
 
     panel_cola_lista = ft.Container(
@@ -6985,24 +7076,50 @@ def main(page: ft.Page) -> None:
                     alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                 ),
                 ft.Divider(height=1, color=BORDER),
-                ft.Container(content=lista_cola, expand=3),
-                titulo_seccion("Próximos programados", ft.Icons.EVENT_AVAILABLE),
-                ft.Container(content=lista_prog, expand=2),
-                titulo_seccion("Historial ya subidos", ft.Icons.HISTORY),
-                ft.Container(content=lista_hist, expand=2),
+                ft.Container(content=lista_cola, expand=True),
+                ft.Divider(height=1, color=BORDER),
+                ft.ExpansionTile(
+                    title=ft.Row([ft.Icon(ft.Icons.EVENT_AVAILABLE, size=15, color=GOLD), pub_prog_titulo], spacing=6, tight=True),
+                    expanded=False,
+                    dense=True,
+                    tile_padding=ft.Padding.symmetric(horizontal=4, vertical=0),
+                    controls_padding=ft.Padding.only(left=4, right=4, bottom=6),
+                    icon_color=GOLD,
+                    collapsed_icon_color=MUTED,
+                    controls=[ft.Container(content=lista_prog, height=140)],
+                ),
+                ft.ExpansionTile(
+                    title=ft.Row([ft.Icon(ft.Icons.HISTORY, size=15, color=MUTED), pub_hist_titulo], spacing=6, tight=True),
+                    expanded=False,
+                    dense=True,
+                    tile_padding=ft.Padding.symmetric(horizontal=4, vertical=0),
+                    controls_padding=ft.Padding.only(left=4, right=4, bottom=6),
+                    icon_color=GOLD,
+                    collapsed_icon_color=MUTED,
+                    controls=[ft.Container(content=lista_hist, height=150)],
+                ),
             ],
             spacing=10,
             expand=True,
         ),
     )
 
-    panel_inspector = ft.Container(
+    pub_inspector_vacio = ft.Container(
         expand=True,
-        bgcolor=SURFACE,
-        border=ft.Border.all(1, BORDER),
-        border_radius=16,
-        padding=10,
+        alignment=ft.Alignment.CENTER,
+        visible=True,
         content=ft.Column(
+            [
+                ft.Icon(ft.Icons.EDIT_NOTE, size=34, color=MUTED),
+                ft.Text("Elegí un clip de la cola para editar su copy y portada", size=13, color=MUTED),
+            ],
+            spacing=8,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    pub_inspector_cuerpo = ft.Column(
             [
                 ft.Row([titulo_seccion("Inspector de Copy", ft.Icons.EDIT), pub_badge_ia], alignment=ft.MainAxisAlignment.SPACE_BETWEEN),
                 ft.Row(
@@ -7040,19 +7157,39 @@ def main(page: ft.Page) -> None:
                 ),
                 ft.Row(
                     [
-                        boton("Guardar Texto", icono=ft.Icons.SAVE, primario=True, on_click=guardar_texto_cola),
-                        (btn_regen_gancho := boton("Regenerar Gancho", icono=ft.Icons.AUTO_AWESOME, on_click=regenerar_gancho)),
-                        boton("Rellenar CTA y Hashtags", icono=ft.Icons.TAG, on_click=rellenar_cta_hashtags),
-                        boton("Quitar de Cola", icono=ft.Icons.REMOVE_CIRCLE_OUTLINE, on_click=quitar_de_cola),
-                        boton("Eliminar definitivo", icono=ft.Icons.DELETE_FOREVER, icon_color=RED, on_click=lambda e: eliminar_definitivo_cola()),
+                        ft.Row(
+                            [
+                                boton("Guardar Texto", icono=ft.Icons.SAVE, primario=True, on_click=guardar_texto_cola),
+                                (btn_regen_gancho := boton("Regenerar Gancho", icono=ft.Icons.AUTO_AWESOME, on_click=regenerar_gancho)),
+                                boton("Rellenar CTA y Hashtags", icono=ft.Icons.TAG, on_click=rellenar_cta_hashtags),
+                            ],
+                            spacing=10, run_spacing=8, wrap=True, expand=True,
+                        ),
+                        ft.Row(
+                            [
+                                boton("Quitar de Cola", icono=ft.Icons.REMOVE_CIRCLE_OUTLINE, on_click=quitar_de_cola),
+                                (btn_eliminar_def := boton("Eliminar definitivo", icono=ft.Icons.DELETE_FOREVER, icon_color=RED, on_click=lambda e: eliminar_definitivo_cola())),
+                            ],
+                            spacing=10, run_spacing=8, wrap=True,
+                        ),
                     ],
-                    spacing=10,
+                    spacing=16,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
                 ),
             ],
             spacing=10,
             expand=True,
             scroll=ft.ScrollMode.AUTO,
-        ),
+            visible=False,
+    )
+
+    panel_inspector = ft.Container(
+        expand=True,
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=16,
+        padding=12,
+        content=ft.Column([pub_inspector_vacio, pub_inspector_cuerpo], expand=True, spacing=0),
     )
 
     # --- Panel de estado de plataformas (barra superior compacta) ---
@@ -7091,7 +7228,7 @@ def main(page: ft.Page) -> None:
             pass
         return yt_ok, tt_ok, prog, hoy, proxima, proxima_clip
 
-    pub_status_host = ft.Row(spacing=10)
+    pub_status_host = ft.Row(spacing=10, run_spacing=8, wrap=True)
 
     def refrescar_estado_plataformas() -> None:
         yt_ok, tt_ok, prog, hoy, proxima, proxima_clip = _estado_plataformas()
@@ -7158,17 +7295,16 @@ def main(page: ft.Page) -> None:
 
     vista_publicador = ft.Column(
         [
-            pub_status_host,
             ft.Row(
                 [
-                    ft.Row([btn_arrancar, btn_detener, pub_estado], spacing=10),
-                    ft.Row([btn_login_tt, btn_abrir_cola, btn_reintentar], spacing=8),
+                    ft.Row([btn_arrancar, btn_detener, pub_estado], spacing=10, wrap=True, run_spacing=8),
+                    ft.Row([btn_ajustes_pub, menu_mas_pub], spacing=2, tight=True),
                 ],
                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                height=48,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
+            pub_status_host,
             pub_progress_row,
-            config_expansion,
             ft.Row([panel_cola_lista, panel_inspector], expand=True, spacing=10),
         ],
         spacing=10,
@@ -8610,7 +8746,7 @@ def main(page: ft.Page) -> None:
     upd_progreso = ft.ProgressBar(value=0, visible=False, color=GOLD, bgcolor=BG)
 
     def _ir_a_actualizaciones(e=None):
-        ir_a(3)
+        ir_a(IDX_CONFIG)
         _ir_seccion_config("Avanzado")
 
     chip_actualizacion_texto = ft.Text("", size=12, color=GOLD, weight=ft.FontWeight.W_600)
@@ -8995,7 +9131,16 @@ def main(page: ft.Page) -> None:
     )
     bib_info_actualizado = ft.Text("", size=11.5, color=MUTED)
 
-    bib_nuevo_gancho = campo("Nuevo gancho propio (<=34 chars)", hint_text="Ej: me divean a 1 de vida en top", expand=True)
+    bib_gancho_cnt = ft.Text("0/34", size=11, color=MUTED)
+    def _on_bib_gancho_change(e=None):
+        n = len((bib_nuevo_gancho.value or "").strip())
+        bib_gancho_cnt.value = f"{n}/34"
+        bib_gancho_cnt.color = RED if n > 34 else MUTED
+        try:
+            page.update()
+        except Exception:
+            pass
+    bib_nuevo_gancho = campo("Nuevo gancho propio (<=34 chars)", hint_text="Ej: me divean a 1 de vida en top", expand=True, on_change=_on_bib_gancho_change)
     bib_nuevo_cta = campo("Nuevo CTA / pregunta de cierre", hint_text="Ej: ¿Adivinás el elo de este top?", expand=True)
     bib_nueva_ref = campo("Título o ejemplo de creador referente", hint_text="Ej: Asi juegan los masters de LAS", expand=True)
 
@@ -9147,6 +9292,8 @@ def main(page: ft.Page) -> None:
             return
         banco_estilo.agregar_gancho_usuario(val)
         bib_nuevo_gancho.value = ""
+        bib_gancho_cnt.value = "0/34"
+        bib_gancho_cnt.color = MUTED
         cargar_biblioteca_ui()
         mostrar_toast("Gancho agregado a tu biblioteca", page=page)
 
@@ -9247,6 +9394,7 @@ def main(page: ft.Page) -> None:
                     ft.Row(
                         [
                             campo_in,
+                            *([bib_gancho_cnt] if campo_in is bib_nuevo_gancho else []),
                             ft.IconButton(
                                 icon=ft.Icons.ADD_CIRCLE,
                                 icon_size=22,
@@ -9256,6 +9404,7 @@ def main(page: ft.Page) -> None:
                             ),
                         ],
                         spacing=4,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
                     ft.Divider(height=1, color=BORDER),
                     list_view,
@@ -9316,18 +9465,20 @@ def main(page: ft.Page) -> None:
         content=ft.Row([ft.Icon(ft.Icons.SCHEDULE, size=16, color=MUTED), ft.Text("Próxima pub. --:--", size=11, color=MUTED)], spacing=5, tight=True),
     )
 
-    vistas = [vista_procesar, vista_galeria, vista_publicador, vista_config, vista_estadisticas, vista_biblioteca]
+    # Orden de pestañas: Procesar → Galería → Publicador → Biblioteca → Estadísticas → Configuración
+    IDX_PROCESAR, IDX_GALERIA, IDX_PUBLICADOR, IDX_BIBLIOTECA, IDX_ESTADISTICAS, IDX_CONFIG = range(6)
+    vistas = [vista_procesar, vista_galeria, vista_publicador, vista_biblioteca, vista_estadisticas, vista_config]
     contenido = ft.Container(content=vista_procesar, expand=True)
     botones_nav: list[ft.Button] = []
 
     def ir_a(indice: int) -> None:
         contenido.content = vistas[indice]
-        if indice == 2:
+        if indice == IDX_PUBLICADOR:
             try:
                 refrescar_estado_plataformas()
             except Exception:
                 pass
-        elif indice == 5:
+        elif indice == IDX_BIBLIOTECA:
             try:
                 cargar_biblioteca_ui()
             except Exception:
@@ -9338,20 +9489,20 @@ def main(page: ft.Page) -> None:
             b.color = "#0A1018" if activo else MUTED
         page.update()
 
-    for indice, (texto, icono) in enumerate(
-        [
-            ("Procesar", ft.Icons.PLAY_CIRCLE_FILL),
-            ("Galería", ft.Icons.VIDEO_LIBRARY),
-            ("Publicador", ft.Icons.UPLOAD),
-            ("Configuración", ft.Icons.SETTINGS),
-            ("Estadísticas", ft.Icons.BAR_CHART),
-            ("Biblioteca", ft.Icons.AUTO_STORIES),
-        ]
-    ):
+    NAV_ITEMS = [
+        ("Procesar", ft.Icons.PLAY_CIRCLE_FILL),
+        ("Galería", ft.Icons.VIDEO_LIBRARY),
+        ("Publicador", ft.Icons.UPLOAD),
+        ("Biblioteca", ft.Icons.AUTO_STORIES),
+        ("Estadísticas", ft.Icons.BAR_CHART),
+        ("Configuración", ft.Icons.SETTINGS),
+    ]
+    for indice, (texto, icono) in enumerate(NAV_ITEMS):
         botones_nav.append(
             ft.Button(
                 content=texto,
                 icon=icono,
+                tooltip=texto,
                 height=32,
                 on_click=lambda e, i=indice: ir_a(i),
                 style=ft.ButtonStyle(
@@ -9451,17 +9602,69 @@ def main(page: ft.Page) -> None:
         ),
     )
 
+    barra_estado_texto = ft.Text("Procesando...", size=11.5, color=GOLD, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
+    barra_estado_global = ft.Container(
+        visible=False,
+        height=28,
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.45, GOLD)),
+        border_radius=8,
+        padding=ft.Padding.symmetric(horizontal=12, vertical=2),
+        content=ft.Row(
+            [
+                ft.ProgressRing(width=13, height=13, stroke_width=2, color=GOLD),
+                barra_estado_texto,
+                ft.TextButton(
+                    content="Ver en Procesar",
+                    on_click=lambda e: ir_a(IDX_PROCESAR),
+                    style=ft.ButtonStyle(
+                        color=GOLD,
+                        text_style=ft.TextStyle(size=11, weight=ft.FontWeight.W_600),
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=0),
+                    ),
+                ),
+            ],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    def _actualizar_barra_estado_global(activo: bool, texto: str = "") -> None:
+        barra_estado_global.visible = bool(activo)
+        if texto:
+            barra_estado_texto.value = f"Procesando · {texto}"
+
+    def _aplicar_responsive_header(e=None) -> None:
+        ancho_w = page.width or 1300
+        compacto = ancho_w < 1200
+        for idx_b, b in enumerate(botones_nav):
+            txt_nav = NAV_ITEMS[idx_b][0]
+            b.content = "" if compacto else txt_nav
+            b.tooltip = txt_nav
+        try:
+            logger_estado.visible = not compacto
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    page.on_resized = _aplicar_responsive_header
+
     page.add(
         ft.Column(
             [
                 header,
                 chip_actualizacion,
                 contenido,
+                barra_estado_global,
             ],
             spacing=10,
             expand=True,
         )
     )
+    _aplicar_responsive_header()
 
     ir_a(0)
     cargar_galeria()

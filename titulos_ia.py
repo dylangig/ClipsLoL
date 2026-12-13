@@ -915,14 +915,12 @@ def _construir_hashtags_relevantes(campeon: str = "", hashtags_extra: Any = None
         seen.add(low)
         tags.append(t)
 
-    _add("#leagueoflegends")
-    _add("#lol")
-    _add("#toplane")
+    # 1) Campeón del clip primero (si existe)
     champ_clean = re.sub(r"[^A-Za-z0-9Á-ÿ]", "", str(campeon or "").strip()).lower()
     if champ_clean:
         _add(f"#{champ_clean}")
-    _add("#lollatam")
 
+    # 2) Hashtags configurados por el usuario (config.json -> hashtags_base)
     if isinstance(hashtags_extra, str):
         extras = hashtags_extra.replace(",", " ").split()
     elif isinstance(hashtags_extra, (list, tuple, set)):
@@ -932,8 +930,17 @@ def _construir_hashtags_relevantes(campeon: str = "", hashtags_extra: Any = None
     for ex in extras:
         _add(ex)
 
+    # 3) Respaldo mínimo solo si no vinieron hashtags de config
+    if not extras:
+        for fallback_tag in ("#leagueoflegends", "#lol", "#toplane", "#lollatam"):
+            _add(fallback_tag)
+
+    # 4) En YouTube Shorts asegurar #Shorts dentro del tope
     if incluir_shorts:
-        _add("#Shorts")
+        if "#shorts" not in seen:
+            if len(tags) >= max_tags:
+                tags = tags[: max(0, max_tags - 1)]
+            tags.append("#Shorts")
     return tags[:max_tags]
 
 
