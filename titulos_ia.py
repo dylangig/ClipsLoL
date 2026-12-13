@@ -178,6 +178,41 @@ def _limpiar_emojis_overlay(texto: Any) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
 
+def _limpiar_emojis_multilinea(texto: Any) -> str:
+    """Limpia emojis preservando los saltos de línea reales (sin aplastar párrafos)."""
+    lineas_limpias: list[str] = []
+    for ln in str(texto or "").splitlines():
+        limpia = _limpiar_emojis_overlay(ln)
+        if limpia:
+            lineas_limpias.append(limpia)
+    return "\n".join(lineas_limpias).strip()
+
+
+def _limpiar_desc_base(texto: Any) -> str:
+    """Quita líneas de CTA, links de stream o bloques de hashtags arrastrados de metadata vieja."""
+    lineas_ok: list[str] = []
+    for ln in str(texto or "").splitlines():
+        limpia = _limpiar_emojis_overlay(ln)
+        if not limpia:
+            continue
+        low = limpia.lower()
+        if low.startswith("detectado por"):
+            continue
+        if low.startswith("streams en vivo") or low.startswith("twitch:") or "https://" in low or "http://" in low:
+            continue
+        if low.startswith("seguime para") or low.startswith("suscribite"):
+            continue
+        # Descartar líneas compuestas mayormente por hashtags
+        palabras = limpia.split()
+        if palabras and sum(1 for w in palabras if w.startswith("#")) >= max(1, len(palabras) // 2):
+            continue
+        # Quitar hashtags sueltos al final de la línea
+        limpia = re.sub(r"(?:\s+#\S+)+$", "", limpia).strip()
+        if limpia:
+            lineas_ok.append(limpia)
+    return " ".join(lineas_ok).strip()
+
+
 # obtener_campeon_manual se importa desde config_utils.py
 
 _BANCO_CTA_POR_EVENTO = {
@@ -777,21 +812,45 @@ def generar_titulo_yt(campeon, jugada, gancho="", max_len=MAX_TITULO_YT):
     # limpiar "Clip NN" y nombres de carpeta del jugada
     jug = re.sub(r"(?i)\bclip\s*\d+\b", "", str(jugada or "")).strip()
     jug = re.sub(r"\s+", " ", jug).strip()
-    g = (gancho or "").strip()
-    if champ:
-        base = f"{champ} {jug}: {g} | LoL" if g else f"{champ} {jug} | LoL"
-    else:
-        base = f"{jug} en LoL: {g}" if g else f"{jug} en LoL"
-    if len(base) > max_len:
-        # quitar " | LoL"
-        if " | LoL" in base:
-            base = base.replace(" | LoL", "")
-        if len(base) > max_len and g:
-            # usar sin gancho
-            if champ:
-                base = f"{champ} {jug} | LoL"
+    g = _limpiar_emojis_overlay(gancho or "").strip()
+    g_sin_punto = g.rstrip(".")
+
+    jug_generica = jug.lower() in ("", "jugada destacada", "jugada")
+    champ_en_gancho = bool(
+        champ and g and re.search(rf"(?<![A-Za-zÁ-ÿ0-9]){re.escape(champ)}(?![A-Za-zÁ-ÿ0-9])", g, re.IGNORECASE)
+    )
+    jug_en_gancho = bool(
+        jug and not jug_generica and jug.lower() in g.lower()
+    )
+
+    if g:
+        if champ and not champ_en_gancho:
+            if jug and not jug_generica and not jug_en_gancho:
+                base = f"{champ} {jug}: {g_sin_punto} | LoL"
             else:
-                base = f"{jug} en LoL"
+                base = f"{champ}: {g_sin_punto} | LoL"
+        else:
+            if jug and not jug_generica and not jug_en_gancho and not champ_en_gancho:
+                base = f"{jug} en LoL: {g_sin_punto}"
+            else:
+                base = f"{g_sin_punto} | LoL"
+    else:
+        if champ:
+            base = f"{champ} {jug} | LoL" if jug and not jug_generica else f"{champ} en LoL"
+        else:
+            base = f"{jug} en LoL" if jug else "Jugada en LoL"
+
+    if len(base) > max_len and " | LoL" in base:
+        base = base.replace(" | LoL", "").strip()
+    if len(base) > max_len and g:
+        if champ and not champ_en_gancho:
+            base = f"{champ}: {g_sin_punto}"
+        else:
+            base = g_sin_punto
+    if len(base) > max_len:
+        corte = base[:max_len]
+        idx = corte.rfind(" ")
+        base = (corte[:idx] if idx >= 12 else corte).rstrip(" ,;:-:")
     return base
 
 
@@ -952,30 +1011,45 @@ def construir_caption_tiktok(
     campeon: str = "",
     hashtags: Any = None,
 ) -> str:
-    """Arma Caption TikTok en bloques limpios separados por \\n, sin CTAs duplicados ni #parati."""
+    """Arma Caption TikTok ágil (2-3 líneas limpias), sin muro de texto, CTAs duplicados ni #parati."""
     bloques: list[str] = []
 
     linea1 = _limpiar_emojis_overlay(re.sub(r"_+", " ", str(gancho_o_titulo or ""))).strip()
+    # Quitar sufijo típico de YouTube ("| LoL") si vino desde un título YT
+    linea1 = re.sub(r"\s*\|\s*LoL\s*$", "", linea1, flags=re.IGNORECASE).strip()
     if linea1:
         bloques.append(linea1)
 
-    desc_limpia = _limpiar_emojis_overlay(" ".join(str(descripcion or "").splitlines())).strip()
-    if (
-        desc_limpia
-        and not desc_limpia.lower().startswith("detectado por")
-        and desc_limpia.lower() != linea1.lower()
-        and desc_limpia.lower() not in linea1.lower()
-        and linea1.lower() not in desc_limpia.lower()
-    ):
-        if len(desc_limpia) > 140:
-            corte = desc_limpia[:137].rsplit(" ", 1)[0].strip()
-            desc_limpia = (corte or desc_limpia[:137]).rstrip(",;:-") + "..."
+    desc_limpia = _limpiar_desc_base(descripcion)
+    es_duplicada = (
+        not desc_limpia
+        or (
+            bool(linea1)
+            and (
+                desc_limpia.lower() == linea1.lower()
+                or desc_limpia.lower() in linea1.lower()
+                or linea1.lower() in desc_limpia.lower()
+                or similitud_ganchos(desc_limpia, linea1) > 0.80
+            )
+        )
+    )
+    # En TikTok solo sumar descripción si es breve (<=90 chars) y aporta algo distinto
+    if not es_duplicada and len(desc_limpia) <= 90:
         bloques.append(desc_limpia)
 
     cta_limpio = _limpiar_cta_unico(cta)
     mencion = _extraer_mencion_canal(link_canal, cta_actual=cta_limpio)
-    bloque_cta = "\n".join(x for x in (cta_limpio, mencion) if x).strip()
-    if bloque_cta:
+    if mencion and mencion.lower().startswith("streams en vivo en twitch:"):
+        mencion_corta = mencion.replace("Streams en vivo en ", "", 1)
+    else:
+        mencion_corta = mencion
+
+    if cta_limpio and mencion_corta and len(cta_limpio) + len(mencion_corta) + 3 <= 78:
+        bloque_cta = f"{cta_limpio} · {mencion_corta}"
+    else:
+        bloque_cta = "\n".join(x for x in (cta_limpio, mencion_corta) if x).strip()
+
+    if bloque_cta and (not linea1 or bloque_cta.lower() != linea1.lower()):
         bloques.append(bloque_cta)
 
     tags = _construir_hashtags_relevantes(campeon=campeon, hashtags_extra=hashtags, incluir_shorts=False, max_tags=5)
@@ -996,24 +1070,42 @@ def construir_descripcion_youtube(
     hashtags: Any = None,
     titulo: str = "",
 ) -> str:
-    """Arma Descripción YouTube limpia sin emojis, usando exclusivamente config/metadata."""
+    """Arma Descripción YouTube limpia, preservando saltos de línea y sin duplicar título/CTAs."""
     lineas: list[str] = []
-    desc_limpia = _limpiar_emojis_overlay(str(descripcion or "")).strip()
+    desc_limpia = _limpiar_desc_base(descripcion)
     tit_limpio = _limpiar_emojis_overlay(str(titulo or "")).strip()
-    if (
-        desc_limpia
-        and not desc_limpia.lower().startswith("detectado por")
-        and desc_limpia.lower() != tit_limpio.lower()
-    ):
+    tit_base = re.sub(r"\s*\|\s*LoL\s*$", "", tit_limpio, flags=re.IGNORECASE).strip()
+
+    es_duplicada = (
+        not desc_limpia
+        or (
+            bool(tit_base)
+            and (
+                desc_limpia.lower() == tit_limpio.lower()
+                or desc_limpia.lower() == tit_base.lower()
+                or desc_limpia.lower() in tit_base.lower()
+                or tit_base.lower() in desc_limpia.lower()
+                or similitud_ganchos(desc_limpia, tit_base) > 0.80
+            )
+        )
+    )
+    if not es_duplicada:
         lineas.append(desc_limpia)
 
-    cta_limpio = _limpiar_emojis_overlay(str(cta or "")).strip()
+    cta_limpio = _limpiar_emojis_multilinea(cta)
     if cta_limpio:
-        lineas.append(cta_limpio)
+        for ln_cta in cta_limpio.splitlines():
+            if ln_cta and (not desc_limpia or ln_cta.lower() != desc_limpia.lower()):
+                if ln_cta.lower() not in {x.lower() for x in lineas}:
+                    lineas.append(ln_cta)
 
     link_limpio = str(link_canal or "").strip()
-    if link_limpio and link_limpio.lower() not in cta_limpio.lower():
-        lineas.append(f"Streams en vivo: {link_limpio}")
+    if link_limpio:
+        link_sin_proto = re.sub(r"^https?://", "", link_limpio, flags=re.IGNORECASE).rstrip("/").lower()
+        texto_acum = "\n".join(lineas).lower()
+        ya_en_cuerpo = link_limpio.lower() in texto_acum or (link_sin_proto and link_sin_proto in texto_acum)
+        if not ya_en_cuerpo:
+            lineas.append(f"Streams en vivo: {link_limpio}")
 
     tags = _construir_hashtags_relevantes(campeon=campeon, hashtags_extra=hashtags, incluir_shorts=True, max_tags=6)
     tag_str = " ".join(tags)
@@ -1135,8 +1227,21 @@ def _fallback_opciones(contexto_usuario: str, campeon: str, cantidad: int) -> li
         m = re.search(r"\b([A-ZÁÉÍÓÚ][a-záéíóú]+(?:['’][A-Za-z]+)?)\b", contexto_usuario or "")
         champ = m.group(1) if m else ""
 
-    # Plantillas dinámicas
+    # Plantillas dinámicas (priorizando banco_estilo si existe y encaja con el campeón)
     plantillas = []
+    if banco_estilo is not None and hasattr(banco_estilo, "obtener_pool_ganchos_fallback"):
+        try:
+            pool_be = banco_estilo.obtener_pool_ganchos_fallback() or []
+            for g_be in pool_be:
+                g_str = str(g_be or "").strip()
+                if not g_str:
+                    continue
+                if not g_str.endswith((".", "!")):
+                    if len(g_str) + 1 <= MAX_TITULO:
+                        g_str = g_str + "."
+                plantillas.append(g_str)
+        except Exception:
+            pass
     if champ:
         plantillas.extend([
             f"Ese {champ} está en otro nivel.",
@@ -1247,25 +1352,27 @@ def _parsear_opciones(texto: str, cantidad: int) -> list[str]:
     return opciones
 
 
-PROMPT_FEW_SHOT = """Sos un generador de ganchos cortos de debate para clips de League of Legends (streamer rioplatense, tono natural, sin hashtags ni comillas).
+PROMPT_FEW_SHOT = """Sos un editor de clips de League of Legends que escribe ganchos cortos con la voz real del creador (español rioplatense/LATAM natural, sin sonar robótico ni genérico).
 
 INSTRUCCIÓN PRINCIPAL (OBLIGATORIA):
-Interpretá y priorizá el contexto del usuario: "{contexto}". 
+Interpretá y priorizá SOLO el contexto real del clip: "{contexto}".
 Si el contexto menciona una situación específica (ej. "me gankearon", "Jax 1v2", "fail de flash"), el gancho DEBE basarse en eso.
+PROHIBIDO inventar jugadas, campeones o hechos que no estén en el contexto/transcripción.
 PROHIBIDO devolver frases genéricas si hay un contexto claro.
 
-Referencia de ESTILO (no copiar literalmente):
-- "Esto se descontroló en segundos"
-- "Nadie esperaba que terminara así"
-- "Un solo error y se cae todo"
-- "Este duelo se definió en un segundo"
-- "Parecía imposible, pero mirá el final"
+Referencia de ESTILO (imitar ritmo, NO copiar literalmente):
+- "Esto se descontroló en segundos."
+- "Nadie esperaba que terminara así."
+- "Un solo error y se cae todo."
+- "Este duelo se definió en un segundo."
+- "Parecía imposible, pero mirá el final."
 
 Reglas:
 - Generá ganchos de máximo 34 caracteres terminados en punto o exclamación (sin signos de pregunta) en español LATAM.
+- Si existe Biblioteca de estilo del canal abajo, adoptá de forma natural su tono y muletillas sin copiar frases palabra por palabra.
 - No uses invitaciones a responder (Opiná, Contame, Votá, Comentá, Decime, abajo) dentro del gancho.
-- Sin hashtags, sin comillas y sin emojis Unicode (el texto se quema sobre el video). 
-- Devolvé exactamente {cantidad} opciones nuevas y distintas, una por línea, sin numeración.
+- Sin hashtags, sin comillas y sin emojis Unicode (el texto se quema sobre el video).
+- Devolvé exactamente {cantidad} opciones nuevas y distintas entre sí, una por línea, sin numeración.
 """
 
 
@@ -1279,7 +1386,7 @@ def generar_opciones_titulo(contexto_usuario, titulo_actual="", campeon="", api_
 
     user_text = f"Contexto/notas: {contexto}\n"
     if titulo_actual:
-        user_text += f"Título actual: {titulo_actual}\n"
+        user_text += f"Título actual (NO repetir ni parafrasear igual): {titulo_actual}\n"
     if campeon:
         user_text += f"Campeón: {campeon}\n"
 

@@ -907,33 +907,95 @@ def _proveedores_con_clave(cfg) -> list:
     return lista
 
 
+def _cta_desde_banco_o_jugada(jugada: str, idx: int = 0) -> str:
+    """Elige un CTA natural desde banco_estilo.json o cae al CTA por jugada."""
+    if _banco_estilo is not None and hasattr(_banco_estilo, "obtener_pool_ctas_fallback"):
+        try:
+            pool = [str(x).strip() for x in (_banco_estilo.obtener_pool_ctas_fallback() or []) if str(x).strip()]
+            if pool:
+                return pool[idx % len(pool)]
+        except Exception:
+            pass
+    if _titulos_ia is not None and hasattr(_titulos_ia, "cta_por_evento"):
+        try:
+            return _titulos_ia.cta_por_evento(jugada, rotar=True)
+        except Exception:
+            pass
+    return _cta_overlay_para_jugada(jugada)
+
+
+def _combinar_cta_config(cta_debate: str, cta_config: str) -> str:
+    """Combina el CTA de debate del clip con cta_principal de config sin duplicados."""
+    a = str(cta_debate or "").strip()
+    b = str(cta_config or "").strip()
+    if a and b:
+        if b.lower() in a.lower():
+            return a
+        if a.lower() in b.lower():
+            return b
+        return f"{a}\n{b}"
+    return a or b
+
+
+def _limpiar_titulo_ia_yt(titulo_raw: str, campeon: str, jugada: str, max_len: int = 70) -> str:
+    """Limpia un título generado por IA sin volver a envolverlo si ya es sólido."""
+    t = str(titulo_raw or "").strip().strip("\"'«»“”‘’")
+    t = re.sub(r"#\S+", "", t)
+    t = re.sub(r"\s+", " ", t).strip()
+    if _titulos_ia is not None and hasattr(_titulos_ia, "sanitizar_texto_overlay_ti"):
+        t = _titulos_ia.sanitizar_texto_overlay_ti(t)
+    if not t:
+        return generar_titulo_yt_unificado(campeon, jugada, "", max_len=max_len)
+    if len(t) > max_len:
+        corte = t[:max_len]
+        idx = corte.rfind(" ")
+        t = (corte[:idx] if idx >= 18 else corte).rstrip(" ,;:-:")
+    return t
+
+
 def _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases) -> tuple:
     """Intenta IA en cascada. Devuelve (lista_parseada, nombre_proveedor) o (None, None)."""
     global ultimo_error_ia
     ultimo_error_ia = ""
     prompt = (
-        "Eres editor de clips de League of Legends para audiencia LATAM. "
-        "Devuelve SOLO un JSON válido: un array de 3 objetos con claves "
-        "enfoque, titulo_yt (gancho/título corto, directo y distinto, máx 65 chars). "
-        "Los enfoques exactos: \"Curiosidad / Pregunta\", \"Tryhard / Jugada\", \"Humor / Reacción\". "
-        "Genera 3 ganchos/títulos cortos, directos y distintos entre sí (máximo 65 caracteres) "
-        "basados en el campeón, el evento del nombre de archivo (ej. Solokill, Exterminio_ACE, Double_Kill) "
-        "y la transcripción/contexto del clip. "
-        "Tono de streamer de LoL LAS. Prohibido usar clichés como \"No vas a creer\" o \"Increíble jugada\". "
-        "Prohibido incluir frases como \"En el clip se escucha\", \"Jugada destacada con\", "
-        "\"ejecución limpia y sin errores\" o \"así se gana la partida\" o \"De esas jugadas que te hacen ganar la partida\". "
-        "Usa el campeón y el contexto solo como inspiración interna, sin pegar citas. "
-        "No incluyas hashtags ni links."
+        "Sos un streamer de League of Legends de LAS subiendo TUS PROPIOS clips a YouTube Shorts y TikTok. "
+        "Escribí en PRIMERA PERSONA natural (ej. 'me entra a base y lo borro', 'me quisieron divear', 'le meto la R'), "
+        "como hablarías en tu stream con tus viewers.\n"
+        "Devolvé SOLO un JSON válido: un array de exactamente 3 objetos con claves: "
+        "enfoque, titulo_yt, gancho_tiktok, descripcion_corta, cta_debate.\n"
+        "- Los 3 enfoques exactos: \"Curiosidad / Pregunta\", \"Tryhard / Jugada\", \"Humor / Reacción\".\n"
+        "- titulo_yt: título corto y picante para YouTube Shorts (máx 58 chars, sin hashtags ni emojis). "
+        "Si mencionás tu campeón, solo una vez.\n"
+        "- gancho_tiktok: 1 línea ultra corta y directa para TikTok DISTINTA a titulo_yt (máx 45 chars, sin '| LoL', sin hashtags).\n"
+        "- descripcion_corta: OPCIONAL, 1 frase muy corta en primera persona (máx 60 chars) o cadena vacía \"\" si el título ya dice todo. "
+        "PROHIBIDO relatar la jugada como periodista o narrador en tercera persona (ej. 'el simio lo borró en plena pelea', 'entró confiado a la base enemiga').\n"
+        "- cta_debate: 1 pregunta o remate seco y natural (máx 38 chars, prohibido formato encuesta '1 o 2' / 'A o B').\n"
+        "- Basate EXCLUSIVAMENTE en el campeón, la jugada, la racha y la transcripción/contexto real del clip. "
+        "PROHIBIDO inventar jugadas, campeones o hechos que no estén en el contexto.\n"
+        "- Usá de forma natural el perfil de voz y estilo del canal (si aparece abajo) sin sonar robótico ni copiar frases literales.\n"
+        "- Prohibido clichés: \"No vas a creer\", \"Increíble jugada\", \"En el clip se escucha\", "
+        "\"Jugada destacada con\", \"ejecución limpia y sin errores\", \"así se gana la partida\".\n"
+        "- No incluyas hashtags ni URLs en ningún campo."
     )
-    if _banco_estilo is not None and hasattr(_banco_estilo, "construir_bloque_estilo_prompt"):
+    perfil_voz = {}
+    if _banco_estilo is not None:
         try:
-            _blq = _banco_estilo.construir_bloque_estilo_prompt(n_ganchos=5, n_ctas=4, n_refs=4)
-            if _blq:
-                prompt += "\n\nBiblioteca de estilo personalizada del canal (imitar tono y ritmo, NO copiar literal):\n" + _blq
+            if hasattr(_banco_estilo, "cargar_banco_estilo"):
+                _be_data = _banco_estilo.cargar_banco_estilo() or {}
+                perfil_voz = _be_data.get("perfil_voz") or {}
+            if hasattr(_banco_estilo, "construir_bloque_estilo_prompt"):
+                _blq = _banco_estilo.construir_bloque_estilo_prompt(n_ganchos=5, n_ctas=4, n_refs=4)
+                if _blq:
+                    prompt += "\n\nBiblioteca de estilo personalizada del canal (adoptar tono y ritmo, NO copiar literal):\n" + _blq
         except Exception:
             pass
     user = json.dumps({
         "estilo": estilo,
+        "perfil_voz": {
+            "tono": perfil_voz.get("tono") or estilo,
+            "muletillas": perfil_voz.get("muletillas") or "",
+            "campeones_main": perfil_voz.get("campeones_main") or [],
+        },
         "campeon": campeon,
         "contexto_manual": manual,
         "jugada": jugada,
@@ -1059,23 +1121,47 @@ def _hook_local(enfoque, campeon, manual, jugada) -> str:
 
 
 def _generar_opciones_locales(contexto, estilo, cfg, campeon, manual, jugada, racha, frases) -> list:
-    c = campeon if campeon else ""
-    tags = _armar_hashtags(cfg, campeon, jugada, incluir_shorts=True)
-    hashtag_str = " ".join(tags)
-    cta = str(cfg.get("cta_principal") or _DEFAULTS["cta_principal"]).strip()
+    tags_cfg = cfg.get("hashtags_base") if isinstance(cfg, dict) else None
+    tags_yt = _armar_hashtags(cfg, campeon, jugada, incluir_shorts=True)
+    cta_cfg = str(cfg.get("cta_principal") or _DEFAULTS["cta_principal"]).strip()
     link = str(cfg.get("link_principal") or _DEFAULTS["link_principal"]).strip()
     frase = _frase_fuerte(frases)
+    categoria = _normalizar_categoria_evento(None, " ".join([jugada, manual, " ".join(frases)]))
 
     opciones = []
-    for enfoque in _ENFOQUES:
-        titulo = _titulo_local(enfoque, campeon, manual, jugada)
-        hook = titulo
-        titulo = generar_titulo_yt_unificado(campeon, jugada, hook)
-        gancho = hook
-        cta_overlay = _cta_overlay_para_jugada(jugada)
-        categoria = _normalizar_categoria_evento(None, " ".join([jugada, manual, " ".join(frases)]))
-        desc = generar_descripcion_yt_unificada(cta_overlay, campeon, jugada, link, campeon_fuente=None, hashtags=tags)
-        caption = generar_caption_tiktok_unificado(gancho, campeon, categoria, cta_overlay)
+    for idx, enfoque in enumerate(_ENFOQUES):
+        titulo_base = _titulo_local(enfoque, campeon, manual, jugada)
+        titulo = _limpiar_titulo_ia_yt(
+            generar_titulo_yt_unificado(campeon, jugada, titulo_base),
+            campeon,
+            jugada,
+        )
+        gancho_tk = _hook_local(enfoque, campeon, manual, jugada)
+        cta_debate = _cta_desde_banco_o_jugada(jugada, idx=idx)
+        cta_yt = _combinar_cta_config(cta_debate, cta_cfg)
+        desc_corta = frase if (frase and frase.lower() not in titulo.lower()) else ""
+
+        if _titulos_ia is not None and hasattr(_titulos_ia, "construir_descripcion_youtube"):
+            desc = _titulos_ia.construir_descripcion_youtube(
+                descripcion=desc_corta,
+                cta=cta_yt,
+                link_canal=link,
+                campeon=campeon,
+                hashtags=tags_cfg or tags_yt,
+                titulo=titulo,
+            )
+            caption = _titulos_ia.construir_caption_tiktok(
+                gancho_o_titulo=gancho_tk,
+                descripcion="",
+                cta=cta_debate or cta_cfg,
+                link_canal=link,
+                campeon=campeon,
+                hashtags=tags_cfg or tags_yt,
+            )
+        else:
+            desc = generar_descripcion_yt_unificada(cta_yt, campeon, jugada, link, campeon_fuente=None, hashtags=tags_yt)
+            caption = generar_caption_tiktok_unificado(gancho_tk, campeon, categoria, cta_debate, hashtags=tags_cfg or tags_yt)
+
         if len(caption) > 2200:
             caption = caption[:2197].rstrip() + "..."
 
@@ -1084,38 +1170,75 @@ def _generar_opciones_locales(contexto, estilo, cfg, campeon, manual, jugada, ra
             "titulo_yt": titulo,
             "descripcion_yt": desc,
             "caption_tiktok": caption,
+            "gancho_tiktok": gancho_tk,
+            "descripcion_corta": desc_corta,
+            "cta_sugerido": cta_debate,
         })
     return opciones
 
 
 def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="") -> list:
-    tags = _armar_hashtags(cfg, campeon, jugada, incluir_shorts=True)
-    hashtag_str = " ".join(tags)
-    cta = str(cfg.get("cta_principal") or _DEFAULTS["cta_principal"]).strip()
+    tags_cfg = cfg.get("hashtags_base") if isinstance(cfg, dict) else None
+    tags_yt = _armar_hashtags(cfg, campeon, jugada, incluir_shorts=True)
+    cta_cfg = str(cfg.get("cta_principal") or _DEFAULTS["cta_principal"]).strip()
     link = str(cfg.get("link_principal") or _DEFAULTS["link_principal"]).strip()
+    categoria = _normalizar_categoria_evento(None, " ".join([jugada, manual]))
 
     opciones = []
     for i, enfoque in enumerate(_ENFOQUES):
         item = parsed[i] if (isinstance(parsed, list) and i < len(parsed) and isinstance(parsed[i], dict)) else {}
-        # intentar emparejar por enfoque si viene
         if isinstance(parsed, list):
             for it in parsed:
                 if isinstance(it, dict) and str(it.get("enfoque", "")).strip() == enfoque:
                     item = it
                     break
 
-        titulo = str(item.get("titulo_yt") or "").strip()
-        if not titulo or any(b in titulo.lower() for b in _PROHIBIDOS):
-            titulo = _titulo_local(enfoque, campeon, manual, jugada)
-        if len(titulo) > 65:
-            titulo = titulo[:65].rstrip()
+        titulo_raw = str(item.get("titulo_yt") or "").strip()
+        if not titulo_raw or any(b in titulo_raw.lower() for b in _PROHIBIDOS):
+            titulo = _limpiar_titulo_ia_yt(
+                generar_titulo_yt_unificado(campeon, jugada, _titulo_local(enfoque, campeon, manual, jugada)),
+                campeon,
+                jugada,
+            )
+        else:
+            titulo = _limpiar_titulo_ia_yt(titulo_raw, campeon, jugada)
 
-        hook = titulo
-        titulo = generar_titulo_yt_unificado(campeon, jugada, hook)
-        cta_overlay = _cta_overlay_para_jugada(jugada)
-        categoria = _normalizar_categoria_evento(None, " ".join([jugada, manual]))
-        desc = generar_descripcion_yt_unificada(cta_overlay, campeon, jugada, link, campeon_fuente=None, hashtags=tags)
-        caption = generar_caption_tiktok_unificado(hook, campeon, categoria, cta_overlay)
+        gancho_tk = str(item.get("gancho_tiktok") or "").strip()
+        if not gancho_tk or any(b in gancho_tk.lower() for b in _PROHIBIDOS):
+            gancho_tk = _hook_local(enfoque, campeon, manual, jugada)
+        else:
+            gancho_tk = _limpiar_titulo_ia_yt(gancho_tk, campeon, jugada, max_len=60)
+
+        desc_corta = str(item.get("descripcion_corta") or "").strip()
+        if any(b in desc_corta.lower() for b in _PROHIBIDOS):
+            desc_corta = ""
+
+        cta_debate = str(item.get("cta_debate") or "").strip()
+        if not cta_debate or any(b in cta_debate.lower() for b in ("1 o 2", "a o b", "lo peleabas o te ibas")):
+            cta_debate = _cta_desde_banco_o_jugada(jugada, idx=i)
+        cta_yt = _combinar_cta_config(cta_debate, cta_cfg)
+
+        if _titulos_ia is not None and hasattr(_titulos_ia, "construir_descripcion_youtube"):
+            desc = _titulos_ia.construir_descripcion_youtube(
+                descripcion=desc_corta,
+                cta=cta_yt,
+                link_canal=link,
+                campeon=campeon,
+                hashtags=tags_cfg or tags_yt,
+                titulo=titulo,
+            )
+            caption = _titulos_ia.construir_caption_tiktok(
+                gancho_o_titulo=gancho_tk,
+                descripcion="",
+                cta=cta_debate or cta_cfg,
+                link_canal=link,
+                campeon=campeon,
+                hashtags=tags_cfg or tags_yt,
+            )
+        else:
+            desc = generar_descripcion_yt_unificada(cta_yt, campeon, jugada, link, campeon_fuente=None, hashtags=tags_yt)
+            caption = generar_caption_tiktok_unificado(gancho_tk, campeon, categoria, cta_debate, hashtags=tags_cfg or tags_yt)
+
         if len(caption) > 2200:
             caption = caption[:2197].rstrip() + "..."
 
@@ -1124,6 +1247,9 @@ def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="") -> lis
             "titulo_yt": titulo,
             "descripcion_yt": desc,
             "caption_tiktok": caption,
+            "gancho_tiktok": gancho_tk,
+            "descripcion_corta": desc_corta,
+            "cta_sugerido": cta_debate,
         })
     return opciones
 
@@ -1326,39 +1452,44 @@ def extraer_campeon_de_contexto(texto) -> str:
 
 
 def reconstruir_cta_hashtags(titulo, campeon_contexto, config=None, incluir_shorts=True):
-    """Reconstruye Descripción YouTube / Caption TikTok con el título actual,
-    CTA/link de config y hashtags (campeón primero)."""
+    """Reconstruye Descripción YouTube / Caption TikTok con CTA/link de config y
+    hashtags con prioridad #Campeón + hashtags_base (sin duplicar el título ni hardcodear)."""
     cfg = config if isinstance(config, dict) else config_copy()
-    cta = str(cfg.get("cta_principal") or _DEFAULTS["cta_principal"]).strip()
+    cta_cfg = str(cfg.get("cta_principal") or _DEFAULTS["cta_principal"]).strip()
     link = str(cfg.get("link_principal") or _DEFAULTS["link_principal"]).strip()
     campeon = extraer_campeon_de_contexto(campeon_contexto)
+    tags_base = cfg.get("hashtags_base") if isinstance(cfg, dict) else None
     tags = _armar_hashtags(cfg, campeon, "", incluir_shorts=incluir_shorts)
     hashtag_str = " ".join(tags)
     hook = (titulo or "").strip()
-    cta_overlay = _cta_overlay_para_jugada("")
-    desc = cta_overlay
-    if hook:
-        desc += f"\n{hook}"
-    if cta:
-        desc += f"\n{cta}"
-    if link:
-        desc += f"\n{link}"
-    desc += f"\n\n{hashtag_str}"
-    caption = hook
-    contexto = f"{campeon}".strip()
-    tags_cap = ["#leagueoflegends"]
-    if campeon:
-        tags_cap.append("#" + re.sub(r"[^A-Za-z0-9Á-ÿ]", "", campeon).lower())
-    tags_cap.append("#lollatam")
-    tags_cap.append("#soloboom")
-    seen = set(); out = []
-    for t in tags_cap:
-        if t.lower() in seen: continue
-        seen.add(t.lower()); out.append(t)
-    tags_cap = out[:5]
-    hashtag_str_cap = " ".join(tags_cap)
-    caption += f"\n{contexto}"
-    caption += f"\n{cta_overlay} {hashtag_str_cap}"
+    cta_debate = _cta_desde_banco_o_jugada(campeon_contexto)
+    cta_yt = _combinar_cta_config(cta_debate, cta_cfg)
+
+    if _titulos_ia is not None and hasattr(_titulos_ia, "construir_descripcion_youtube"):
+        desc = _titulos_ia.construir_descripcion_youtube(
+            descripcion="",
+            cta=cta_yt,
+            link_canal=link,
+            campeon=campeon,
+            hashtags=tags_base or tags,
+            titulo=hook,
+        )
+        caption = _titulos_ia.construir_caption_tiktok(
+            gancho_o_titulo=hook,
+            descripcion="",
+            cta=cta_debate or cta_cfg,
+            link_canal=link,
+            campeon=campeon,
+            hashtags=tags_base or tags,
+        )
+    else:
+        partes_yt = [x for x in (cta_yt, f"Streams en vivo: {link}" if link else "") if x]
+        desc = ("\n".join(partes_yt) + (f"\n\n{hashtag_str}" if hashtag_str else "")).strip()
+        tags_tk = _armar_hashtags(cfg, campeon, "", incluir_shorts=False)
+        cta_tk = _cta_tiktok_gc(cta_debate or cta_cfg, link)
+        partes_tk = [x for x in (hook, cta_tk, " ".join(tags_tk)) if x]
+        caption = "\n".join(partes_tk).strip()
+
     if len(caption) > 2200:
         caption = caption[:2197].rstrip() + "..."
     return {

@@ -5,6 +5,11 @@ import time
 
 import flet as ft
 
+try:
+    import banco_estilo as _banco_estilo
+except Exception:
+    _banco_estilo = None
+
 from ui.tema import (
     BORDER,
     CYAN,
@@ -307,7 +312,15 @@ def construir_vista_estadisticas(
         est_subtitulos["videos"].value = f"Top: {_num(max_v)} vistas" if max_v > 0 else "YouTube Shorts"
 
         _renderizar_tabla()
-        est_estado.value = f"Actualizado {time.strftime('%H:%M:%S')} · {videos_tot} videos."
+        n_sync = 0
+        if _banco_estilo is not None and hasattr(_banco_estilo, "sincronizar_top_shorts_propios"):
+            try:
+                top_sync = _banco_estilo.sincronizar_top_shorts_propios((data or {}).get("videos") or [])
+                n_sync = len(top_sync or [])
+            except Exception:
+                n_sync = 0
+        sufijo_sync = f" · Top {n_sync} aprendidos en Biblioteca" if n_sync else ""
+        est_estado.value = f"Actualizado {time.strftime('%H:%M:%S')} · {videos_tot} videos{sufijo_sync}."
         est_estado.color = GREEN
         btn_est_actualizar.disabled = False
         try:

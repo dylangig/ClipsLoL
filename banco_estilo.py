@@ -121,6 +121,10 @@ def _estructura_vacia() -> dict:
             "ctas": [],
             "titulos_referencia": [],
         },
+        "rendimiento_propio": {
+            "actualizado": "",
+            "top_titulos": [],
+        },
         "base": {
             "ganchos": list(BASE_GANCHOS_CURADOS),
             "ctas": list(BASE_CTAS_CURADOS),
@@ -155,6 +159,19 @@ def cargar_banco_estilo(path: Path | None = None) -> dict:
                         for k in data[sec]:
                             if isinstance(raw[sec].get(k), list):
                                 data[sec][k] = [str(x).strip() for x in raw[sec][k] if str(x).strip()]
+                if isinstance(raw.get("rendimiento_propio"), dict):
+                    rp = raw["rendimiento_propio"]
+                    data["rendimiento_propio"]["actualizado"] = str(rp.get("actualizado") or "")
+                    if isinstance(rp.get("top_titulos"), list):
+                        limpios_rp = []
+                        for item in rp["top_titulos"]:
+                            if isinstance(item, dict) and str(item.get("titulo") or "").strip():
+                                limpios_rp.append({
+                                    "titulo": str(item["titulo"]).strip(),
+                                    "vistas": int(item.get("vistas") or 0),
+                                    "likes": int(item.get("likes") or 0),
+                                })
+                        data["rendimiento_propio"]["top_titulos"] = limpios_rp[:20]
         except Exception:
             pass
     if not data["base"]["ganchos"]:
@@ -389,13 +406,80 @@ def actualizar_canales_referencia(canales: list[str] | str, path: Path | None = 
     return data
 
 
+def _fmt_vistas_corto(n: int) -> str:
+    v = max(0, int(n or 0))
+    if v >= 1_000_000:
+        return f"{v / 1_000_000:.1f}M"
+    if v >= 1_000:
+        return f"{v / 1_000:.1f}k"
+    return str(v)
+
+
+def sincronizar_top_shorts_propios(
+    videos: list[dict],
+    top_n: int = 8,
+    min_vistas: int = 100,
+    path: Path | None = None,
+) -> list[dict]:
+    """Cruza las métricas reales de YouTube con banco_estilo.json guardando los top títulos propios.
+
+    No pisa ``ejemplos_usuario['referencias']``: guarda en ``rendimiento_propio['top_titulos']``
+    para que los prompts de IA prioricen automáticamente el estilo que más vistas rindió.
+    """
+    candidatos: list[dict] = []
+    vistos: set[str] = set()
+    for v in (videos or []):
+        if not isinstance(v, dict):
+            continue
+        tit_raw = str(v.get("titulo") or "").strip()
+        tit_raw = re.sub(r"\s*\|\s*LoL\s*$", "", tit_raw, flags=re.IGNORECASE).strip()
+        tit = _limpiar_frase(tit_raw, max_len=90)
+        if not tit or len(tit) < 6:
+            continue
+        try:
+            vistas = int(v.get("vistas") or 0)
+        except (TypeError, ValueError):
+            vistas = 0
+        try:
+            likes = int(v.get("likes") or 0)
+        except (TypeError, ValueError):
+            likes = 0
+        key = tit.lower()
+        if key in vistos:
+            continue
+        vistos.add(key)
+        candidatos.append({"titulo": tit, "vistas": vistas, "likes": likes})
+
+    if not candidatos:
+        return []
+
+    filtrados = [c for c in candidatos if c["vistas"] >= int(min_vistas)]
+    if not filtrados:
+        filtrados = [c for c in candidatos if c["vistas"] > 0]
+    if not filtrados:
+        return []
+
+    filtrados.sort(key=lambda c: (c["vistas"], c["likes"]), reverse=True)
+    top = filtrados[: max(1, int(top_n))]
+
+    data = cargar_banco_estilo(path)
+    ahora = datetime.now().isoformat(timespec="seconds")
+    data["rendimiento_propio"] = {
+        "actualizado": ahora,
+        "top_titulos": top,
+    }
+    data["actualizado"] = ahora
+    guardar_banco_estilo(data, path)
+    return top
+
+
 def construir_bloque_estilo_prompt(
     n_ganchos: int = 5,
     n_ctas: int = 5,
     n_refs: int = 5,
     path: Path | None = None,
 ) -> str:
-    """Arma un bloque compacto de estilo (perfil de voz + ganchos + CTAs + referencias) para prompts IA."""
+    """Arma un bloque compacto de estilo (perfil de voz + ganchos + CTAs + referencias + top propios) para prompts IA."""
     data = cargar_banco_estilo(path)
     pv = data.get("perfil_voz") or {}
     partes: list[str] = []
@@ -410,6 +494,19 @@ def construir_bloque_estilo_prompt(
         if mains:
             linea_pv += f" | campeones main: {', '.join(mains[:10])}"
         partes.append(linea_pv)
+
+    top_propios = (data.get("rendimiento_propio") or {}).get("top_titulos") or []
+    if top_propios:
+        muestra_top = [
+            f"{it['titulo']} ({_fmt_vistas_corto(it.get('vistas', 0))} vistas)"
+            for it in top_propios[: max(3, n_refs)]
+            if isinstance(it, dict) and it.get("titulo")
+        ]
+        if muestra_top:
+            partes.append(
+                "Títulos PROPIOS que más vistas rindieron en este canal (priorizar este estilo y ritmo, NO copiar literal): "
+                + " | ".join(muestra_top)
+            )
 
     ej = obtener_ejemplos_estilo(n_ganchos=n_ganchos, n_ctas=n_ctas, path=path)
     if ej.get("ganchos"):

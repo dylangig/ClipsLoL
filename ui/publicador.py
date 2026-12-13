@@ -1405,18 +1405,25 @@ def construir_vista_publicador(ctx: dict) -> dict:
             if titulos_ia is not None:
                 for op in opciones:
                     tit_op = str(op.get("titulo_yt") or "").strip()
+                    desc_op = str(op.get("descripcion_corta") or "").strip()
+                    cta_op = str(op.get("cta_sugerido") or cta_unica).strip()
+                    cta_yt_op = cta_op
+                    cta_cfg_op = str(cfg.get("cta_principal") or "").strip()
+                    if cta_cfg_op and cta_cfg_op.lower() not in cta_yt_op.lower():
+                        cta_yt_op = f"{cta_yt_op}\n{cta_cfg_op}".strip() if cta_yt_op else cta_cfg_op
+                    gancho_tk_op = str(op.get("gancho_tiktok") or (pub_texto_portada.value or "").strip() or tit_op).strip()
                     op["descripcion_yt"] = titulos_ia.construir_descripcion_youtube(
-                        descripcion=desc_base_op,
-                        cta=cta_unica,
+                        descripcion=desc_op,
+                        cta=cta_yt_op,
                         link_canal=link_cfg,
                         campeon=champ_op,
                         hashtags=tags,
                         titulo=tit_op,
                     )
                     op["caption_tiktok"] = titulos_ia.construir_caption_tiktok(
-                        gancho_o_titulo=(pub_texto_portada.value or "").strip() or tit_op,
-                        descripcion=desc_base_op,
-                        cta=cta_unica,
+                        gancho_o_titulo=gancho_tk_op,
+                        descripcion="",
+                        cta=cta_op or cta_unica,
                         link_canal=link_cfg,
                         campeon=champ_op,
                         hashtags=tags,
@@ -1524,14 +1531,25 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 desc_actual = (pub_descripcion.value or "").strip()
                 hook = desc_actual.splitlines()[0].strip() if desc_actual else ""
 
-            desc_base = str(meta_clip_d.get("descripcion") or meta_clip_d.get("razon") or "").strip()
+            desc_base_raw = str(meta_clip_d.get("descripcion") or meta_clip_d.get("razon") or "").strip()
+            if titulos_ia is not None and hasattr(titulos_ia, "_limpiar_desc_base"):
+                desc_base = titulos_ia._limpiar_desc_base(desc_base_raw)
+                # Si la descripción vieja ya tenía un párrafo largo (>80 chars) o pregunta vieja, no arrastrarla
+                if len(desc_base) > 80 or "?" in desc_base:
+                    desc_base = ""
+            else:
+                desc_base = ""
             raw_tags = (pub_hashtags.value or "").replace(",", " ").split()
             tags_extra = [t for t in raw_tags if t] or (cfg.get("hashtags_base") if isinstance(cfg, dict) else None)
 
             if titulos_ia is not None:
+                cta_yt_full = cta
+                cta_cfg_val = str(cfg.get("cta_principal") or "").strip()
+                if cta_cfg_val and cta_cfg_val.lower() not in cta_yt_full.lower():
+                    cta_yt_full = f"{cta_yt_full}\n{cta_cfg_val}".strip() if cta_yt_full else cta_cfg_val
                 pub_descripcion.value = titulos_ia.construir_descripcion_youtube(
                     descripcion=desc_base,
-                    cta=cta,
+                    cta=cta_yt_full,
                     link_canal=link,
                     campeon=campeon,
                     hashtags=tags_extra,
@@ -1539,7 +1557,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 )
                 pub_caption.value = titulos_ia.construir_caption_tiktok(
                     gancho_o_titulo=hook,
-                    descripcion=desc_base,
+                    descripcion="",
                     cta=cta,
                     link_canal=link,
                     campeon=campeon,
