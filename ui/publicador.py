@@ -223,8 +223,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
     pub_hist_titulo = ft.Text("Historial ya subidos (0)", size=12, weight=ft.FontWeight.W_600, color=MUTED)
 
     pub_titulo = campo("Título YouTube", expand=True)
-    pub_contador = ft.Text("0/90", size=11, color=MUTED)
-    pub_sin_guardar = ft.Text("Sin guardar", size=11, color=AMBER, visible=False)
+    pub_contador = ft.Text("0/90", size=11, weight=ft.FontWeight.W_600, color=MUTED)
+    pub_sin_guardar = ft.Text("Sin guardar", size=11, weight=ft.FontWeight.W_600, color=AMBER, visible=False)
     pub_descripcion = ft.TextField(
         label="Descripción YouTube",
         multiline=True,
@@ -276,21 +276,47 @@ def construir_vista_publicador(ctx: dict) -> dict:
     pub_portada_placeholder = ft.Container(
         width=216,
         height=384,
-        bgcolor=SURFACE_ALT,
+        bgcolor="#080D16",
         border_radius=12,
+        padding=16,
         alignment=ft.Alignment.CENTER,
-        content=ft.Text(
-            "Sin portada · Pulsá Regenerar Portada",
-            size=11,
-            color=MUTED,
-            text_align=ft.TextAlign.CENTER,
+        content=ft.Column(
+            [
+                ft.Container(
+                    width=44,
+                    height=44,
+                    border_radius=12,
+                    bgcolor=ft.Colors.with_opacity(0.12, GOLD),
+                    border=ft.Border.all(1, ft.Colors.with_opacity(0.32, GOLD)),
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Icon(ft.Icons.IMAGE_OUTLINED, size=22, color=GOLD),
+                ),
+                ft.Text(
+                    "Sin portada",
+                    size=12,
+                    weight=ft.FontWeight.W_600,
+                    color=TEXT,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+                ft.Text(
+                    "Pulsá Regenerar Portada para generarla",
+                    size=11,
+                    color=MUTED,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+            ],
+            spacing=6,
+            tight=True,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )
     contenedor_preview_portada = ft.Container(
         width=216,
         height=384,
-        bgcolor=SURFACE_ALT,
-        border_radius=12,
+        bgcolor="#080D16",
+        border=ft.Border.all(1.5, ft.Colors.with_opacity(0.35, GOLD)),
+        border_radius=14,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
         content=pub_portada_placeholder,
     )
     pub_portada_aviso = ft.Text("La portada no coincide con el texto · Regenerar", size=11, color=AMBER, visible=False)
@@ -300,7 +326,9 @@ def construir_vista_publicador(ctx: dict) -> dict:
     pub_badge_ia = ft.Text("Modo local", size=11.5, color=AMBER, tooltip="")
 
     def actualizar_contador_pub(e=None) -> None:
-        pub_contador.value = f"{len(pub_titulo.value or '')}/90"
+        n = len(pub_titulo.value or "")
+        pub_contador.value = f"{n}/90"
+        pub_contador.color = RED if n > 90 else MUTED
         try:
             page.update()
         except Exception:
@@ -636,11 +664,35 @@ def construir_vista_publicador(ctx: dict) -> dict:
                         encontrados.append(p)
         except Exception:
             encontrados = []
+        def _vacio_cola(titulo_v: str, detalle_v: str) -> ft.Container:
+            return ft.Container(
+                padding=ft.Padding.symmetric(horizontal=14, vertical=28),
+                alignment=ft.Alignment.CENTER,
+                content=ft.Column(
+                    [
+                        ft.Container(
+                            width=40,
+                            height=40,
+                            border_radius=10,
+                            bgcolor=ft.Colors.with_opacity(0.10, MUTED),
+                            border=ft.Border.all(1, BORDER),
+                            alignment=ft.Alignment.CENTER,
+                            content=ft.Icon(ft.Icons.QUEUE, size=20, color=MUTED),
+                        ),
+                        ft.Text(titulo_v, color=TEXT, size=12, weight=ft.FontWeight.W_600, text_align=ft.TextAlign.CENTER),
+                        ft.Text(detalle_v, color=MUTED, size=11, text_align=ft.TextAlign.CENTER),
+                    ],
+                    spacing=5,
+                    tight=True,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            )
+
         if not encontrados:
             lista_cola.controls.append(
-                ft.Container(
-                    padding=16,
-                    content=ft.Text("No hay clips en la cola.", color=MUTED, size=12, italic=True),
+                _vacio_cola(
+                    "No hay clips en la cola",
+                    "Enviá clips desde la Galería para editar su copy y programarlos.",
                 )
             )
             page.update()
@@ -652,48 +704,72 @@ def construir_vista_publicador(ctx: dict) -> dict:
             if badge_texto.startswith("Programado") or badge_texto == "Publicado":
                 continue  # ya subido/programado: se ve en sus secciones propias
             item = ft.Container(
-                border_radius=8,
+                bgcolor=SURFACE_ALT,
+                border=ft.Border.all(1, BORDER),
+                border_radius=10,
                 ink=True,
-                padding=ft.Padding.symmetric(horizontal=8, vertical=6),
+                padding=ft.Padding.symmetric(horizontal=10, vertical=8),
                 on_click=lambda e, c=clip: seleccionar_clip_cola(c),
                 content=ft.Row(
                     [
                         ft.Container(
-                            width=26,
-                            height=26,
-                            border_radius=7,
+                            width=28,
+                            height=28,
+                            border_radius=8,
                             bgcolor=ft.Colors.with_opacity(0.14, CYAN),
+                            border=ft.Border.all(1, ft.Colors.with_opacity(0.28, CYAN)),
                             alignment=ft.Alignment.CENTER,
-                            content=ft.Icon(ft.Icons.MOVIE, size=16, color=CYAN),
+                            content=ft.Icon(ft.Icons.MOVIE, size=15, color=CYAN),
                         ),
-                        ft.Text(
-                            clave,
-                            size=11.5,
-                            color=TEXT,
-                            max_lines=2,
-                            overflow=ft.TextOverflow.ELLIPSIS,
+                        ft.Column(
+                            [
+                                ft.Text(
+                                    clave,
+                                    size=12,
+                                    weight=ft.FontWeight.W_500,
+                                    color=TEXT,
+                                    max_lines=2,
+                                    overflow=ft.TextOverflow.ELLIPSIS,
+                                ),
+                                _badge_elemento(clave, badge_texto, badge_color),
+                            ],
+                            spacing=4,
+                            tight=True,
                             expand=True,
                         ),
-                        _badge_elemento(clave, badge_texto, badge_color),
                         ft.IconButton(
                             icon=ft.Icons.DELETE_OUTLINE,
                             icon_size=16,
-                            width=26,
-                            height=26,
+                            width=28,
+                            height=28,
                             icon_color=RED,
                             tooltip="Eliminar clip definitivamente",
                             on_click=lambda e, c=clip: eliminar_definitivo_cola(c),
                         ),
                     ],
-                    spacing=6,
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             )
+
+            def _hover_item(ev, cont=item):
+                encima = str(getattr(ev, "data", "")).lower() == "true"
+                cont.border = ft.Border.all(
+                    1,
+                    ft.Colors.with_opacity(0.45, GOLD) if encima else BORDER,
+                )
+                try:
+                    cont.update()
+                except Exception:
+                    pass
+
+            item.on_hover = _hover_item
             lista_cola.controls.append(item)
         if not lista_cola.controls:
             lista_cola.controls.append(
-                ft.Container(
-                    padding=16,
-                    content=ft.Text("No hay clips pendientes.", color=MUTED, size=12, italic=True),
+                _vacio_cola(
+                    "No hay clips pendientes",
+                    "Todos los clips de la cola ya están programados o publicados.",
                 )
             )
         page.update()
@@ -2007,18 +2083,20 @@ def construir_vista_publicador(ctx: dict) -> dict:
     def _contenido_ajustes_pub() -> ft.Control:
         return ft.Column(
             [
+                ft.Text("Programación y estilo de copy", size=12, weight=ft.FontWeight.BOLD, color=GOLD),
                 ft.Row([pub_intervalo, pub_plataformas], spacing=10),
                 ft.Row([pub_estilo, pub_visibilidad], spacing=10),
                 ft.Row([pub_cta], spacing=10),
                 ft.Row([pub_link], spacing=10),
                 ft.Row([pub_hashtags], spacing=10),
                 ft.Divider(height=1, color=BORDER),
+                ft.Text("Automatización", size=12, weight=ft.FontWeight.BOLD, color=GOLD),
                 pub_mover,
                 pub_auto_rellenar,
                 ft.Row([pub_puntaje_minimo_auto], spacing=10),
                 pub_auto_comentar_yt,
             ],
-            spacing=12,
+            spacing=11,
             tight=True,
             scroll=ft.ScrollMode.AUTO,
         )
@@ -2134,11 +2212,33 @@ def construir_vista_publicador(ctx: dict) -> dict:
     pub_inspector_vacio = ft.Container(
         expand=True,
         alignment=ft.Alignment.CENTER,
+        padding=24,
         visible=True,
         content=ft.Column(
             [
-                ft.Icon(ft.Icons.EDIT_NOTE, size=34, color=MUTED),
-                ft.Text("Elegí un clip de la cola para editar su copy y portada", size=13, color=MUTED),
+                ft.Container(
+                    width=54,
+                    height=54,
+                    border_radius=14,
+                    bgcolor=ft.Colors.with_opacity(0.12, GOLD),
+                    border=ft.Border.all(1, ft.Colors.with_opacity(0.32, GOLD)),
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Icon(ft.Icons.EDIT_NOTE, size=28, color=GOLD),
+                ),
+                ft.Text(
+                    "Elegí un clip de la cola para editar su copy y portada",
+                    size=14,
+                    weight=ft.FontWeight.BOLD,
+                    color=TEXT,
+                    text_align=ft.TextAlign.CENTER,
+                ),
+                ft.Text(
+                    "Ajustá el título de YouTube, descripción, caption de TikTok y vista previa 9:16 antes de publicar.",
+                    size=12,
+                    color=MUTED,
+                    text_align=ft.TextAlign.CENTER,
+                    width=420,
+                ),
             ],
             spacing=8,
             tight=True,
@@ -2153,7 +2253,21 @@ def construir_vista_publicador(ctx: dict) -> dict:
                     [
                         ft.Column(
                             [
-                                ft.Row([pub_titulo, pub_contador, pub_sin_guardar], spacing=8),
+                                ft.Row(
+                                    [
+                                        pub_titulo,
+                                        ft.Container(
+                                            bgcolor=SURFACE_ALT,
+                                            border=ft.Border.all(1, BORDER),
+                                            border_radius=6,
+                                            padding=ft.Padding.symmetric(horizontal=7, vertical=3),
+                                            content=pub_contador,
+                                        ),
+                                        pub_sin_guardar,
+                                    ],
+                                    spacing=8,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
                                 pub_texto_portada,
                                 pub_campeon,
                                 ft.Row([pub_descripcion, pub_caption], spacing=10, expand=True),
@@ -2163,25 +2277,36 @@ def construir_vista_publicador(ctx: dict) -> dict:
                             expand=6,
                             spacing=10,
                         ),
-                        ft.Column(
-                            [
-                                ft.Container(
-                                    padding=ft.Padding.only(top=2),
-                                    content=ft.Row([ft.Icon(ft.Icons.SMARTPHONE, size=16, color=GOLD),
-                                                    ft.Text("Portada 9:16", size=12.5, weight=ft.FontWeight.BOLD, color=TEXT)],
-                                                   spacing=6, tight=True),
-                                ),
-                                contenedor_preview_portada,
-                                btn_regen_portada,
-                            ],
-                            width=240,
-                            spacing=10,
-                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        ft.Container(
+                            width=244,
+                            bgcolor=SURFACE_ALT,
+                            border=ft.Border.all(1, BORDER),
+                            border_radius=14,
+                            padding=12,
+                            content=ft.Column(
+                                [
+                                    ft.Row(
+                                        [
+                                            ft.Icon(ft.Icons.SMARTPHONE, size=16, color=GOLD),
+                                            ft.Text("Portada 9:16", size=12.5, weight=ft.FontWeight.BOLD, color=TEXT),
+                                        ],
+                                        spacing=6,
+                                        tight=True,
+                                    ),
+                                    contenedor_preview_portada,
+                                    btn_regen_portada,
+                                ],
+                                spacing=10,
+                                tight=True,
+                                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
                         ),
                     ],
-                    spacing=10,
+                    spacing=12,
                     expand=True,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
                 ),
+                ft.Divider(height=1, color=BORDER),
                 ft.Row(
                     [
                         ft.Row(
@@ -2261,16 +2386,27 @@ def construir_vista_publicador(ctx: dict) -> dict:
         yt_ok, tt_ok, prog, hoy, proxima, proxima_clip = _estado_plataformas()
 
         def _card(nombre, icono, ok):
+            acento = GREEN if ok else MUTED
             return ft.Container(
                 bgcolor=SURFACE,
-                border=ft.Border.all(1, BORDER),
+                border=ft.Border.all(
+                    1,
+                    ft.Colors.with_opacity(0.35, GREEN) if ok else BORDER,
+                ),
                 border_radius=12,
                 padding=ft.Padding.symmetric(horizontal=12, vertical=8),
                 content=ft.Row(
                     [
-                        ft.Icon(icono, size=18, color=GOLD),
+                        ft.Container(
+                            width=28,
+                            height=28,
+                            border_radius=8,
+                            bgcolor=ft.Colors.with_opacity(0.14, acento),
+                            alignment=ft.Alignment.CENTER,
+                            content=ft.Icon(icono, size=16, color=acento),
+                        ),
                         ft.Text(nombre, size=12.5, weight=ft.FontWeight.BOLD, color=TEXT),
-                        badge_estado("Conectado" if ok else "Desconectado", GREEN if ok else MUTED,
+                        badge_estado("Conectado" if ok else "Desconectado", acento,
                                      ft.Icons.CHECK_CIRCLE if ok else ft.Icons.LINK_OFF),
                     ],
                     spacing=8,
@@ -2291,12 +2427,47 @@ def construir_vista_publicador(ctx: dict) -> dict:
             padding=ft.Padding.symmetric(horizontal=12, vertical=8),
             content=ft.Row(
                 [
-                    ft.Icon(ft.Icons.EVENT_AVAILABLE, size=18, color=GOLD),
-                    ft.Text(f"Programados: {prog}", size=12, color=TEXT),
-                    ft.Text(f"Subidos hoy: {hoy}", size=12, color=TEXT),
-                    ft.Text(f"Próxima salida: {prox_largo}", size=12, color=MUTED),
+                    ft.Container(
+                        width=28,
+                        height=28,
+                        border_radius=8,
+                        bgcolor=ft.Colors.with_opacity(0.14, GOLD),
+                        alignment=ft.Alignment.CENTER,
+                        content=ft.Icon(ft.Icons.EVENT_AVAILABLE, size=16, color=GOLD),
+                    ),
+                    ft.Row(
+                        [
+                            ft.Text("Programados:", size=11.5, color=MUTED),
+                            ft.Text(str(prog), size=12.5, weight=ft.FontWeight.BOLD, color=TEXT),
+                        ],
+                        spacing=4,
+                        tight=True,
+                    ),
+                    ft.Container(width=1, height=16, bgcolor=BORDER),
+                    ft.Row(
+                        [
+                            ft.Text("Subidos hoy:", size=11.5, color=MUTED),
+                            ft.Text(str(hoy), size=12.5, weight=ft.FontWeight.BOLD, color=GREEN if hoy > 0 else TEXT),
+                        ],
+                        spacing=4,
+                        tight=True,
+                    ),
+                    ft.Container(width=1, height=16, bgcolor=BORDER),
+                    ft.Row(
+                        [
+                            ft.Text("Próxima salida:", size=11.5, color=MUTED),
+                            ft.Text(
+                                prox_largo,
+                                size=12,
+                                weight=ft.FontWeight.W_600 if proxima else ft.FontWeight.NORMAL,
+                                color=GOLD if proxima else MUTED,
+                            ),
+                        ],
+                        spacing=4,
+                        tight=True,
+                    ),
                 ],
-                spacing=14,
+                spacing=10,
                 tight=True,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
@@ -2320,16 +2491,35 @@ def construir_vista_publicador(ctx: dict) -> dict:
     except Exception:
         pass
 
+    barra_acciones_pub = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+        content=ft.Row(
+            [
+                ft.Row(
+                    [btn_arrancar, btn_detener, pub_estado],
+                    spacing=10,
+                    wrap=True,
+                    run_spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    [btn_ajustes_pub, menu_mas_pub],
+                    spacing=2,
+                    tight=True,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
     vista_publicador = ft.Column(
         [
-            ft.Row(
-                [
-                    ft.Row([btn_arrancar, btn_detener, pub_estado], spacing=10, wrap=True, run_spacing=8),
-                    ft.Row([btn_ajustes_pub, menu_mas_pub], spacing=2, tight=True),
-                ],
-                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
+            barra_acciones_pub,
             pub_status_host,
             pub_progress_row,
             ft.Row([panel_cola_lista, panel_inspector], expand=True, spacing=10),
