@@ -11,14 +11,20 @@ flet_desktop_datas, flet_desktop_binaries, flet_desktop_hiddenimports = collect_
 
 a = Analysis(
     ['gui.py'],
-    pathex=[],
+    pathex=['.'],
     binaries=flet_desktop_binaries,
     datas=[
         (str(Path(flet_video.__file__).resolve().parent), 'flet_video'),
         ('assets/logos', 'assets/logos'),
         ('assets/logos', 'fuente/assets/logos'),
     ] + collect_data_files('faster_whisper') + flet_datas + flet_desktop_datas,
-    hiddenimports=['generador_copy', 'generador_portada', 'publicador', 'titulos_ia', 'ia_clientes', 'detector_jugadas', 'render_graficos', 'config_utils', 'transcripcion', 'lol_logger', 'radar_camara', 'subtitulos_ass'] + flet_desktop_hiddenimports,
+    hiddenimports=[
+        'generador_copy', 'generador_portada', 'publicador', 'titulos_ia', 'ia_clientes',
+        'detector_jugadas', 'render_graficos', 'config_utils', 'transcripcion', 'lol_logger',
+        'radar_camara', 'subtitulos_ass',
+        'ui', 'ui.tema', 'ui.procesar', 'ui.galeria', 'ui.publicador', 'ui.biblioteca',
+        'ui.estadisticas', 'ui.config',
+    ] + flet_desktop_hiddenimports,
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
