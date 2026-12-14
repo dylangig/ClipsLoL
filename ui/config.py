@@ -4,6 +4,7 @@ import base64
 import copy
 import io
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -30,6 +31,27 @@ from ui.tema import (
     tarjeta,
     titulo_seccion,
 )
+
+
+def parsear_max_clips_por_vod(raw, fallback: int = 20) -> tuple[int | None, str | None]:
+    """Valida y parsea el campo 'Máximo de clips por VOD'.
+
+    - Vacío o None -> usa ``fallback`` (por defecto 20).
+    - Entero negativo -> devuelve ``0`` (sin límite).
+    - Entero >= 0 -> devuelve ese entero.
+    - No entero (texto, decimal, bool) -> devuelve ``(None, mensaje_error)``.
+    """
+    if raw is None:
+        return int(fallback), None
+    if isinstance(raw, bool):
+        return None, "Máximo de clips por VOD debe ser un número entero (0 = sin límite)."
+    texto = str(raw).strip()
+    if texto == "":
+        return int(fallback), None
+    if not re.fullmatch(r"[+-]?\d+", texto):
+        return None, "Máximo de clips por VOD debe ser un número entero (0 = sin límite)."
+    val = int(texto)
+    return (0 if val < 0 else val), None
 
 
 def construir_vista_config(ctx: dict) -> dict:
@@ -124,10 +146,11 @@ def construir_vista_config(ctx: dict) -> dict:
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
     )
     max_clips_field = campo(
-        "Máximo de clips por VOD (0 = sin tope)",
+        "Máximo de clips por VOD",
         value=str(config.get("max_clips_por_vod", 20)),
         width=260,
     )
+    max_clips_ayuda = ft.Text("0 = sin límite", size=11, color=MUTED)
     campeon_manual_field = campo(
         "Campeón manual (opcional)",
         value=str(config.get("campeon_manual", "") or ""),
@@ -192,6 +215,19 @@ def construir_vista_config(ctx: dict) -> dict:
             pass
 
     def guardar_configuracion(e=None) -> None:
+        max_clips_val, max_clips_err = parsear_max_clips_por_vod(max_clips_field.value, fallback=20)
+        if max_clips_err is not None:
+            try:
+                estado_config.value = max_clips_err
+            except Exception:
+                pass
+            mostrar_toast(max_clips_err, tipo="error", page=page)
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+        max_clips_field.value = str(max_clips_val)
         config["proveedores"] = {k: (v.value or "").strip() for k, v in campos_proveedor.items()}
         config["score_minimo"] = round(float(score_slider.value), 1)
         config["quemar_gancho_video"] = bool(quemar_gancho_switch.value)
@@ -201,10 +237,7 @@ def construir_vista_config(ctx: dict) -> dict:
         config["separacion_minima"] = round(float(separacion_slider.value), 1)
         config["modo_analisis"] = modo_dropdown.value
         config["vision"] = bool(vision_switch.value)
-        try:
-            config["max_clips_por_vod"] = int(max_clips_field.value or 20)
-        except ValueError:
-            config["max_clips_por_vod"] = 20
+        config["max_clips_por_vod"] = max_clips_val
         config["campeon_manual"] = str(campeon_manual_field.value or "").strip()
         # Encuadre y overlay
         try:
@@ -411,7 +444,14 @@ def construir_vista_config(ctx: dict) -> dict:
         score_slider,
         separacion_label,
         separacion_slider,
-        ft.Row([modo_dropdown, max_clips_field], spacing=10),
+        ft.Row(
+            [
+                modo_dropdown,
+                ft.Column([max_clips_field, max_clips_ayuda], spacing=2),
+            ],
+            spacing=10,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        ),
         campeon_manual_field,
         vision_switch,
         ft.Row([quemar_gancho_switch, quemar_cta_switch], spacing=10),

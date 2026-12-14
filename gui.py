@@ -477,7 +477,6 @@ CONFIG_DEFECTO = {
     "pre_roll": 8.0,
     "post_roll": 5.0,
     "modo_margen_manual": True,
-    "top_n_clips": 5,
     "score_minimo": 6.5,
     "max_publicaciones_dia": 2,
     "quemar_gancho_video": True,
@@ -641,17 +640,21 @@ def cargar_config() -> dict:
         try:
             guardado = json.loads(_config_path().read_text(encoding="utf-8"))
             for clave, valor in guardado.items():
+                if clave == "top_n_clips":
+                    continue
                 if clave == "proveedores" and isinstance(valor, dict):
                     data["proveedores"].update(valor)
                 else:
                     data[clave] = valor
         except Exception:
             pass
+    data.pop("top_n_clips", None)
     return data
 
 
 def guardar_config(data: dict) -> None:
-    _config_path().write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    limpio = {k: v for k, v in data.items() if k != "top_n_clips"} if isinstance(data, dict) else data
+    _config_path().write_text(json.dumps(limpio, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def aplicar_perfil_retencion(config=None) -> None:
@@ -672,13 +675,13 @@ def aplicar_perfil_retencion(config=None) -> None:
             data = {}
     if not isinstance(data, dict):
         data = {}
-    # no tocar proveedores ni riot id
+    # no tocar proveedores ni riot id ni tope de clips
+    data.pop("top_n_clips", None)
     data["duracion_min"] = 15
     data["duracion_max"] = 27
     data["duracion_tope"] = 30
     data["pre_roll"] = 1.5
     data["post_roll"] = 1.0
-    data["top_n_clips"] = 5
     data["score_minimo"] = 6.5
     data["quemar_gancho_video"] = True
     data["quemar_cta_cierre"] = True
@@ -726,7 +729,7 @@ def escanear_clips() -> list[tuple[str, list[tuple[str, Path]]]]:
     if not _cd.exists():
         return grupos
     for nivel1 in _cd.iterdir():
-        if not nivel1.is_dir():
+        if not nivel1.is_dir() or nivel1.name.startswith("_"):
             continue
         # 1) Un clip suelto directo en Clips_Listos/<Clip>/video.mp4
         if (nivel1 / "video.mp4").exists():
@@ -735,7 +738,7 @@ def escanear_clips() -> list[tuple[str, list[tuple[str, Path]]]]:
         clips_directos: list[tuple[str, Path]] = []
         subpartidas: list[tuple[str, list[tuple[str, Path]]]] = []
         for sub in nivel1.iterdir():
-            if not sub.is_dir():
+            if not sub.is_dir() or sub.name.startswith("_"):
                 continue
             # 2) Nivel 2: Clips_Listos/<VOD_o_Partida>/<Clip>/video.mp4
             if (sub / "video.mp4").exists():
@@ -746,6 +749,9 @@ def escanear_clips() -> list[tuple[str, list[tuple[str, Path]]]]:
             for vp in sub.rglob("video.mp4"):
                 if vp.is_file():
                     carpeta_c = vp.parent
+                    rel_parts = carpeta_c.relative_to(sub).parts
+                    if any(part.startswith("_") for part in rel_parts):
+                        continue
                     rel_nombre = str(carpeta_c.relative_to(sub)).replace("\\", " / ")
                     clips_anidados.append((rel_nombre, carpeta_c))
             if clips_anidados:
@@ -2154,6 +2160,10 @@ def main(page: ft.Page) -> None:
 
     config = cargar_config()
     try:
+        (BASE_DIR / "cache" / ".pausa_motor.flag").unlink(missing_ok=True)
+    except OSError:
+        pass
+    try:
         if main_mod is not None:
             main_mod.imprimir_config_efectiva(config)
     except Exception:
@@ -2593,7 +2603,8 @@ def main(page: ft.Page) -> None:
             barra_estado_texto.value = f"Procesando · {texto}"
 
     def _aplicar_responsive_header(e=None) -> None:
-        ancho_w = page.width or 1300
+        raw_w = getattr(page, "width", None)
+        ancho_w = raw_w if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool) and raw_w > 0 else 1300
         compacto = ancho_w < 1200
         for idx_b, b in enumerate(botones_nav):
             txt_nav = NAV_ITEMS[idx_b][0]

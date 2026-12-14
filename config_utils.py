@@ -5,6 +5,7 @@ import shutil
 import sys
 import json
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -157,6 +158,45 @@ except Exception:
 METRICAS_CLIPS_PATH = Path(os.environ.get("METRICAS_CLIPS_PATH") or (LOGS_DIR / "metricas_clips.jsonl"))
 
 
+INICIO_PROCESO_TS = time.time()
+
+
+def ruta_flag_pausa(base_dir: Path | str | None = None) -> Path:
+    """Ruta del archivo-flag de pausa del motor (dentro de cache/, nunca en config.json)."""
+    base = Path(base_dir) if base_dir is not None else BASE_DIR
+    return base / "cache" / ".pausa_motor.flag"
+
+
+def esperar_si_pausado(
+    etiqueta: str = "",
+    flag_path: Path | None = None,
+    intervalo_s: float = 0.5,
+    inicio_proceso_ts: float | None = None,
+) -> bool:
+    """Si existe el archivo-flag de pausa (y no es más antiguo que el inicio del motor),
+    espera hasta que desaparezca. Devuelve True si pausó."""
+    fp = Path(flag_path) if flag_path is not None else ruta_flag_pausa()
+    if not fp.exists():
+        return False
+    ref_ts = INICIO_PROCESO_TS if inicio_proceso_ts is None else float(inicio_proceso_ts)
+    try:
+        if fp.stat().st_mtime < ref_ts:
+            return False
+    except OSError:
+        return False
+    ctx = f" ({etiqueta})" if etiqueta else ""
+    print(f"⏸️ Proceso pausado{ctx}. Esperando reanudación...", flush=True)
+    while fp.exists():
+        try:
+            if fp.stat().st_mtime < ref_ts:
+                break
+        except OSError:
+            break
+        time.sleep(max(0.05, float(intervalo_s)))
+    print(f"▶️ Proceso reanudado{ctx}.", flush=True)
+    return True
+
+
 def registrar_metricas_clip(evento, metricas_path=None):
     try:
         if metricas_path is not None:
@@ -282,7 +322,7 @@ DEFAULTS_CONFIG_NUEVOS = {
     "pre_roll_teamfight": 20.0,
     "post_roll_teamfight": 10.0,
     "modo_margen_manual": True,
-    "top_n_clips": 0,
+    "max_clips_por_vod": 0,
     "score_minimo": 6.2,
     "max_publicaciones_dia": 2,
     "quemar_gancho_video": True,
@@ -309,6 +349,40 @@ def merge_config_defaults(cfg):
     return out
 
 
+_AVISO_TOP_N_CLIPS_EMITIDO = False
+
+
+def limite_clips_efectivo(cfg: dict | None) -> int:
+    """Devuelve el tope efectivo de clips por VOD desde ``max_clips_por_vod`` (0 = sin límite).
+
+    ``top_n_clips`` queda deprecada y se ignora. Si ``cfg`` trae ``top_n_clips`` con un valor
+    distinto del límite efectivo, emite un aviso una sola vez por proceso.
+    """
+    global _AVISO_TOP_N_CLIPS_EMITIDO
+    if not isinstance(cfg, dict):
+        return 0
+    raw = cfg.get("max_clips_por_vod", 0)
+    if isinstance(raw, bool) or raw is None:
+        limite = 0
+    else:
+        try:
+            val = int(raw)
+            limite = val if val > 0 else 0
+        except (TypeError, ValueError):
+            limite = 0
+
+    if "top_n_clips" in cfg and cfg.get("top_n_clips") is not None:
+        raw_top = cfg.get("top_n_clips")
+        try:
+            top_val = None if isinstance(raw_top, bool) else int(raw_top)
+        except (TypeError, ValueError):
+            top_val = raw_top
+        if top_val != limite and not _AVISO_TOP_N_CLIPS_EMITIDO:
+            _AVISO_TOP_N_CLIPS_EMITIDO = True
+            print("[Aviso] top_n_clips está obsoleto y se ignora")
+    return limite
+
+
 def imprimir_config_efectiva(cfg=None, preset=None):
     """Imprime [Config efectiva] ... y avisos de config riesgosa."""
     if not isinstance(cfg, dict):
@@ -325,14 +399,14 @@ def imprimir_config_efectiva(cfg=None, preset=None):
     dur_max = cfg.get("duracion_max", 27)
     pre = cfg.get("pre_roll", 1.5)
     post = cfg.get("post_roll", 1.0)
-    top_n = cfg.get("top_n_clips", 5)
+    max_clips = limite_clips_efectivo(cfg)
     piso = cfg.get("score_minimo", 6.5)
     max_pub = cfg.get("max_publicaciones_dia", 2)
     preset = preset or cfg.get("layout_preset") or cfg.get("preset") or "Clásico LoL v2 (Gameplay 69%)"
     ab = cfg.get("ab_layout", "off")
     gancho = cfg.get("quemar_gancho_video", True)
     cta = cfg.get("quemar_cta_cierre", True)
-    print(f"[Config efectiva] duracion={dur_min}-{dur_max}s | pre_roll={pre}s | post_roll={post}s | top_n={top_n} (piso {piso}) | max_pub_dia={max_pub} | preset={preset} | ab_layout={ab} | gancho_video={gancho} | cta_cierre={cta}")
+    print(f"[Config efectiva] duracion={dur_min}-{dur_max}s | pre_roll={pre}s | post_roll={post}s | max_clips={max_clips} (piso {piso}) | max_pub_dia={max_pub} | preset={preset} | ab_layout={ab} | gancho_video={gancho} | cta_cierre={cta}")
     # avisos
     avisos = []
     if float(piso) > 7.5:
@@ -614,7 +688,7 @@ MARCA_AGUA = _resolver_marca_agua()
 MARCA_MARGEN_X = 24
 MARCA_MARGEN_Y = 20
 MARCA_SCALE = '270:-1'
-MAX_CLIPS_POR_VOD = 20
+MAX_CLIPS_POR_VOD = 0
 MODO_ANALISIS = 'candidatos'
 OUTPUT_H = 1920
 OUTPUT_W = 1080
@@ -639,7 +713,7 @@ VISION_DESPUES_S = 6.0
 VISION_EVENTOS = True
 VISION_FRAMES = 6
 VISION_LOTE = 4
-VISION_MAX_POR_VOD = 45
+VISION_MAX_POR_VOD = 80
 VISION_ORDEN = 'gemini,cloudflare,local,sambanova,groq,nvidia,mistral,openrouter'
 VISION_PESO = 0.4
 VISION_PROVIDERS: list[dict] = []
@@ -670,7 +744,7 @@ WHISPER_CPP_MODEL = WHISPER_CPP_DIR / os.environ.get('WHISPER_CPP_MODEL', 'ggml-
 WHISPER_CPP_MODEL_FALLBACK = WHISPER_CPP_DIR / os.environ.get('WHISPER_CPP_MODEL_FALLBACK', 'ggml-medium.bin')
 WHISPER_MODEL_SIZE = os.environ.get('WHISPER_MODEL_SIZE', 'small')
 WHISPER_LANGUAGE = os.environ.get('WHISPER_LANGUAGE', 'es')
-SCORE_MINIMO = float(os.environ.get('SCORE_MINIMO', '7'))
+SCORE_MINIMO = float(os.environ.get('SCORE_MINIMO', '6.2'))
 SEPARACION_MINIMA = float(os.environ.get('SEPARACION_MINIMA', '25'))
 HASHTAGS = '#leagueoflegends #lol #toplane #gaming #parati #fyp #outplay #lolclips'
 CAM_X = 2

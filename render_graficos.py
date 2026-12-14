@@ -742,7 +742,6 @@ DURACION_MAX = 38
 DURACION_TOPE = 45
 DURACION_TOPE_MANUAL = 45.0
 DURACION_TOPE_AUTO = 28.0
-TOP_N_CLIPS = 0
 
 
 def resolver_preset_ab(cfg=None, fecha=None, log=True):

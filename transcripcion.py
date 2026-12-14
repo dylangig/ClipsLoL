@@ -4,6 +4,7 @@ import re
 import json
 import shutil
 import subprocess
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from config_utils import (
     FFMPEG_PATH,
     SUBPROCESS_CREATIONFLAGS,
     _fmt_dur,
+    esperar_si_pausado,
     formato_tiempo,
     formato_tiempo_srt,
     obtener_duracion_video,
@@ -93,7 +95,60 @@ def _ajustar_inicio_a_frase(inicio: float, bloques: list[dict] | None, max_extra
 
 
 
-def _whispercpp_correr(wav_path: Path, salida_base: str, modelo: Path, prefijo: str = "") -> Path:
+_RE_WHISPER_LOAD_MS = re.compile(r"load\s+time\s*=\s*([\d.]+)\s*ms", re.IGNORECASE)
+
+
+def formatear_resumen_transcripcion(stats: dict) -> str:
+    """Construye el resumen legible de tiempos de la etapa de transcripción."""
+    audio_s = max(0.0, float((stats or {}).get("audio_s") or 0.0))
+    total_s = max(0.0, float((stats or {}).get("total_s") or 0.0))
+    extraccion_s = max(0.0, float((stats or {}).get("extraccion_s") or 0.0))
+    carga_s = max(0.0, float((stats or {}).get("carga_modelo_s") or 0.0))
+    inferencia_s = max(0.0, float((stats or {}).get("inferencia_s") or 0.0))
+    ventanas = max(0, int((stats or {}).get("ventanas") or 0))
+
+    audio_min = audio_s / 60.0
+    factor = (audio_s / total_s) if total_s > 0.0 else 0.0
+    if total_s > 0.0:
+        pct_ext = min(100.0, (extraccion_s / total_s) * 100.0)
+        pct_carga = min(100.0, (carga_s / total_s) * 100.0)
+        pct_inf = min(100.0, (inferencia_s / total_s) * 100.0)
+        pct_otros = max(0.0, 100.0 - pct_ext - pct_carga - pct_inf)
+    else:
+        pct_ext = pct_carga = pct_inf = pct_otros = 0.0
+
+    return (
+        f"⏱️ Resumen Whisper: {audio_min:.1f} min de audio en {_fmt_dur(total_s)} "
+        f"({factor:.1f}x, {ventanas} ventana(s)) | "
+        f"extracción {pct_ext:.1f}% / carga de modelo {pct_carga:.1f}% / "
+        f"inferencia {pct_inf:.1f}% / otros {pct_otros:.1f}%"
+    )
+
+
+def iterar_lineas_stream_bytes(stream, chunk_size: int = 256):
+    """Lee un stream binario separando por b'\\r' y b'\\n' sin perder líneas de progreso."""
+    if stream is None:
+        return
+    buf = bytearray()
+    while True:
+        chunk = stream.read(chunk_size)
+        if not chunk:
+            break
+        for b in chunk:
+            if b in (10, 13):  # '\n' o '\r'
+                if buf:
+                    yield buf.decode("utf-8", errors="replace")
+                    buf.clear()
+            else:
+                buf.append(b)
+    if buf:
+        yield buf.decode("utf-8", errors="replace")
+
+
+def _whispercpp_correr(wav_path: Path, salida_base: str, modelo: Path, prefijo: str = "",
+                       timings_out: dict | None = None,
+                       ventana_idx: int | None = None,
+                       ventana_total: int | None = None) -> Path:
     """Ejecuta whisper-cli sobre un wav y devuelve el .srt generado (salida_base + '.srt').
     Intenta usar --prompt con vocabulario LoL/rioplatense; si el binario no lo soporta, reintenta sin él."""
     srt_generado = Path(salida_base + ".srt")
@@ -117,20 +172,26 @@ def _whispercpp_correr(wav_path: Path, salida_base: str, modelo: Path, prefijo: 
             cmd,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            bufsize=1,
+            bufsize=0,
             creationflags=SUBPROCESS_CREATIONFLAGS,
         )
         ultimas: list[str] = []
-        for linea in proc.stdout:
-            linea = linea.rstrip()
+        ultimo_pct = -1
+        for linea in iterar_lineas_stream_bytes(proc.stdout):
+            linea = linea.strip()
             if not linea:
                 continue
             m = re.search(r"progress\D{0,8}(\d{1,3})", linea, re.IGNORECASE)
             if m:
-                print(f"   ⏳ Transcripción{prefijo}: {m.group(1):>3}%   ", end="\r")
+                pct = max(0, min(100, int(m.group(1))))
+                if pct != ultimo_pct:
+                    ultimo_pct = pct
+                    v_i = ventana_idx if ventana_idx is not None else 1
+                    v_t = ventana_total if ventana_total is not None else 1
+                    print(
+                        f"@@PROGRESS etapa=whisper ventana={v_i}/{v_t} pct={pct}",
+                        flush=True,
+                    )
                 continue
             ultimas.append(linea)
             if len(ultimas) > 15:
@@ -138,6 +199,7 @@ def _whispercpp_correr(wav_path: Path, salida_base: str, modelo: Path, prefijo: 
         proc.wait()
         return proc.returncode, ultimas
 
+    t0_run = time.perf_counter()
     rc, lineas = _correr(True)
     if rc != 0:
         detalle = " | ".join(lineas[-5:]) or "sin detalle"
@@ -148,10 +210,24 @@ def _whispercpp_correr(wav_path: Path, salida_base: str, modelo: Path, prefijo: 
                 srt_generado.unlink(missing_ok=True)
             except OSError:
                 pass
+            t0_run = time.perf_counter()
             rc, lineas = _correr(False)
         if rc != 0:
             detalle = " | ".join(lineas[-5:]) or "sin detalle"
             raise RuntimeError(f"whisper-cli terminó con código {rc}: {detalle}")
+    dt_run = max(0.0, time.perf_counter() - t0_run)
+    if isinstance(timings_out, dict):
+        load_s = 0.0
+        for _ln in lineas:
+            _ml = _RE_WHISPER_LOAD_MS.search(_ln)
+            if _ml:
+                try:
+                    load_s = max(0.0, float(_ml.group(1)) / 1000.0)
+                except ValueError:
+                    load_s = 0.0
+        load_s = min(load_s, dt_run)
+        timings_out["carga_modelo_s"] = load_s
+        timings_out["inferencia_s"] = max(0.0, dt_run - load_s)
     if not srt_generado.exists():
         raise RuntimeError("whisper-cli no generó el archivo .srt esperado.")
     return srt_generado
@@ -191,22 +267,41 @@ def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | Non
     except (subprocess.SubprocessError, OSError, ValueError):
         duracion = 0.0
 
+    print("@@PROGRESS etapa=whisper estado=inicio", flush=True)
     print(f"🎙️ Transcribiendo audio con whisper.cpp (GPU Vulkan, modelo {modelo.name})...")
+    t_total_0 = time.perf_counter()
+    extraccion_s = 0.0
+    carga_modelo_s = 0.0
+    inferencia_s = 0.0
 
     # ---- VOD corto o partes desactivadas: una sola pasada
     if WHISPER_PARTE_S <= 0 or duracion <= WHISPER_PARTE_S * 1.2:
         wav_path = video_path.with_suffix(".whisper_tmp.wav")
         try:
+            t_ext0 = time.perf_counter()
             subprocess.run(
                 [str(FFMPEG_PATH or "ffmpeg"), "-y", "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000",
                  "-c:a", "pcm_s16le", "-loglevel", "error", str(wav_path)],
                 check=True,
                 creationflags=SUBPROCESS_CREATIONFLAGS,
             )
-            _whispercpp_correr(wav_path, str(srt_path.with_suffix("")), modelo)
+            extraccion_s += time.perf_counter() - t_ext0
+            t_cpp: dict = {}
+            _whispercpp_correr(wav_path, str(srt_path.with_suffix("")), modelo, timings_out=t_cpp, ventana_idx=1, ventana_total=1)
+            carga_modelo_s += float(t_cpp.get("carga_modelo_s", 0.0))
+            inferencia_s += float(t_cpp.get("inferencia_s", 0.0))
             if not srt_path.exists():
                 raise RuntimeError("whisper-cli no generó el archivo .srt esperado.")
-            print(f"\n✅ Transcripción completada (whisper.cpp): {srt_path.name}")
+            print(f"✅ Transcripción completada (whisper.cpp): {srt_path.name}")
+            print(formatear_resumen_transcripcion({
+                "audio_s": duracion,
+                "total_s": time.perf_counter() - t_total_0,
+                "extraccion_s": extraccion_s,
+                "carga_modelo_s": carga_modelo_s,
+                "inferencia_s": inferencia_s,
+                "ventanas": 1,
+            }))
+            print("@@PROGRESS etapa=whisper estado=fin", flush=True)
             return srt_path
         finally:
             if wav_path.exists():
@@ -220,6 +315,8 @@ def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | Non
     carpeta.mkdir(exist_ok=True)
     n_partes = int(-(-duracion // WHISPER_PARTE_S))
     partes_ok: list[tuple[Path, float]] = []
+    audio_proc_s = 0.0
+    ventanas_proc = 0
     for i in range(n_partes):
         inicio = i * WHISPER_PARTE_S
         dur = min(WHISPER_PARTE_S, duracion - inicio)
@@ -228,31 +325,48 @@ def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | Non
         etiqueta = f" [parte {i + 1}/{n_partes}]"
         if srt_parte.exists():
             print(f"⚡ Parte {i + 1}/{n_partes} ya transcrita. Reutilizando.")
+            print(f"@@PROGRESS etapa=whisper ventana={i + 1}/{n_partes} pct=100", flush=True)
             partes_ok.append((srt_parte, float(inicio)))
             continue
         wav = Path(base + ".wav")
         try:
+            t_ext0 = time.perf_counter()
             subprocess.run(
                 [str(FFMPEG_PATH or "ffmpeg"), "-y", "-ss", f"{inicio:.3f}", "-t", f"{dur:.3f}", "-i", str(video_path), "-vn",
                  "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-loglevel", "error", str(wav)],
                 check=True,
                 creationflags=SUBPROCESS_CREATIONFLAGS,
             )
-            _whispercpp_correr(wav, base, modelo, prefijo=etiqueta)
+            extraccion_s += time.perf_counter() - t_ext0
+            t_cpp = {}
+            _whispercpp_correr(wav, base, modelo, prefijo=etiqueta, timings_out=t_cpp, ventana_idx=i + 1, ventana_total=n_partes)
+            carga_modelo_s += float(t_cpp.get("carga_modelo_s", 0.0))
+            inferencia_s += float(t_cpp.get("inferencia_s", 0.0))
+            audio_proc_s += max(0.0, float(dur))
+            ventanas_proc += 1
         finally:
             if wav.exists():
                 try:
                     wav.unlink()
                 except OSError:
                     pass
-        print(f"   ✅ Parte {i + 1}/{n_partes} lista.            ")
+        print(f"   ✅ Parte {i + 1}/{n_partes} lista.")
         partes_ok.append((srt_parte, float(inicio)))
 
     total = _fusionar_srt_partes(partes_ok, srt_path)
     if not srt_path.exists():
         raise RuntimeError("No se pudo generar el .srt final a partir de las partes.")
     shutil.rmtree(carpeta, ignore_errors=True)
-    print(f"\n✅ Transcripción completada (whisper.cpp, {n_partes} partes, {total} bloques): {srt_path.name}")
+    print(f"✅ Transcripción completada (whisper.cpp, {n_partes} partes, {total} bloques): {srt_path.name}")
+    print(formatear_resumen_transcripcion({
+        "audio_s": audio_proc_s,
+        "total_s": time.perf_counter() - t_total_0,
+        "extraccion_s": extraccion_s,
+        "carga_modelo_s": carga_modelo_s,
+        "inferencia_s": inferencia_s,
+        "ventanas": ventanas_proc,
+    }))
+    print("@@PROGRESS etapa=whisper estado=fin", flush=True)
     return srt_path
 
 
@@ -301,10 +415,17 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path) -> Path | None:
     if not usar_vad:
         print("⚠️ No se encontró silero_vad_v6.onnx; desactivando vad_filter para evitar fallo ONNX.")
 
+    print("@@PROGRESS etapa=whisper estado=inicio", flush=True)
     print(f"🎙️ Transcribiendo audio con faster-whisper '{WHISPER_MODEL_SIZE}' (CPU, esto puede tardar bastante)...")
+    t_total_0 = time.perf_counter()
+    extraccion_s = 0.0
+    t_carga0 = time.perf_counter()
     model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
+    carga_modelo_s = time.perf_counter() - t_carga0
+    inferencia_s = 0.0
     wav_fallback: Path | None = None
     try:
+        t_inf0 = time.perf_counter()
         try:
             segments, info = model.transcribe(
                 str(video_path), beam_size=5, language=WHISPER_LANGUAGE,
@@ -313,14 +434,17 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path) -> Path | None:
         except (IndexError, ValueError, RuntimeError) as exc_dec:
             # Fallback ante contenedores raros o sin pista compatible con PyAV (ej. 'tuple index out of range').
             wav_fallback = video_path.with_suffix(".fw_tmp.wav")
+            t_ext0 = time.perf_counter()
             res_wav = subprocess.run(
                 [str(FFMPEG_PATH or "ffmpeg"), "-y", "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000",
                  "-c:a", "pcm_s16le", "-loglevel", "error", str(wav_fallback)],
                 capture_output=True,
                 creationflags=SUBPROCESS_CREATIONFLAGS,
             )
+            extraccion_s += time.perf_counter() - t_ext0
             if res_wav.returncode != 0 or not wav_fallback.exists() or wav_fallback.stat().st_size < 100:
                 raise RuntimeError(f"El video no tiene pista de audio válida ({exc_dec})") from exc_dec
+            t_inf0 = time.perf_counter()
             segments, info = model.transcribe(
                 str(wav_fallback), beam_size=5, language=WHISPER_LANGUAGE,
                 vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT,
@@ -334,8 +458,10 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path) -> Path | None:
                     f"{formato_tiempo_srt(segment.start)} --> {formato_tiempo_srt(segment.end)}\n"
                     f"{segment.text.strip()}\n\n"
                 )
-                if i % 10 == 0:
-                    print(f"   ⏳ {formato_tiempo(segment.start)} / {formato_tiempo(duracion_total)}   ", end="\r")
+                if i % 10 == 0 and duracion_total > 0:
+                    pct_fw = max(0, min(100, int(round(segment.start / duracion_total * 100))))
+                    print(f"@@PROGRESS etapa=whisper ventana=1/1 pct={pct_fw}", flush=True)
+        inferencia_s += time.perf_counter() - t_inf0
     finally:
         if wav_fallback is not None and wav_fallback.exists():
             try:
@@ -345,7 +471,16 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path) -> Path | None:
 
     if not srt_path.exists() or srt_path.stat().st_size == 0:
         raise RuntimeError("faster-whisper no generó un .srt válido.")
-    print(f"\n✅ Transcripción completada (faster-whisper): {srt_path.name}")
+    print(f"✅ Transcripción completada (faster-whisper): {srt_path.name}")
+    print(formatear_resumen_transcripcion({
+        "audio_s": duracion_total,
+        "total_s": time.perf_counter() - t_total_0,
+        "extraccion_s": extraccion_s,
+        "carga_modelo_s": carga_modelo_s,
+        "inferencia_s": inferencia_s,
+        "ventanas": 1,
+    }))
+    print("@@PROGRESS etapa=whisper estado=fin", flush=True)
     return srt_path
 
 
@@ -471,12 +606,48 @@ def leer_srt_texto(srt_path: Path) -> str:
     return texto_limpio
 
 
+def limpiar_temporales_ventanas(carpeta: Path) -> int:
+    """Elimina archivos .tmp huérfanos y .srt vacíos (0 bytes) de una carpeta .ventanas."""
+    carpeta = Path(carpeta)
+    if not carpeta.is_dir():
+        return 0
+    eliminados = 0
+    for p in list(carpeta.iterdir()):
+        try:
+            if not p.is_file():
+                continue
+            nombre_l = p.name.lower()
+            if nombre_l.endswith(".tmp") or nombre_l.endswith(".tmp.srt"):
+                p.unlink(missing_ok=True)
+                eliminados += 1
+            elif nombre_l.endswith(".srt") and p.stat().st_size == 0:
+                p.unlink(missing_ok=True)
+                eliminados += 1
+        except OSError:
+            continue
+    return eliminados
+
+
+def _srt_ventana_valido(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size > 0
+    except OSError:
+        return False
+
+
 def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]]) -> Path | None:
     """Transcribe SOLO las ventanas de los clips (no las 8 horas) y devuelve un .srt 'ralo' con tiempos del VOD.
     Usa whisper.cpp si está disponible y cae automáticamente a faster-whisper ('small' en CPU) si no lo está.
     Se guarda en <vod>.ventanas/ventanas.srt para que no se confunda con una transcripción completa."""
     if not ventanas:
         return None
+
+    t_total_0 = time.perf_counter()
+    extraccion_s = 0.0
+    carga_modelo_s = 0.0
+    inferencia_s = 0.0
+    audio_proc_s = 0.0
+    ventanas_proc = 0
 
     modelo_cpp = WHISPER_CPP_MODEL if WHISPER_CPP_MODEL.exists() else WHISPER_CPP_MODEL_FALLBACK
     usar_cpp = bool(WHISPER_CPP_CLI.exists() and modelo_cpp.exists())
@@ -505,58 +676,116 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]]) 
             usar_vad = _vad_disponible()
             if not usar_vad:
                 print("⚠️ No se encontró silero_vad_v6.onnx; desactivando vad_filter en ventanas.")
+            t_carga0 = time.perf_counter()
             fw_model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
+            carga_modelo_s += time.perf_counter() - t_carga0
         except Exception as e:
             print(f"ℹ️ whisper.cpp y faster-whisper no están disponibles ({e}): los clips saldrán sin diálogo para los títulos.")
             return None
 
     carpeta = video_path.with_suffix(".ventanas")
     carpeta.mkdir(exist_ok=True)
+    limpiar_temporales_ventanas(carpeta)
     partes: list[tuple[Path, float]] = []
+    total_v = len(ventanas)
     total_s = sum(max(0.0, f - i) for i, f in ventanas)
     etiqueta_backend = f"whisper.cpp ({modelo_cpp.name})" if usar_cpp else f"faster-whisper '{WHISPER_MODEL_SIZE}' (CPU)"
-    print(f"🎙️ Transcribiendo solo {len(ventanas)} ventana(s) de clip ({_fmt_dur(total_s)} de audio) "
+    print("@@PROGRESS etapa=whisper estado=inicio", flush=True)
+    print(f"🎙️ Transcribiendo solo {total_v} ventana(s) de clip ({_fmt_dur(total_s)} de audio) "
           f"con {etiqueta_backend}...")
-    for n, (ini, fin) in enumerate(ventanas, start=1):
-        base = str(carpeta / f"v_{int(ini):06d}_{int(fin):06d}")
-        srt_v = Path(base + ".srt")
-        if not srt_v.exists():
-            wav = Path(base + ".wav")
-            try:
-                subprocess.run(
-                    [str(FFMPEG_PATH or "ffmpeg"), "-y", "-ss", f"{ini:.3f}", "-t", f"{max(1.0, fin - ini):.3f}", "-i", str(video_path),
-                     "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-loglevel", "error", str(wav)],
-                    check=True,
-                    creationflags=SUBPROCESS_CREATIONFLAGS,
-                )
-                if usar_cpp:
-                    _whispercpp_correr(wav, base, modelo_cpp, prefijo=f" [ventana {n}/{len(ventanas)}]")
-                else:
-                    print(f"   ⏳ Transcripción [ventana {n}/{len(ventanas)}]...", end="\r")
-                    segments, _info = fw_model.transcribe(
-                        str(wav), beam_size=5, language=WHISPER_LANGUAGE,
-                        vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT,
-                    )
-                    bloques_v = []
-                    for idx_s, seg in enumerate(segments, start=1):
-                        texto_s = (seg.text or "").strip()
-                        if texto_s:
-                            bloques_v.append(
-                                f"{idx_s}\n{formato_tiempo_srt(seg.start)} --> {formato_tiempo_srt(seg.end)}\n{texto_s}"
-                            )
-                    srt_v.write_text("\n\n".join(bloques_v) + ("\n" if bloques_v else ""), encoding="utf-8")
-            except Exception as e:
-                print(f"\n⚠️ No se pudo transcribir la ventana {n}/{len(ventanas)} ({e}).")
-                continue
-            finally:
-                if wav.exists():
+    ventanas_cacheadas = 0
+    ventanas_fallidas = 0
+    try:
+        for n, (ini, fin) in enumerate(ventanas, start=1):
+            esperar_si_pausado(f"Whisper ventana {n}/{total_v}")
+            base = str(carpeta / f"v_{int(ini):06d}_{int(fin):06d}")
+            srt_v = Path(base + ".srt")
+            if not _srt_ventana_valido(srt_v):
+                if srt_v.exists():
                     try:
-                        wav.unlink()
+                        srt_v.unlink()
                     except OSError:
                         pass
-        if srt_v.exists():
-            partes.append((srt_v, float(ini)))
-    print()
+                wav = Path(base + ".wav")
+                base_tmp = base + ".tmp"
+                srt_tmp = Path(base_tmp + ".srt")
+                dur_v = max(1.0, float(fin) - float(ini))
+                print(f"@@PROGRESS etapa=whisper ventana={n}/{total_v} pct=0", flush=True)
+                try:
+                    t_ext0 = time.perf_counter()
+                    subprocess.run(
+                        [str(FFMPEG_PATH or "ffmpeg"), "-y", "-ss", f"{ini:.3f}", "-t", f"{dur_v:.3f}", "-i", str(video_path),
+                         "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", "-loglevel", "error", str(wav)],
+                        check=True,
+                        creationflags=SUBPROCESS_CREATIONFLAGS,
+                    )
+                    extraccion_s += time.perf_counter() - t_ext0
+                    if usar_cpp:
+                        t_cpp: dict = {}
+                        _whispercpp_correr(
+                            wav, base_tmp, modelo_cpp,
+                            prefijo=f" [ventana {n}/{total_v}]",
+                            timings_out=t_cpp,
+                            ventana_idx=n,
+                            ventana_total=total_v,
+                        )
+                        carga_modelo_s += float(t_cpp.get("carga_modelo_s", 0.0))
+                        inferencia_s += float(t_cpp.get("inferencia_s", 0.0))
+                        if not _srt_ventana_valido(srt_tmp):
+                            srt_tmp.write_text("\n", encoding="utf-8")
+                        os.replace(srt_tmp, srt_v)
+                    else:
+                        t_inf0 = time.perf_counter()
+                        segments, _info = fw_model.transcribe(
+                            str(wav), beam_size=5, language=WHISPER_LANGUAGE,
+                            vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT,
+                        )
+                        bloques_v = []
+                        for idx_s, seg in enumerate(segments, start=1):
+                            texto_s = (seg.text or "").strip()
+                            if texto_s:
+                                bloques_v.append(
+                                    f"{idx_s}\n{formato_tiempo_srt(seg.start)} --> {formato_tiempo_srt(seg.end)}\n{texto_s}"
+                                )
+                        inferencia_s += time.perf_counter() - t_inf0
+                        contenido_srt = "\n\n".join(bloques_v) + "\n"
+                        srt_tmp.write_text(contenido_srt, encoding="utf-8")
+                        os.replace(srt_tmp, srt_v)
+                    audio_proc_s += dur_v
+                    ventanas_proc += 1
+                    print(f"@@PROGRESS etapa=whisper ventana={n}/{total_v} pct=100", flush=True)
+                except Exception as e:
+                    ventanas_fallidas += 1
+                    print(f"⚠️ No se pudo transcribir la ventana {n}/{total_v} ({e}).")
+                    continue
+                finally:
+                    for _tmp_f in (wav, srt_tmp):
+                        if _tmp_f.exists():
+                            try:
+                                _tmp_f.unlink()
+                            except OSError:
+                                pass
+            else:
+                ventanas_cacheadas += 1
+                print(f"@@PROGRESS etapa=whisper ventana={n}/{total_v} pct=100", flush=True)
+            if _srt_ventana_valido(srt_v):
+                partes.append((srt_v, float(ini)))
+            if n % 10 == 0 and n < total_v:
+                print(f"🎙️ Whisper: {n}/{total_v} ventanas procesadas...")
+        print(
+            f"✅ Whisper completado: {len(partes)}/{total_v} ventanas listas "
+            f"(nuevas={ventanas_proc}, cacheadas={ventanas_cacheadas}, fallidas={ventanas_fallidas})."
+        )
+        print(formatear_resumen_transcripcion({
+            "audio_s": audio_proc_s,
+            "total_s": time.perf_counter() - t_total_0,
+            "extraccion_s": extraccion_s,
+            "carga_modelo_s": carga_modelo_s,
+            "inferencia_s": inferencia_s,
+            "ventanas": ventanas_proc,
+        }))
+    finally:
+        print("@@PROGRESS etapa=whisper estado=fin", flush=True)
     if not partes:
         return None
     destino = carpeta / "ventanas.srt"

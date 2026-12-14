@@ -37,6 +37,7 @@ EXCLUDED_NAMES = {
     ".env",
     "uso_ia.json",
     "marca_agua.png",
+    ".pausa_motor.flag",
 }
 
 EXCLUDED_SUFFIXES = {
@@ -121,7 +122,6 @@ PLANTILLA_CONFIG: dict[str, Any] = {
     "duracion_tope": 30,
     "pre_roll": 1.5,
     "post_roll": 1.0,
-    "top_n_clips": 5,
     "max_publicaciones_dia": 2,
     "quemar_gancho_video": True,
     "quemar_cta_cierre": True,
@@ -268,7 +268,7 @@ def _sanitizar_config(app_dir: Path) -> dict[str, Any]:
     sanitized["duracion_tope"] = 30
     sanitized["pre_roll"] = 1.5
     sanitized["post_roll"] = 1.0
-    sanitized["top_n_clips"] = 5
+    sanitized.pop("top_n_clips", None)
     sanitized["score_minimo"] = 6.5
     sanitized["max_publicaciones_dia"] = 2
     sanitized["quemar_gancho_video"] = True
@@ -359,8 +359,11 @@ def main() -> None:
     resultado = construir_paquete_tester(app_dir, salida)
     vad_asset = "ClipsLoL/_internal/faster_whisper/assets/silero_vad_v6.onnx"
     with zipfile.ZipFile(resultado, "r") as zf:
-        if vad_asset not in zf.namelist():
+        nombres = zf.namelist()
+        if vad_asset not in nombres:
             raise RuntimeError(f"Falta el asset requerido en el paquete tester: {vad_asset}")
+        if not any(n.startswith("ClipsLoL/_internal/psutil/") for n in nombres):
+            print("⚠️ Aviso: psutil no se encontró en ClipsLoL/_internal/psutil/ (recompilá ClipsLoL.spec con psutil instalado).")
     print(f"Paquete creado: {resultado}")
 
 

@@ -709,6 +709,8 @@ def _extraer_eventos_cliente(partida: dict, vod_start: float, duracion_total: fl
                 pass
 
     resultado: list[dict] = []
+    asistencias_candidatas: list[dict] = []
+    participaciones_yo: list[float] = []
     for item in partida["eventos"]:
         ev = item["ev"]
         tipo = ev.get("EventName")
@@ -731,6 +733,7 @@ def _extraer_eventos_cliente(partida: dict, vod_start: float, duracion_total: fl
                 campeon_por_jugador.get(_nombre_base(a)) or str(a)
                 for a in assisters_raw if str(a or "").strip()
             ]
+            participaciones_yo.append(vod_sec)
             resultado.append({
                 **base,
                 "etiqueta": "Solokill" if es_solo else "Kill",
@@ -741,6 +744,28 @@ def _extraer_eventos_cliente(partida: dict, vod_start: float, duracion_total: fl
                 "asistentes": len(assisters_raw),
                 "asistentes_lista": asistentes_champs,
             })
+        elif tipo == "ChampionKill" and aliases_yo:
+            assisters_raw = ev.get("Assisters") or []
+            assisters_nb = {_nombre_base(a) for a in assisters_raw if str(a or "").strip()}
+            if aliases_yo & assisters_nb:
+                victima_raw = str(ev.get("VictimName") or "").strip()
+                victima_nb = _nombre_base(victima_raw)
+                victima_champ = campeon_por_jugador.get(victima_nb) or victima_raw
+                asistentes_champs = [
+                    campeon_por_jugador.get(_nombre_base(a)) or str(a)
+                    for a in assisters_raw if str(a or "").strip()
+                ]
+                participaciones_yo.append(vod_sec)
+                asistencias_candidatas.append({
+                    **base,
+                    "etiqueta": "Teamfight (Asistencia)",
+                    "prioridad": 1,
+                    "score": 7.2,
+                    "victima": victima_raw,
+                    "victima_campeon": victima_champ,
+                    "asistentes": len(assisters_raw),
+                    "asistentes_lista": asistentes_champs,
+                })
         elif tipo == "Multikill" and aliases_yo and asesino in aliases_yo:
             try:
                 racha = int(ev.get("KillStreak") or 0)
@@ -769,6 +794,11 @@ def _extraer_eventos_cliente(partida: dict, vod_start: float, duracion_total: fl
                 resultado.append({**base, "etiqueta": nombre, "prioridad": 2, "score": score,
                                   "stolen": False,
                                   "asistentes": len(ev.get("Assisters") or [])})
+
+    for cand in asistencias_candidatas:
+        cercanas = sum(1 for t in participaciones_yo if abs(t - cand["vod_sec"]) <= AGRUPAR_VENTANA)
+        if cercanas >= 2:
+            resultado.append(cand)
     return resultado
 
 
@@ -829,18 +859,30 @@ def _fijar_metadatos_logger(cortes: list[dict], origen: list[dict]) -> list[dict
     return cortes
 
 
+ULTIMOS_TIEMPOS_CLIENTE: dict[str, float] = {
+    "Whisper": 0.0,
+    "Eventos": 0.0,
+    "Visión": 0.0,
+    "Cortes": 0.0,
+}
+
+
 def obtener_cortes_cliente(video_path: Path, duracion_total: float,
                            srt_path: Path | None = None) -> tuple[list | None, Path | None]:
     """Jugadas exactas a partir de los registros de lol_logger.py (sin API key). Devuelve (cortes, srt).
     cortes=None -> no hay registros para este VOD (se usan los otros métodos)."""
+    ULTIMOS_TIEMPOS_CLIENTE.update({"Whisper": 0.0, "Eventos": 0.0, "Visión": 0.0, "Cortes": 0.0})
+    t_ev0 = time.perf_counter()
     carpeta_eventos = Path(EVENTOS_LOL_DIR)
     if not USAR_CLIENTE_LOL or not carpeta_eventos.exists():
         return None, srt_path
 
+    print("@@PROGRESS etapa=eventos estado=inicio", flush=True)
     vod_start, fuente_hora = _obtener_inicio_vod_epoch(video_path, duracion_total)
     partidas = _cargar_partidas_cliente(vod_start, vod_start + duracion_total)
     if not partidas:
         print("ℹ️ No hay registros del cliente de LoL (lol_logger.py) para este VOD.")
+        print("@@PROGRESS etapa=eventos estado=fin", flush=True)
         return None, srt_path
     inicio_fmt = datetime.fromtimestamp(vod_start).strftime("%Y-%m-%d %H:%M:%S")
     print(f"🎮 Registros del cliente de LoL: {len(partidas)} partida(s) dentro del VOD "
@@ -884,6 +926,7 @@ def obtener_cortes_cliente(video_path: Path, duracion_total: float,
             print(f"⚠️ Diagnóstico: hay {total_kills_archivo} kill(s) en el .jsonl, pero todas quedaron fuera de la ventana del VOD (desfasaje de hora/nombre de archivo OBS).")
         elif kills_en_ventana > 0:
             print(f"⚠️ Diagnóstico: hubo {kills_en_ventana} kill(s) dentro del VOD (asesinos: {', '.join(asesinos_muestra)}), pero ninguna coincidió con tu usuario ({', '.join(sorted(aliases_buscados))}).")
+        print("@@PROGRESS etapa=eventos estado=fin", flush=True)
         return [], srt_path
 
     # Se agrupa por archivo .jsonl (= una partida) para que cada corte conserve su game_id.
@@ -908,6 +951,8 @@ def obtener_cortes_cliente(video_path: Path, duracion_total: float,
     _normalizar = _helper_modular("normalizar_cortes")
     cortes = _normalizar(crudos) if _normalizar is not None else [dict(c) for c in crudos]
     cortes = _fijar_metadatos_logger(cortes, crudos)
+    ULTIMOS_TIEMPOS_CLIENTE["Eventos"] = time.perf_counter() - t_ev0
+    print("@@PROGRESS etapa=eventos estado=fin", flush=True)
     if not cortes:
         return [], srt_path
     print(f"✂️ {len(cortes)} jugada(s) agrupada(s) (una pelea = un clip).")
@@ -918,9 +963,11 @@ def obtener_cortes_cliente(video_path: Path, duracion_total: float,
     if srt_path is None and TRANSCRIBIR_VENTANAS and _transcribir is not None:
         # La transcripción cubre la misma ventana que ve la visión: así el corte puede usar el diálogo
         # completo (qué dijo el streamer mientras se armaba la jugada) y no solo la reacción.
+        t_wh0 = time.perf_counter()
         ventanas = [(max(0.0, c["inicio"] - CORTE_VISION_ANTES_S),
                      min(duracion_total, c["fin"] + CORTE_VISION_DESPUES_S)) for c in cortes]
         srt_path = _transcribir(video_path, ventanas)
+        ULTIMOS_TIEMPOS_CLIENTE["Whisper"] += time.perf_counter() - t_wh0
 
     _parsear = _helper_modular("_parsear_srt")
     bloques = None
@@ -931,13 +978,17 @@ def obtener_cortes_cliente(video_path: Path, duracion_total: float,
             bloques = None
 
     # Motor unificado V3 (Vision-First): 1 llamada por jugada candidata (recorte inicio/fin + score real + gancho natural).
+    t_vis0 = time.perf_counter()
+    print("@@PROGRESS etapa=vision estado=inicio", flush=True)
     try:
         cfg_actual = _cargar_config_seguro()
     except Exception:
         cfg_actual = {}
     if VISION_ACTIVADA:
-        limite_vis = int(globals().get("VISION_MAX_POR_VOD", 45) or 45)
-        for idx_c, c in enumerate(cortes[:limite_vis]):
+        limite_vis = int(globals().get("VISION_MAX_POR_VOD", 80) or 80)
+        cortes_vis = cortes[:limite_vis]
+        for idx_c, c in enumerate(cortes_vis):
+            esperar_si_pausado(f"Visión jugada {idx_c + 1}/{len(cortes_vis)}")
             dialogo_c = ""
             if bloques:
                 v_i = max(0.0, float(c.get("inicio", 0.0)) - 6.0)
@@ -963,14 +1014,234 @@ def obtener_cortes_cliente(video_path: Path, duracion_total: float,
     if _vision is not None:
         cortes = _vision(video_path, cortes, duracion_total, bloques, notas_eventos)
         cortes = _fijar_metadatos_logger(cortes, cortes)
+    ULTIMOS_TIEMPOS_CLIENTE["Visión"] += time.perf_counter() - t_vis0
+    print("@@PROGRESS etapa=vision estado=fin", flush=True)
 
-    if MAX_CLIPS_POR_VOD > 0 and len(cortes) > MAX_CLIPS_POR_VOD:
-        mejores = sorted(cortes, key=lambda c: (-c["score"], c["inicio"]))[:MAX_CLIPS_POR_VOD]
-        cortes = sorted(mejores, key=lambda c: c["inicio"])
-        print(f"✂️ Limitado a los {MAX_CLIPS_POR_VOD} mejores clips del VOD (MAX_CLIPS_POR_VOD).")
+    t_cor0 = time.perf_counter()
+    print("@@PROGRESS etapa=cortes estado=inicio", flush=True)
+    try:
+        max_clips_vod = int(config_get(cfg_actual, "max_clips_por_vod", MAX_CLIPS_POR_VOD) or 0)
+    except (TypeError, ValueError):
+        max_clips_vod = int(MAX_CLIPS_POR_VOD or 0)
+    cortes = _recortar_cortes_max_por_vod(cortes, max_clips_vod)
+    ULTIMOS_TIEMPOS_CLIENTE["Cortes"] += time.perf_counter() - t_cor0
+    print("@@PROGRESS etapa=cortes estado=fin", flush=True)
     scores = ", ".join(f"{c['score']:.1f}" for c in cortes)
     print(f"✂️ Cliente de LoL → {len(cortes)} clip(s) final(es) [scores: {scores or 'ninguno'}]")
     return cortes, srt_path
+
+
+def _clave_impacto_corte(corte: dict) -> tuple[int, int, int]:
+    """Impacto para desempate: (kills_propias, rango_tipo_evento, asistencias)."""
+    evento = corte.get("evento") or {}
+    tipo_txt = " ".join(
+        str(x or "") for x in (
+            corte.get("tipo_evento"),
+            evento.get("resumen"),
+            evento.get("etiqueta"),
+            corte.get("titulo"),
+        )
+    ).lower()
+
+    if "penta" in tipo_txt:
+        rango = 7
+    elif "quadra" in tipo_txt or "cuadra" in tipo_txt:
+        rango = 6
+    elif "triple" in tipo_txt:
+        rango = 5
+    elif "double" in tipo_txt or "doble" in tipo_txt:
+        rango = 4
+    elif "solokill" in tipo_txt or "solo kill" in tipo_txt:
+        rango = 3
+    elif "kill" in tipo_txt or "ace" in tipo_txt or "exterminio" in tipo_txt or "robo" in tipo_txt:
+        rango = 2
+    elif "asistencia" in tipo_txt:
+        rango = 1
+    else:
+        rango = 0
+
+    victimas = [v for v in (corte.get("victimas") or evento.get("victimas") or []) if str(v or "").strip()]
+    solo_asistencia = (rango == 1)
+    if solo_asistencia:
+        kills_propias = 0
+    else:
+        kills_propias = len(victimas)
+        if kills_propias == 0:
+            kills_min = {7: 5, 6: 4, 5: 3, 4: 2, 3: 1, 2: 1}.get(rango, 0)
+            kills_propias = kills_min
+
+    asistencias = int(
+        corte.get("asistencias_count")
+        or evento.get("asistencias")
+        or len(corte.get("asistentes_lista") or [])
+        or 0
+    )
+    return (kills_propias, rango, asistencias)
+
+
+def _clave_partida_corte(corte: dict) -> str:
+    return str(corte.get("game_id") or corte.get("match_id") or "").strip()
+
+
+def _dedupe_solapes_cortes(cortes: list[dict], umbral_solape: float = 0.5) -> tuple[list[dict], int]:
+    """Fusiona/descarta cortes de la misma partida con >50% de solapamiento sobre el más corto.
+
+    Conserva el de mayor score (desempate por mayor impacto, luego inicio ascendente) sin alterar
+    los tiempos del corte ganador.
+    """
+    if len(cortes) <= 1:
+        return list(cortes), 0
+    priorizados = sorted(
+        cortes,
+        key=lambda c: (-float(c.get("score") or 0.0), tuple(-x for x in _clave_impacto_corte(c)), float(c.get("inicio") or 0.0)),
+    )
+    conservados: list[dict] = []
+    fusionados = 0
+    for cand in priorizados:
+        gid_c = _clave_partida_corte(cand)
+        ci = float(cand.get("inicio") or 0.0)
+        cf = float(cand.get("fin") or ci)
+        solapa = False
+        for keep in conservados:
+            if _clave_partida_corte(keep) != gid_c:
+                continue
+            ki = float(keep.get("inicio") or 0.0)
+            kf = float(keep.get("fin") or ki)
+            inter = max(0.0, min(cf, kf) - max(ci, ki))
+            corto = min(cf - ci, kf - ki)
+            if corto > 0.0 and (inter / corto) > umbral_solape:
+                solapa = True
+                break
+        if solapa:
+            fusionados += 1
+        else:
+            conservados.append(cand)
+    conservados.sort(key=lambda c: float(c.get("inicio") or 0.0))
+    return conservados, fusionados
+
+
+def _recortar_cortes_max_por_vod(cortes: list[dict], max_clips_vod: int) -> list[dict]:
+    """Deduplica solapes (>50% en la misma partida) y recorta a max_clips_por_vod.
+
+    Orden estricto:
+      1) score descendente (un mayor score nunca es desplazado por uno menor de otra partida)
+      2) dentro del grupo empatado que cruza el tope:
+         a) mayor impacto (kills propias > tipo de evento > asistencias)
+         b) alternancia entre partidas (round-robin por game_id/match_id, con fallback si falta)
+         c) inicio ascendente (determinista)
+    La salida final siempre se ordena cronológicamente por inicio.
+    """
+    cortes_dedup, fusionados = _dedupe_solapes_cortes(cortes)
+    if fusionados > 0:
+        print(f"🔀 Solapados fusionados: {fusionados}")
+
+    total_inicial = len(cortes_dedup)
+    if max_clips_vod <= 0 or total_inicial <= max_clips_vod:
+        print(
+            f"✂️ Jugadas detectadas: {total_inicial} → {total_inicial} "
+            f"(max_clips_por_vod={max_clips_vod}, orden por score, sin recortes)"
+        )
+        return list(cortes_dedup)
+
+    # Agrupar por score descendente para nunca desplazar un mayor score por otro de menor score.
+    por_score: dict[float, list[dict]] = {}
+    for c in cortes_dedup:
+        sc = float(c.get("score") or 0.0)
+        por_score.setdefault(sc, []).append(c)
+
+    elegidos: list[dict] = []
+    descartados: list[dict] = []
+    score_corte: float = 0.0
+    criterios_usados: list[str] = []
+    afectados_empate = 0
+
+    for sc in sorted(por_score.keys(), reverse=True):
+        grupo = por_score[sc]
+        cupos = max_clips_vod - len(elegidos)
+        if cupos <= 0:
+            descartados.extend(
+                sorted(grupo, key=lambda c: (tuple(-x for x in _clave_impacto_corte(c)), float(c.get("inicio") or 0.0)))
+            )
+            continue
+        if len(grupo) <= cupos:
+            elegidos.extend(grupo)
+            score_corte = sc
+            continue
+
+        # Este grupo de empate cruza el tope: desempatar por impacto -> alternancia de partida -> inicio.
+        score_corte = sc
+        afectados_empate = len(grupo)
+        por_imp: dict[tuple[int, int, int], list[dict]] = {}
+        for c in grupo:
+            por_imp.setdefault(_clave_impacto_corte(c), []).append(c)
+        if len(por_imp) > 1:
+            criterios_usados.append("por impacto")
+
+        for imp in sorted(por_imp.keys(), reverse=True):
+            sub = por_imp[imp]
+            cupos_sub = max_clips_vod - len(elegidos)
+            if cupos_sub <= 0:
+                descartados.extend(sorted(sub, key=lambda c: float(c.get("inicio") or 0.0)))
+                continue
+            if len(sub) <= cupos_sub:
+                elegidos.extend(sub)
+                continue
+
+            # Round-robin por partida (game_id / match_id) dentro del mismo (score, impacto).
+            cubetas: dict[str, list[dict]] = {}
+            for c in sorted(sub, key=lambda x: float(x.get("inicio") or 0.0)):
+                cubetas.setdefault(_clave_partida_corte(c), []).append(c)
+
+            claves_partidas = sorted(
+                cubetas.keys(),
+                key=lambda k: float(cubetas[k][0].get("inicio") or 0.0),
+            )
+            if len(claves_partidas) > 1:
+                criterios_usados.append("por partida")
+                # Si alguna cubeta tiene más de 1 elemento y no entran todos, inicio desempató dentro de la partida.
+                if any(len(cubetas[k]) > 1 for k in claves_partidas):
+                    criterios_usados.append("por inicio")
+            else:
+                criterios_usados.append("por inicio")
+
+            seleccion_rr: list[dict] = []
+            while len(seleccion_rr) < cupos_sub:
+                avanzo = False
+                for kp in claves_partidas:
+                    if cubetas[kp] and len(seleccion_rr) < cupos_sub:
+                        seleccion_rr.append(cubetas[kp].pop(0))
+                        avanzo = True
+                if not avanzo:
+                    break
+            elegidos.extend(seleccion_rr)
+            restantes_sub = [c for kp in claves_partidas for c in cubetas[kp]]
+            restantes_sub.sort(key=lambda c: float(c.get("inicio") or 0.0))
+            descartados.extend(restantes_sub)
+
+    descartados.sort(
+        key=lambda c: (-float(c.get("score") or 0.0), tuple(-x for x in _clave_impacto_corte(c)), float(c.get("inicio") or 0.0))
+    )
+    empatados_desc = sum(1 for c in descartados if float(c.get("score") or 0.0) == score_corte)
+    cortes_out = sorted(elegidos, key=lambda c: float(c.get("inicio") or 0.0))
+    print(
+        f"✂️ Jugadas detectadas: {total_inicial} → {len(cortes_out)} "
+        f"(max_clips_por_vod={max_clips_vod}, orden por score)"
+    )
+    top_desc = ", ".join(
+        f"'{c.get('titulo_corto') or c.get('titulo') or 'sin título'}' ({float(c.get('score') or 0.0):.1f})"
+        for c in descartados[:5]
+    )
+    print(
+        f"   ↳ Top 5 descartados por tope: {top_desc} "
+        f"| empatados con puntaje de corte ({score_corte:.1f}): {empatados_desc}"
+    )
+    if afectados_empate > 0 and criterios_usados:
+        crit_unicos = " / ".join(dict.fromkeys(criterios_usados))
+        print(
+            f"   ↳ Empates en score {score_corte:.1f}: resueltos {crit_unicos} "
+            f"({afectados_empate} cortes afectados)"
+        )
+    return cortes_out
 
 
 def perfil_audio(vod_path: Path) -> list[float]:

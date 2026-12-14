@@ -1173,11 +1173,16 @@ def descubrir_clips(ruta) -> list[Path]:
                     agregar(p.stat().st_mtime, p)
                 except OSError:
                     agregar(0.0, p)
-        # Búsqueda recursiva (compatibilidad) para carpetas anidadas
+        # Búsqueda recursiva (compatibilidad) para carpetas anidadas (ignora carpetas que empiezan con '_')
         for p in ruta.rglob("video.mp4"):
             clip_dir = p.parent
             if clip_dir == ruta:
                 continue
+            try:
+                if any(part.startswith("_") for part in clip_dir.relative_to(ruta).parts):
+                    continue
+            except ValueError:
+                pass
             if clip_dir not in {e[1] for e in encontrados}:
                 try:
                     agregar(p.stat().st_mtime, clip_dir)
@@ -1186,6 +1191,11 @@ def descubrir_clips(ruta) -> list[Path]:
         for p in ruta.rglob("*.mp4"):
             if p.parent == ruta:
                 continue
+            try:
+                if any(part.startswith("_") for part in p.relative_to(ruta).parts):
+                    continue
+            except ValueError:
+                pass
             # solo sueltos fuera de carpetas de clip
             if (p.parent / "video.mp4").exists() and p.name != "video.mp4":
                 continue

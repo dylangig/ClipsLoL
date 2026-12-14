@@ -3,12 +3,19 @@
 import asyncio
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 import flet as ft
+
+try:
+    import psutil as _psutil
+except ImportError:
+    _psutil = None
 
 from ui.tema import (
     AMBER,
@@ -21,13 +28,686 @@ from ui.tema import (
     SURFACE,
     SURFACE_ALT,
     TEXT,
+    abrir_dialogo,
     boton,
     campo,
+    cerrar_dialogo,
     mostrar_toast,
     subtitulo,
     tarjeta,
     titulo_seccion,
 )
+
+
+ETAPAS_VALIDAS_PROGRESO = ("whisper", "eventos", "vision", "cortes", "render", "completado")
+INDICE_ETAPA_STEPPER = {
+    "whisper": 0,
+    "eventos": 1,
+    "vision": 2,
+    "cortes": 3,
+    "render": 4,
+    "completado": 5,
+}
+MOTIVO_INICIO_ETAPA = {
+    "whisper": "Audio / Whisper...",
+    "eventos": "Eventos LoL...",
+    "vision": "Visión IA...",
+    "cortes": "Cortes IA...",
+    "render": "Render FFmpeg...",
+    "completado": "Completado",
+}
+
+
+def iterar_lineas_stream_bytes(stream, chunk_size: int = 256):
+    """Lee un stream binario separando por b'\\r' y b'\\n'."""
+    if stream is None:
+        return
+    buf = bytearray()
+    while True:
+        chunk = stream.read(chunk_size)
+        if not chunk:
+            break
+        for b in chunk:
+            if b in (10, 13):
+                if buf:
+                    yield buf.decode("utf-8", errors="replace")
+                    buf.clear()
+            else:
+                buf.append(b)
+    if buf:
+        yield buf.decode("utf-8", errors="replace")
+
+
+def _progreso_vacio(etapa: str = "") -> dict:
+    return {
+        "etapa": etapa,
+        "visible": False,
+        "actual": 0,
+        "total": 0,
+        "pct": 0,
+        "valor": 0.0,
+        "texto": "",
+    }
+
+
+def parsear_linea_progreso(linea: str) -> dict | None:
+    """Parsea una línea estructurada ``@@PROGRESS ...``.
+
+    Tolera ``\\r`` embebidos tomando el último segmento no vacío.
+    Rechaza líneas truncadas, malformadas o con etapa desconocida devolviendo ``None``.
+    """
+    if not isinstance(linea, str) or "@@PROGRESS" not in linea:
+        return None
+    segmentos = [s.strip() for s in linea.split("\r") if s.strip()]
+    if not segmentos:
+        return None
+    cand = segmentos[-1]
+    if not cand.startswith("@@PROGRESS "):
+        return None
+    tokens = cand[len("@@PROGRESS "):].strip().split()
+    if not tokens:
+        return None
+    datos: dict = {}
+    for tok in tokens:
+        if "=" not in tok:
+            return None
+        clave, valor = tok.split("=", 1)
+        clave = clave.strip().lower()
+        valor = valor.strip()
+        if not clave or not valor:
+            return None
+        if clave == "etapa":
+            et = valor.lower()
+            if et not in ETAPAS_VALIDAS_PROGRESO:
+                return None
+            datos["etapa"] = et
+        elif clave == "estado":
+            est = valor.lower()
+            if est not in ("inicio", "fin", "error"):
+                return None
+            datos["estado"] = est
+        elif clave in ("ventana", "clip"):
+            m = re.fullmatch(r"(\d+)/(\d+)", valor)
+            if not m:
+                return None
+            actual, total = int(m.group(1)), int(m.group(2))
+            if total <= 0 or actual < 0 or actual > total:
+                return None
+            datos["unidad"] = clave
+            datos["actual"] = actual
+            datos["total"] = total
+        elif clave == "pct":
+            if not re.fullmatch(r"\d{1,3}", valor):
+                return None
+            pct_val = int(valor)
+            if pct_val < 0 or pct_val > 100:
+                return None
+            datos["pct"] = pct_val
+        else:
+            return None
+    if "etapa" not in datos:
+        return None
+    if "estado" not in datos and "actual" not in datos and "pct" not in datos:
+        return None
+    return datos
+
+
+def siguiente_estado_stepper(
+    estados_actuales: list[str],
+    linea: str,
+    progreso_actual: dict | None = None,
+) -> tuple[list[str], dict, str | None]:
+    """Función pura de transición del stepper con estado explícito por paso.
+
+    Nunca marca automáticamente pasos anteriores como ``hecho``.
+    Devuelve ``(nuevos_estados, nuevo_progreso, motivo_opcional)``.
+    """
+    estados = list(estados_actuales) if estados_actuales else ["pendiente"] * 6
+    if len(estados) < 6:
+        estados.extend(["pendiente"] * (6 - len(estados)))
+    prog = dict(progreso_actual) if isinstance(progreso_actual, dict) else _progreso_vacio()
+    motivo: str | None = None
+
+    ev = parsear_linea_progreso(linea)
+    if ev is not None:
+        etapa = ev["etapa"]
+        idx = INDICE_ETAPA_STEPPER[etapa]
+        estado_ev = ev.get("estado")
+
+        if estado_ev == "inicio":
+            estados[idx] = "activo"
+            prog = _progreso_vacio(etapa=etapa)
+            motivo = MOTIVO_INICIO_ETAPA.get(etapa)
+            return estados, prog, motivo
+
+        if estado_ev == "fin":
+            estados[idx] = "hecho"
+            if prog.get("etapa") == etapa or not prog.get("etapa"):
+                prog = _progreso_vacio()
+            return estados, prog, motivo
+
+        if estado_ev == "error":
+            estados[idx] = "error"
+            prog = _progreso_vacio()
+            return estados, prog, motivo
+
+        # Progreso incremental (ventana=A/B o clip=A/B y/o pct=P)
+        if estados[idx] != "hecho":
+            estados[idx] = "activo"
+        misma_etapa = prog.get("etapa") == etapa
+        prev_actual = int(prog.get("actual") or 0) if misma_etapa else 0
+        prev_pct = int(prog.get("pct") or 0) if misma_etapa else -1
+        actual = int(ev.get("actual", prev_actual))
+        total = int(ev.get("total", prog.get("total") or 0 if misma_etapa else 0))
+        pct = int(ev.get("pct", 0 if (actual != prev_actual) else max(0, prev_pct)))
+
+        # Ignorar actualizaciones fuera de orden dentro de la misma etapa.
+        if misma_etapa and total > 0:
+            if actual < prev_actual:
+                return estados, prog, None
+            if actual == prev_actual and pct < prev_pct:
+                return estados, prog, None
+
+        etiqueta_unidad = "Ventana" if ev.get("unidad", "ventana") == "ventana" else "Clip"
+        if total > 0:
+            texto = f"{etiqueta_unidad} {actual}/{total}"
+            if "pct" in ev:
+                texto += f" ({pct}%)"
+            if etapa == "whisper":
+                # Progreso global suave a través de todas las ventanas
+                valor = min(1.0, max(0.0, ((max(actual, 1) - 1) + (pct / 100.0)) / total))
+            else:
+                valor = min(1.0, max(0.0, actual / total))
+        else:
+            texto = f"{MOTIVO_INICIO_ETAPA.get(etapa, etapa)} {pct}%"
+            valor = min(1.0, max(0.0, pct / 100.0))
+
+        prog = {
+            "etapa": etapa,
+            "visible": True,
+            "actual": actual,
+            "total": total,
+            "pct": pct,
+            "valor": valor,
+            "texto": texto,
+        }
+        motivo = f"{MOTIVO_INICIO_ETAPA.get(etapa, etapa).rstrip('.')} · {texto}"
+        return estados, prog, motivo
+
+    # Respaldo solo con frases exactas/específicas (nunca substrings sueltos como 'visi').
+    low = (linea or "").strip().lower()
+    if not low:
+        return estados, prog, None
+
+    if "procesando vod:" in low:
+        motivo = "Iniciando VOD..."
+    elif low.startswith("🎙️ transcribiendo ") or "generar_srt_nativo" in low:
+        if estados[0] != "hecho":
+            estados[0] = "activo"
+        motivo = "Audio / Whisper..."
+    elif "registros del cliente de lol:" in low or "eventos tuyos detectados" in low:
+        if estados[1] != "hecho":
+            estados[1] = "activo"
+        motivo = "Eventos LoL..."
+    elif (
+        "zoom por visión" in low
+        or "corte por visión" in low
+        or "analizando con visión" in low
+        or "motor unificado v3" in low
+    ):
+        if estados[2] != "hecho":
+            estados[2] = "activo"
+        motivo = "Visión IA..."
+    elif "analizar_por_candidatos" in low or "obtener_cortes_ia" in low or "selección final:" in low:
+        if estados[3] != "hecho":
+            estados[3] = "activo"
+        motivo = "Cortes IA..."
+    else:
+        m_clip = re.search(r"\bclip\s+(\d+)\s*/\s*(\d+)\b", low)
+        if m_clip and ("🎞" in linea or "renderizando" in low):
+            i = int(m_clip.group(1))
+            total_c = max(1, int(m_clip.group(2)))
+            estados[4] = "activo"
+            prog = {
+                "etapa": "render",
+                "visible": True,
+                "actual": i,
+                "total": total_c,
+                "pct": int(round(i / total_c * 100)),
+                "valor": min(1.0, i / total_c),
+                "texto": f"Clip {i}/{total_c}",
+            }
+            motivo = f"Renderizando clip {i}/{total_c}..."
+        elif "vod completo" in low or "proceso de vod finalizado" in low:
+            estados[5] = "hecho"
+            prog = _progreso_vacio()
+            motivo = "Completado"
+
+    return estados, prog, motivo
+
+
+def ruta_flag_pausa_ui(base_dir: Path) -> Path:
+    """Ruta del archivo-flag de pausa en disco (dentro de cache/, nunca en config.json)."""
+    return Path(base_dir) / "cache" / ".pausa_motor.flag"
+
+
+def cerrar_stepper_al_finalizar(
+    estados: list[str], rc: int | None, cancelado: bool = False
+) -> list[str]:
+    """Cierra cualquier paso que haya quedado 'activo' al finalizar el motor.
+
+    - cancelado (Detener/Descartar): todo paso 'activo' vuelve a 'pendiente' (no error).
+    - rc == 0: todo paso 'activo' pasa a 'hecho' y paso 5 ('Completado') pasa a 'hecho'.
+    - rc != 0: todo paso 'activo' pasa a 'error' (si ninguno estaba activo, paso 4 -> 'error').
+    """
+    out = list(estados) if estados else ["pendiente"] * 6
+    if len(out) < 6:
+        out.extend(["pendiente"] * (6 - len(out)))
+    if cancelado:
+        return ["pendiente" if e == "activo" else e for e in out]
+    if rc == 0:
+        out = ["hecho" if e == "activo" else e for e in out]
+        out[5] = "hecho"
+        return out
+    hubo_activo = any(e == "activo" for e in out)
+    if hubo_activo:
+        return ["error" if e == "activo" else e for e in out]
+    out[4] = "error"
+    return out
+
+
+def suspender_arbol_procesos(pid: int) -> bool:
+    """Suspende el árbol de procesos con psutil: primero el padre, y DESPUÉS consulta y suspende hijos."""
+    if _psutil is None or not pid:
+        return False
+    try:
+        padre = _psutil.Process(int(pid))
+        padre.suspend()
+        hijos = padre.children(recursive=True)
+        for h in hijos:
+            try:
+                h.suspend()
+            except Exception:
+                pass
+        return True
+    except Exception:
+        return False
+
+
+def reanudar_arbol_procesos_detallado(pid: int) -> tuple[bool, list[str]]:
+    """Reanuda el árbol de procesos (hijos primero, luego padre) devolviendo logs por proceso."""
+    if _psutil is None or not pid:
+        return False, ["[PAUSA] psutil no disponible o PID inválido."]
+    mensajes: list[str] = []
+    ok_total = True
+    try:
+        padre = _psutil.Process(int(pid))
+        hijos = padre.children(recursive=True)
+        orden = list(reversed(hijos)) + [padre]
+        for proc_i in orden:
+            try:
+                nombre = proc_i.name()
+            except Exception:
+                nombre = "proceso"
+            try:
+                proc_i.resume()
+                mensajes.append(f"[PAUSA] PID {proc_i.pid} ({nombre}): reanudado")
+            except Exception as ex:
+                ok_total = False
+                mensajes.append(f"[PAUSA] PID {proc_i.pid} ({nombre}): error al reanudar ({ex})")
+        return ok_total, mensajes
+    except Exception as ex:
+        return False, [f"[PAUSA] PID {pid}: error al reanudar árbol ({ex})"]
+
+
+def reanudar_arbol_procesos(pid: int) -> bool:
+    """Reanuda el árbol de procesos con psutil: primero los hijos, luego el padre."""
+    ok, _ = reanudar_arbol_procesos_detallado(pid)
+    return ok
+
+
+def detener_arbol_procesos(proceso, creationflags: int = 0) -> bool:
+    """Detiene el proceso y todos sus hijos (taskkill /F /T /PID en Windows + terminate/kill)."""
+    if proceso is None:
+        return False
+    pid = getattr(proceso, "pid", None)
+    if os.name == "nt" and pid:
+        try:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+                creationflags=creationflags or getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000),
+            )
+        except Exception:
+            pass
+    try:
+        if proceso.poll() is None:
+            proceso.terminate()
+    except Exception:
+        pass
+    try:
+        if proceso.poll() is None:
+            proceso.kill()
+    except Exception:
+        pass
+    return True
+
+
+def tomar_foto_salida(clips_listos_dir: Path, clips_vod_dir: Path | None = None) -> dict:
+    """Toma una foto (snapshot) de carpetas Clip_* y archivos video.part.mp4 ya existentes."""
+    clips_existentes: set[Path] = set()
+    parciales_existentes: set[Path] = set()
+    raiz = Path(clips_listos_dir)
+    if raiz.is_dir():
+        for p in raiz.rglob("Clip_*"):
+            if p.is_dir() and "_descartados" not in p.parts:
+                try:
+                    clips_existentes.add(p.resolve())
+                except OSError:
+                    clips_existentes.add(p)
+    if clips_vod_dir is not None:
+        vd = Path(clips_vod_dir)
+        if vd.is_dir():
+            for p in vd.rglob("Clip_*"):
+                if p.is_dir() and "_descartados" not in p.parts:
+                    try:
+                        clips_existentes.add(p.resolve())
+                    except OSError:
+                        clips_existentes.add(p)
+            for p in vd.rglob("video.part.mp4"):
+                if p.is_file() and "_descartados" not in p.parts:
+                    try:
+                        parciales_existentes.add(p.resolve())
+                    except OSError:
+                        parciales_existentes.add(p)
+    return {"clips": clips_existentes, "parciales": parciales_existentes}
+
+
+def detectar_clips_nuevos_corrida(
+    clips_listos_dir: Path,
+    foto: dict,
+    clips_vod_dir: Path | None = None,
+) -> list[Path]:
+    """Devuelve carpetas Clip_* creadas durante la corrida (ausentes en la foto inicial)."""
+    previos = set((foto or {}).get("clips") or set())
+    base = Path(clips_vod_dir) if (clips_vod_dir is not None and Path(clips_vod_dir).is_dir()) else Path(clips_listos_dir)
+    if not base.is_dir():
+        return []
+    nuevos: list[Path] = []
+    for p in sorted(base.rglob("Clip_*")):
+        if not p.is_dir() or "_descartados" in p.parts:
+            continue
+        try:
+            clave = p.resolve()
+        except OSError:
+            clave = p
+        if clave not in previos:
+            nuevos.append(p)
+    return nuevos
+
+
+def mover_clips_a_descartados(clips_nuevos: list[Path], carpeta_base: Path) -> list[Path]:
+    """Mueve las carpetas de clips nuevos a '<carpeta_base>/_descartados/' sin borrarlas."""
+    if not clips_nuevos:
+        return []
+    destino_root = Path(carpeta_base) / "_descartados"
+    destino_root.mkdir(parents=True, exist_ok=True)
+    movidos: list[Path] = []
+    for clip_dir in clips_nuevos:
+        src = Path(clip_dir)
+        if not src.exists():
+            continue
+        cand = destino_root / src.name
+        n = 1
+        while cand.exists():
+            cand = destino_root / f"{src.name}_{n}"
+            n += 1
+        try:
+            shutil.move(str(src), str(cand))
+            movidos.append(cand)
+        except OSError:
+            continue
+    return movidos
+
+
+def limpiar_parciales_corrida(clips_vod_dir: Path, foto_o_parciales) -> list[Path]:
+    """Borra solo los 'video.part.mp4' dentro de clips_vod_dir que NO estaban en la foto inicial."""
+    carpeta = Path(clips_vod_dir)
+    if not carpeta.is_dir():
+        return []
+    if isinstance(foto_o_parciales, dict):
+        previos = set(foto_o_parciales.get("parciales") or set())
+    else:
+        previos = set(foto_o_parciales or set())
+    borrados: list[Path] = []
+    for p in carpeta.rglob("video.part.mp4"):
+        if not p.is_file() or "_descartados" in p.parts:
+            continue
+        try:
+            clave = p.resolve()
+        except OSError:
+            clave = p
+        if clave in previos:
+            continue
+        try:
+            p.unlink(missing_ok=True)
+            borrados.append(p)
+        except OSError:
+            continue
+    return borrados
+
+
+class CronometroPausable:
+    """Cronómetro que acumula segundos solo mientras NO está pausado."""
+
+    def __init__(self, clock=None) -> None:
+        self._clock = clock or time.monotonic
+        self._acumulado = 0.0
+        self._ultimo_t = float(self._clock())
+        self._pausado = False
+
+    def pausar(self) -> None:
+        if not self._pausado:
+            ahora = float(self._clock())
+            self._acumulado += max(0.0, ahora - self._ultimo_t)
+            self._ultimo_t = ahora
+            self._pausado = True
+
+    def reanudar(self) -> None:
+        if self._pausado:
+            self._ultimo_t = float(self._clock())
+            self._pausado = False
+
+    def segundos(self) -> float:
+        ahora = float(self._clock())
+        if self._pausado:
+            return self._acumulado
+        return self._acumulado + max(0.0, ahora - self._ultimo_t)
+
+    def formatear(self) -> str:
+        mm, ss = divmod(int(self.segundos()), 60)
+        return f"{mm:02d}:{ss:02d}"
+
+
+class ControladorConsola:
+    """Consola en vivo append-only con lock, keys estables y modo debug opcional."""
+
+    def __init__(
+        self,
+        log_view,
+        placeholder,
+        base_dir: Path | None = None,
+        max_visibles: int = 1000,
+        max_historial: int = 3000,
+    ) -> None:
+        self.log_view = log_view
+        self.placeholder = placeholder
+        self.max_visibles = int(max_visibles)
+        self.max_historial = int(max_historial)
+        self.lock = threading.Lock()
+        self.historial: list[dict] = []
+        self.filtro: dict[str, str] = {"modo": "todo"}
+        self._seq = 0
+        self._debug_log_path = (Path(base_dir) / "cache" / "consola_debug.log") if base_dir is not None else None
+
+    @staticmethod
+    def _acepta(entrada: dict, modo: str) -> bool:
+        if modo == "aviso":
+            return (entrada or {}).get("nivel") == "aviso"
+        if modo == "error":
+            return (entrada or {}).get("nivel") == "error"
+        return True
+
+    @staticmethod
+    def _texto_entrada(entrada: dict) -> str:
+        texto = str((entrada or {}).get("texto", ""))
+        try:
+            rep = int((entrada or {}).get("repeticiones", 1) or 1)
+        except Exception:
+            rep = 1
+        return f"{texto} (×{rep})" if rep > 1 else texto
+
+    @staticmethod
+    def _color_entrada(entrada: dict, texto: str) -> str:
+        nivel_ln = (entrada or {}).get("nivel", "info")
+        if nivel_ln == "error":
+            return RED
+        if nivel_ln == "aviso":
+            return AMBER
+        if "[OK]" in texto or "✅" in texto:
+            return GREEN
+        return "#C3D0E0"
+
+    def _crear_control(self, entrada: dict) -> ft.Text:
+        if "seq" not in entrada:
+            self._seq += 1
+            entrada["seq"] = self._seq
+        texto = self._texto_entrada(entrada)
+        return ft.Text(
+            texto,
+            size=12,
+            font_family="Consolas",
+            color=self._color_entrada(entrada, texto),
+            key=f"log_{entrada['seq']}",
+        )
+
+    def _escribir_debug(self, seq: int, mensaje: str) -> None:
+        if os.environ.get("CLIPSLOL_CONSOLA_DEBUG") != "1" or self._debug_log_path is None:
+            return
+        try:
+            self._debug_log_path.parent.mkdir(parents=True, exist_ok=True)
+            hora = datetime.now().strftime("%H:%M:%S.%f")[:-3]
+            hilo = threading.current_thread().name
+            with self._debug_log_path.open("a", encoding="utf-8") as f:
+                f.write(f"{hora} seq={seq} thread={hilo} | {mensaje}\n")
+        except OSError:
+            pass
+
+    def _quitar_placeholder_si_esta(self) -> None:
+        ctrls = self.log_view.controls
+        if len(ctrls) == 1 and ctrls[0] is self.placeholder:
+            ctrls.clear()
+        elif self.placeholder in ctrls:
+            try:
+                ctrls.remove(self.placeholder)
+            except ValueError:
+                pass
+
+    def agregar_mensaje(self, mensaje: str, nivel: str) -> bool:
+        """Agrega una línea en modo append-only sin reconstruir toda la lista.
+
+        Devuelve True si cambió la vista visible.
+        """
+        cambio_vista = False
+        with self.lock:
+            modo = self.filtro.get("modo", "todo")
+            if self.historial and self.historial[-1].get("texto") == mensaje:
+                entrada = self.historial[-1]
+                entrada["repeticiones"] = int(entrada.get("repeticiones", 1) or 1) + 1
+                entrada["nivel"] = nivel
+                if "seq" not in entrada:
+                    self._seq += 1
+                    entrada["seq"] = self._seq
+                self._escribir_debug(entrada["seq"], mensaje)
+                if self._acepta(entrada, modo):
+                    clave_esp = f"log_{entrada['seq']}"
+                    ctrls = self.log_view.controls
+                    if ctrls and getattr(ctrls[-1], "key", None) == clave_esp:
+                        nuevo_txt = self._texto_entrada(entrada)
+                        ctrls[-1].value = nuevo_txt
+                        ctrls[-1].color = self._color_entrada(entrada, nuevo_txt)
+                    else:
+                        self._quitar_placeholder_si_esta()
+                        ctrls.append(self._crear_control(entrada))
+                        if len(ctrls) > self.max_visibles:
+                            del ctrls[: len(ctrls) - self.max_visibles]
+                    cambio_vista = True
+            else:
+                self._seq += 1
+                entrada = {"seq": self._seq, "nivel": nivel, "texto": mensaje, "repeticiones": 1}
+                self.historial.append(entrada)
+                if len(self.historial) > self.max_historial:
+                    del self.historial[: len(self.historial) - self.max_historial]
+                self._escribir_debug(self._seq, mensaje)
+                if self._acepta(entrada, modo):
+                    self._quitar_placeholder_si_esta()
+                    ctrls = self.log_view.controls
+                    ctrls.append(self._crear_control(entrada))
+                    if len(ctrls) > self.max_visibles:
+                        del ctrls[: len(ctrls) - self.max_visibles]
+                    cambio_vista = True
+        return cambio_vista
+
+    def actualizar_vista(self, page=None) -> None:
+        try:
+            self.log_view.update()
+            return
+        except Exception:
+            pass
+        if page is not None:
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    def reconstruir(self, page=None) -> None:
+        """Reconstruye log_view.controls solo al cambiar filtro o limpiar."""
+        with self.lock:
+            modo = self.filtro.get("modo", "todo")
+            filtradas = [e for e in self.historial if self._acepta(e, modo)]
+            visibles = filtradas[-self.max_visibles:]
+            try:
+                self.log_view.controls.clear()
+            except Exception:
+                pass
+            for entrada in visibles:
+                try:
+                    self.log_view.controls.append(self._crear_control(entrada))
+                except Exception:
+                    pass
+            if not self.log_view.controls:
+                try:
+                    self.log_view.controls.append(self.placeholder)
+                except Exception:
+                    pass
+        self.actualizar_vista(page)
+
+    def limpiar(self, page=None) -> None:
+        with self.lock:
+            self.historial.clear()
+            try:
+                self.log_view.controls.clear()
+                self.log_view.controls.append(self.placeholder)
+            except Exception:
+                pass
+        self.actualizar_vista(page)
+
+    def texto_para_copiar(self) -> str:
+        with self.lock:
+            modo = self.filtro.get("modo", "todo")
+            return "\n".join(
+                self._texto_entrada(e) for e in self.historial if self._acepta(e, modo)
+            )
 
 
 def construir_vista_procesar(ctx: dict) -> dict:
@@ -98,91 +778,32 @@ def construir_vista_procesar(ctx: dict) -> dict:
         expand=True,
     )
 
-    filtro_consola = {"modo": "todo"}
-    historial_consola: list[dict] = []
+    ctrl_consola = ControladorConsola(log_view, placeholder, base_dir=BASE_DIR)
+    filtro_consola = ctrl_consola.filtro
+    historial_consola = ctrl_consola.historial
 
     def _renderizar_consola() -> None:
-        try:
-            log_view.controls.clear()
-        except Exception:
-            pass
-        modo = filtro_consola.get("modo", "todo")
-        for entrada in historial_consola:
-            if modo == "aviso" and (entrada or {}).get("nivel") != "aviso":
-                continue
-            if modo == "error" and (entrada or {}).get("nivel") != "error":
-                continue
-            texto = str((entrada or {}).get("texto", ""))
-            try:
-                rep = int((entrada or {}).get("repeticiones", 1) or 1)
-            except Exception:
-                rep = 1
-            if rep > 1:
-                texto = f"{texto} (×{rep})"
-            nivel_ln = (entrada or {}).get("nivel", "info")
-            if nivel_ln == "error":
-                color_ln = RED
-            elif nivel_ln == "aviso":
-                color_ln = AMBER
-            elif "[OK]" in texto or "✅" in texto:
-                color_ln = GREEN
-            else:
-                color_ln = "#C3D0E0"
-            try:
-                log_view.controls.append(
-                    ft.Text(texto, size=12, font_family="Consolas", color=color_ln)
-                )
-            except Exception:
-                pass
-        if not log_view.controls:
-            try:
-                log_view.controls.append(placeholder)
-            except Exception:
-                pass
-        try:
-            page.update()
-        except Exception:
-            pass
+        ctrl_consola.reconstruir(page)
 
     async def bombear_logs() -> None:
         while True:
-            hubo = False
+            hubo_cambio = False
             while not cola_logs.empty():
                 mensaje = cola_logs.get_nowait()
                 nivel = clasificar_log(mensaje)
-                if historial_consola and historial_consola[-1].get("texto") == mensaje:
-                    historial_consola[-1]["repeticiones"] = int(historial_consola[-1].get("repeticiones", 1) or 1) + 1
-                    # actualizar nivel por si cambió la clasificación
-                    historial_consola[-1]["nivel"] = nivel
-                else:
-                    historial_consola.append({"nivel": nivel, "texto": mensaje, "repeticiones": 1})
-                hubo = True
-            if len(historial_consola) > 3000:
-                del historial_consola[:1000]
-            if hubo:
-                _renderizar_consola()
+                if ctrl_consola.agregar_mensaje(mensaje, nivel):
+                    hubo_cambio = True
+            if hubo_cambio:
+                ctrl_consola.actualizar_vista(page)
             await asyncio.sleep(0.05)
 
     def limpiar_consola(e=None) -> None:
-        historial_consola.clear()
-        try:
-            log_view.controls.clear()
-            log_view.controls.append(placeholder)
-        except Exception:
-            pass
+        ctrl_consola.limpiar(page)
         mostrar_toast("Consola limpiada", page=page)
-        try:
-            page.update()
-        except Exception:
-            pass
 
     def _copiar_consola(e=None) -> None:
         try:
-            texto = "\n".join(
-                (getattr(c, "value", "") or "") for c in log_view.controls
-                if hasattr(c, "value")
-            )
-            page.set_clipboard(texto)
+            page.set_clipboard(ctrl_consola.texto_para_copiar())
         except Exception:
             pass
         mostrar_toast("Consola copiada al portapapeles", page=page)
@@ -318,10 +939,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
                     except Exception:
                         pass
                 log_fn("[LOGGER] El proceso terminó.")
-                try:
-                    page.update()
-                except Exception:
-                    pass
+                dispatch_ui_fn(page.update)
 
             threading.Thread(target=leer, daemon=True).start()
         else:
@@ -365,7 +983,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
         active_color=GOLD,
     )
 
-    estado_vigilancia = {"estado_previo": {}, "activo": False, "fallidos": {}}
+    estado_vigilancia = {"estado_previo": {}, "activo": False, "fallidos": {}, "cola_pendiente": []}
 
     def _procesar_vod_detectado(vod_path: Path, clave_vod=None) -> bool:
         clave = str(clave_vod if clave_vod is not None else vod_path)
@@ -384,7 +1002,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
                 except Exception:
                     carpeta = vod_path.parent if vod_path.is_file() else vod_path
                 log_fn(f"[VOD] VOD estabilizado detectado: {Path(carpeta).name}")
-                page.update()
+                dispatch_ui_fn(page.update)
                 try:
                     main_mod.imprimir_config_efectiva(config)
                 except Exception:
@@ -423,10 +1041,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
                 chip_procesando.visible = False
             except Exception:
                 pass
-            try:
-                page.update()
-            except Exception:
-                pass
+            dispatch_ui_fn(page.update)
         return exitoso
 
     def _vigilar_vods_loop() -> None:
@@ -459,8 +1074,13 @@ def construir_vista_procesar(ctx: dict) -> dict:
                                     continue  # ya falló: no reintentar en bucle
                             except (TypeError, ValueError):
                                 pass
+                        p_vod = Path(vod)
+                        if p_vod not in estado_vigilancia["cola_pendiente"]:
+                            estado_vigilancia["cola_pendiente"].append(p_vod)
+                    if estado_vigilancia["cola_pendiente"] and not estado.get("procesando", False):
+                        siguiente = estado_vigilancia["cola_pendiente"].pop(0)
                         threading.Thread(
-                            target=_procesar_vod_detectado, args=(Path(vod), clave), daemon=True
+                            target=_procesar_vod_detectado, args=(siguiente, str(siguiente)), daemon=True
                         ).start()
                 except Exception as ex:
                     try:
@@ -554,6 +1174,307 @@ def construir_vista_procesar(ctx: dict) -> dict:
         on_click=_elegir_vod_nativo,
     )
 
+    def _set_chip_procesando_texto(texto: str, color: str = GOLD, visible: bool = True) -> None:
+        try:
+            chip_procesando.visible = visible
+            row = getattr(chip_procesando, "content", None)
+            ctrls = getattr(row, "controls", None) or []
+            for c in ctrls:
+                if isinstance(c, ft.Text):
+                    c.value = texto
+                    c.color = color
+                elif isinstance(c, ft.Icon):
+                    c.color = color
+        except Exception:
+            pass
+
+    proc_ctrl = {
+        "proceso": None,
+        "pausado_flag": False,
+        "pausado_inmediato": False,
+        "cancelado": False,
+        "borrar_clips": False,
+        "vod_stem": "",
+        "foto": {"clips": set(), "parciales": set()},
+        "crono": None,
+        "cola_total": 1,
+        "vods_iniciados": 0,
+    }
+
+    def _contar_vods_en_fuente(fuente: str) -> int:
+        if not fuente or fuente.lower().startswith("http"):
+            return 1
+        p = Path(fuente)
+        if p.is_dir():
+            clips_root = Path(BASE_DIR) / "Clips_Listos"
+            vids = [
+                v for v in p.rglob("*")
+                if v.is_file() and v.suffix.lower() in {".mp4", ".mkv", ".webm"} and clips_root not in v.parents
+            ]
+            return max(1, len(vids))
+        return 1
+
+    def _vods_pendientes_cola() -> int:
+        pend_motor = max(0, int(proc_ctrl.get("cola_total") or 1) - max(1, int(proc_ctrl.get("vods_iniciados") or 1)))
+        pend_vig = len(estado_vigilancia.get("cola_pendiente") or [])
+        return pend_motor + pend_vig
+
+    def _carpeta_clips_vod_actual() -> Path | None:
+        stem = str(proc_ctrl.get("vod_stem") or "").strip()
+        if not stem:
+            return None
+        return Path(BASE_DIR) / "Clips_Listos" / stem
+
+    def _limpiar_flag_pausa() -> None:
+        try:
+            ruta_flag_pausa_ui(BASE_DIR).unlink(missing_ok=True)
+        except OSError:
+            pass
+        proc_ctrl["pausado_flag"] = False
+
+    _limpiar_flag_pausa()
+
+    def _actualizar_cronometro_pausa() -> None:
+        crono = proc_ctrl.get("crono")
+        if crono is None:
+            return
+        if proc_ctrl["pausado_flag"] or proc_ctrl["pausado_inmediato"]:
+            crono.pausar()
+        else:
+            crono.reanudar()
+
+    def _actualizar_botones_control(corriendo: bool) -> None:
+        try:
+            btn_pausar.disabled = not corriendo
+            btn_pausar.content = "Reanudar" if proc_ctrl["pausado_flag"] else "Pausar"
+            btn_pausar.icon = ft.Icons.PLAY_ARROW if proc_ctrl["pausado_flag"] else ft.Icons.PAUSE
+
+            if _psutil is None:
+                btn_pausa_inmediata.disabled = True
+                btn_pausa_inmediata.tooltip = "Requiere psutil instalado para pausa inmediata"
+            else:
+                btn_pausa_inmediata.disabled = not corriendo
+                btn_pausa_inmediata.content = "Reanudar ya" if proc_ctrl["pausado_inmediato"] else "Pausa inmediata"
+                btn_pausa_inmediata.icon = ft.Icons.PLAY_CIRCLE if proc_ctrl["pausado_inmediato"] else ft.Icons.PAUSE_CIRCLE
+
+            btn_detener.disabled = not corriendo
+            btn_descartar.disabled = not corriendo
+        except Exception:
+            pass
+
+    def _alternar_pausa_flag(e=None) -> None:
+        if not estado.get("procesando"):
+            return
+        fp = ruta_flag_pausa_ui(BASE_DIR)
+        if not proc_ctrl["pausado_flag"]:
+            try:
+                fp.parent.mkdir(parents=True, exist_ok=True)
+                fp.write_text("pausa\n", encoding="utf-8")
+                proc_ctrl["pausado_flag"] = True
+                _actualizar_cronometro_pausa()
+                _set_chip_procesando_texto("Pausado", color=AMBER, visible=True)
+                proc_status_text.value = "Pausado (entre clips/ventanas)..."
+                log_fn("[PAUSA] Pausa solicitada: el motor se detendrá al terminar el paso actual.")
+            except Exception as ex:
+                log_fn(f"[ERROR] No se pudo crear flag de pausa: {ex}")
+        else:
+            _limpiar_flag_pausa()
+            _actualizar_cronometro_pausa()
+            _set_chip_procesando_texto("Procesando...", color=GOLD, visible=True)
+            proc_status_text.value = "Reanudando..."
+            log_fn("[PAUSA] Proceso reanudado.")
+        _actualizar_botones_control(True)
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _alternar_pausa_inmediata(e=None) -> None:
+        if _psutil is None or not estado.get("procesando"):
+            return
+        proc = proc_ctrl.get("proceso")
+        if proc is None or proc.poll() is not None:
+            return
+        if proc_ctrl["pausado_inmediato"]:
+            ok_rean, detalles_rean = reanudar_arbol_procesos_detallado(proc.pid)
+            for linea_r in detalles_rean:
+                log_fn(linea_r)
+            if ok_rean:
+                proc_ctrl["pausado_inmediato"] = False
+                _actualizar_cronometro_pausa()
+                _set_chip_procesando_texto("Procesando...", color=GOLD, visible=True)
+                proc_status_text.value = "Reanudado."
+                _actualizar_botones_control(True)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+            return
+
+        def _confirmar_pausa_inmediata(ev=None):
+            cerrar_dialogo(dlg_pausa, page)
+            if proc.poll() is None and suspender_arbol_procesos(proc.pid):
+                proc_ctrl["pausado_inmediato"] = True
+                _actualizar_cronometro_pausa()
+                _set_chip_procesando_texto("Pausado", color=AMBER, visible=True)
+                proc_status_text.value = "Pausado (inmediato)"
+                log_fn("[PAUSA] Árbol de procesos suspendido inmediatamente (padre + hijos).")
+                _actualizar_botones_control(True)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+        dlg_pausa = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Confirmar pausa inmediata"),
+            content=ft.Text(
+                "Esto congela el motor y sus subprocesos (ffmpeg, whisper-cli) al instante.\n\n"
+                "Avisos importantes:\n"
+                "• La VRAM de la GPU NO se libera mientras esté pausado.\n"
+                "• Los pedidos de red en curso a APIs de IA pueden dar timeout al reanudar.",
+                size=12.5,
+            ),
+            actions=[
+                ft.TextButton(content="Cancelar", on_click=lambda ev: cerrar_dialogo(dlg_pausa, page)),
+                boton("Suspender ahora", icono=ft.Icons.PAUSE_CIRCLE, primario=True, on_click=_confirmar_pausa_inmediata),
+            ],
+        )
+        abrir_dialogo(dlg_pausa, page)
+
+    def _ejecutar_detencion(borrar_clips: bool = False) -> None:
+        if not estado.get("procesando"):
+            return
+        pend_cancelados = _vods_pendientes_cola()
+        estado_vigilancia["cola_pendiente"].clear()
+        proc_ctrl["cancelado"] = True
+        proc_ctrl["borrar_clips"] = bool(borrar_clips)
+        _limpiar_flag_pausa()
+        proc = proc_ctrl.get("proceso")
+        etiqueta_acc = "Descartando corrida" if borrar_clips else "Deteniendo proceso"
+        if pend_cancelados > 0:
+            log_fn(f"[CONTROL] {etiqueta_acc} (cancelando también {pend_cancelados} VOD(s) en cola)...")
+        else:
+            log_fn(f"[CONTROL] {etiqueta_acc}...")
+        proc_status_text.value = f"{etiqueta_acc}..."
+        _actualizar_botones_control(False)
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _matar():
+            detener_arbol_procesos(proc, creationflags=SIN_VENTANA)
+
+        threading.Thread(target=_matar, daemon=True).start()
+
+    def _on_detener_click(e=None) -> None:
+        if not estado.get("procesando"):
+            return
+        pend = _vods_pendientes_cola()
+        if pend > 0:
+            def _confirmar_det(ev=None):
+                cerrar_dialogo(dlg_det, page)
+                _ejecutar_detencion(borrar_clips=False)
+
+            dlg_det = ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Detener procesamiento"),
+                content=ft.Text(
+                    f"Se detendrá el VOD actual y se cancelarán {pend} VOD(s) en cola.\n"
+                    "Los clips ya renderizados se conservan.",
+                    size=12.5,
+                ),
+                actions=[
+                    ft.TextButton(content="Cancelar", on_click=lambda ev: cerrar_dialogo(dlg_det, page)),
+                    boton("Detener", icono=ft.Icons.STOP, primario=True, on_click=_confirmar_det),
+                ],
+            )
+            abrir_dialogo(dlg_det, page)
+            return
+        _ejecutar_detencion(borrar_clips=False)
+
+    def _on_descartar_click(e=None) -> None:
+        if not estado.get("procesando"):
+            return
+        clips_root = Path(BASE_DIR) / "Clips_Listos"
+        nuevos = detectar_clips_nuevos_corrida(
+            clips_root, proc_ctrl["foto"], clips_vod_dir=_carpeta_clips_vod_actual()
+        )
+        pend = _vods_pendientes_cola()
+        muestra = "\n".join(f"  • {p.name}" for p in nuevos[:8])
+        if len(nuevos) > 8:
+            muestra += f"\n  … y {len(nuevos) - 8} más"
+        aviso_cola = f"\nSe cancelarán {pend} VOD(s) en cola." if pend > 0 else ""
+        detalle_clips = (
+            f"Clips nuevos en esta corrida ({len(nuevos)}):\n{muestra}"
+            if nuevos
+            else "Todavía no se generaron clips nuevos en esta corrida."
+        )
+        chk_borrar = ft.Checkbox(
+            label=f"Mover también los {len(nuevos)} clip(s) de esta corrida a _descartados",
+            value=bool(nuevos),
+            active_color=RED,
+        )
+
+        def _confirmar_descartar(ev=None):
+            cerrar_dialogo(dlg_desc, page)
+            _ejecutar_detencion(borrar_clips=bool(chk_borrar.value))
+
+        dlg_desc = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Descartar procesamiento"),
+            content=ft.Column(
+                [
+                    ft.Text(
+                        "Se detendrá el motor y se limpiarán los archivos temporales parciales de esta corrida."
+                        + aviso_cola,
+                        size=12.5,
+                    ),
+                    ft.Text(detalle_clips, size=11.5, color=MUTED),
+                    chk_borrar,
+                ],
+                tight=True,
+                spacing=10,
+            ),
+            actions=[
+                ft.TextButton(content="Cancelar", on_click=lambda ev: cerrar_dialogo(dlg_desc, page)),
+                boton("Confirmar descarte", icono=ft.Icons.DELETE_FOREVER, primario=True, on_click=_confirmar_descartar),
+            ],
+        )
+        abrir_dialogo(dlg_desc, page)
+
+    btn_pausar = boton(
+        "Pausar",
+        icono=ft.Icons.PAUSE,
+        on_click=_alternar_pausa_flag,
+        disabled=True,
+    )
+    btn_pausa_inmediata = boton(
+        "Pausa inmediata",
+        icono=ft.Icons.PAUSE_CIRCLE,
+        on_click=_alternar_pausa_inmediata,
+        disabled=True,
+        tooltip="Congela el árbol de procesos" if _psutil is not None else "Requiere psutil instalado para pausa inmediata",
+    )
+    btn_detener = boton(
+        "Detener",
+        icono=ft.Icons.STOP,
+        on_click=_on_detener_click,
+        disabled=True,
+    )
+    btn_descartar = boton(
+        "Descartar",
+        icono=ft.Icons.DELETE_SWEEP,
+        on_click=_on_descartar_click,
+        disabled=True,
+    )
+    barra_acciones_proceso = ft.Row(
+        [btn_pausar, btn_pausa_inmediata, btn_detener, btn_descartar],
+        spacing=8,
+        wrap=True,
+    )
+
     def lanzar_proceso() -> None:
         if estado["procesando"]:
             log_fn("[AVISO] Ya hay un proceso en curso.")
@@ -563,74 +1484,109 @@ def construir_vista_procesar(ctx: dict) -> dict:
             log_fn("[AVISO] Pegá un link de Twitch o elegí un archivo primero.")
             return
 
+        _limpiar_flag_pausa()
+        vod_stem_ini = Path(fuente).stem if (fuente and not fuente.lower().startswith("http") and not Path(fuente).is_dir()) else ""
+        clips_root_ini = Path(BASE_DIR) / "Clips_Listos"
+        clips_vod_ini = (clips_root_ini / vod_stem_ini) if vod_stem_ini else None
+        crono = CronometroPausable()
+        proc_ctrl.update({
+            "proceso": None,
+            "pausado_flag": False,
+            "pausado_inmediato": False,
+            "cancelado": False,
+            "borrar_clips": False,
+            "vod_stem": vod_stem_ini,
+            "foto": tomar_foto_salida(clips_root_ini, clips_vod_ini),
+            "crono": crono,
+            "cola_total": _contar_vods_en_fuente(fuente),
+            "vods_iniciados": 0,
+        })
         estado["procesando"] = True
-        try:
-            chip_procesando.visible = True
-        except Exception:
-            pass
+        _set_chip_procesando_texto("Procesando...", color=GOLD, visible=True)
         btn_procesar.disabled = True
+        _actualizar_botones_control(True)
         clip_count = {"n": 0}
         log_fn("─" * 72)
         log_fn(f"[PROCESO] Procesando: {fuente}")
 
         # Reset progreso
+        estados_stepper[:] = ["pendiente"] * len(PASOS_PROCESO)
+        progreso_etapa.clear()
+        progreso_etapa.update(_progreso_vacio())
         proc_progress_bar.value = 0
         proc_status_text.value = "Iniciando..."
         proc_timer_text.value = "00:00"
+        etapa_progress_text.value = ""
+        etapa_progress_bar.value = 0
+        etapa_progress_box.visible = False
         proc_success_row.controls.clear()
         proc_success_row.visible = False
         proc_progress_ring.visible = True
-        set_paso(0, "activo", "Iniciando VOD...")
+        renderizar_stepper("Iniciando VOD...")
 
-        inicio_proc = time.time()
+        cronometro_stop = threading.Event()
 
         def cronometro():
-            while estado["procesando"]:
-                transcurrido = int(time.time() - inicio_proc)
-                mm, ss = divmod(transcurrido, 60)
-
-                def _upd(t=f"{mm:02d}:{ss:02d}"):
+            while estado["procesando"] and not cronometro_stop.is_set():
+                def _upd(t=crono.formatear()):
                     proc_timer_text.value = t
                     page.update()
 
                 dispatch_ui_fn(_upd)
-                time.sleep(1)
+                cronometro_stop.wait(1.0)
 
         threading.Thread(target=cronometro, daemon=True).start()
 
+        ultimo_estado_ui = {
+            "estados": list(estados_stepper),
+            "progreso": dict(progreso_etapa),
+            "motivo": "Iniciando VOD...",
+        }
+
         def actualizar_progreso(linea: str) -> None:
+            nuevos_est, nuevo_prog, motivo = siguiente_estado_stepper(
+                estados_stepper, linea, progreso_etapa
+            )
             low = linea.lower()
-            if "procesando vod" in low or "\U0001f680" in linea:
-                set_paso(0, "activo", "Iniciando VOD...")
-            if "transcripci" in low or "whisper" in low or "generar_srt" in low:
-                set_paso(0, "activo", "Audio / Whisper...")
-            if "eventos" in low or "obtener_cortes_cliente" in low:
-                set_paso(1, "activo", "Eventos LoL...")
-            if "zoom por visi" in low or "corte por visi" in low or "decidir_zoom" in low or "decidir_cortes" in low or "visi" in low:
-                set_paso(2, "activo", "Visión IA...")
-            if "analizar_por_candidatos" in low or "obtener_cortes_ia" in low or "candidatos" in low:
-                set_paso(3, "activo", "Cortes IA...")
-            m = re.search(r"clip\s+(\d+)\s*/\s*(\d+)", low)
-            if "\U0001f39e" in linea or "renderizando" in low or m:
-                if m:
-                    i = int(m.group(1))
-                    total = int(m.group(2))
-                    set_paso(4, "activo", f"Renderizando clip {i}/{total}...")
-                    proc_progress_bar.value = i / max(total, 1)
-                    proc_status_text.value = f"Renderizando clip {i}/{total}..."
-                else:
-                    set_paso(4, "activo", "Render FFmpeg...")
-                    proc_status_text.value = "Render FFmpeg..."
-            if "clip generado" in low or "\u2705" in linea:
-                clip_count["n"] += 1
-            if "vod completo" in low or "proceso de vod finalizado" in low or "\U0001f389" in linea:
-                set_paso(5, "completado", "Completado")
-                proc_progress_bar.value = 1.0
-                proc_status_text.value = f"VOD procesado: {clip_count['n']} clips listos"
-            try:
-                page.update()
-            except Exception:
-                pass
+            if not linea.lstrip().startswith("@@PROGRESS"):
+                if "procesando vod:" in low:
+                    proc_ctrl["vods_iniciados"] = int(proc_ctrl.get("vods_iniciados") or 0) + 1
+                    nombre_v = linea.split(":", 1)[-1].strip()
+                    if nombre_v:
+                        proc_ctrl["vod_stem"] = Path(nombre_v).stem
+                if "clip generado:" in low:
+                    clip_count["n"] += 1
+                if "vod completo" in low or "proceso de vod finalizado" in low:
+                    proc_progress_bar.value = 1.0
+                    motivo = f"VOD procesado: {clip_count['n']} clips listos"
+
+            motivo_eff = motivo or ""
+            cambio_est = nuevos_est != ultimo_estado_ui["estados"]
+            cambio_prog = nuevo_prog != ultimo_estado_ui["progreso"]
+            cambio_motivo = bool(motivo_eff) and motivo_eff != ultimo_estado_ui["motivo"]
+            if not (cambio_est or cambio_prog or cambio_motivo):
+                return
+
+            estados_stepper[:] = nuevos_est
+            progreso_etapa.clear()
+            progreso_etapa.update(nuevo_prog)
+            ultimo_estado_ui["estados"] = list(nuevos_est)
+            ultimo_estado_ui["progreso"] = dict(nuevo_prog)
+            if motivo_eff:
+                ultimo_estado_ui["motivo"] = motivo_eff
+
+            if nuevo_prog.get("visible"):
+                etapa_progress_text.value = str(nuevo_prog.get("texto") or "")
+                etapa_progress_bar.value = float(nuevo_prog.get("valor") or 0.0)
+                etapa_progress_box.visible = True
+                if nuevo_prog.get("etapa") == "render":
+                    proc_progress_bar.value = float(nuevo_prog.get("valor") or 0.0)
+            else:
+                etapa_progress_text.value = ""
+                etapa_progress_bar.value = 0
+                etapa_progress_box.visible = False
+
+            renderizar_stepper(motivo_eff)
 
         env = entorno_desde_config(config)
 
@@ -641,35 +1597,84 @@ def construir_vista_procesar(ctx: dict) -> dict:
                     comando_motor(fuente),
                     stdout=subprocess.PIPE,
                     stderr=subprocess.STDOUT,
-                    text=True,
-                    encoding="utf-8",
-                    errors="replace",
-                    bufsize=1,
+                    bufsize=0,
                     env=env,
                     cwd=str(BASE_DIR),
                     creationflags=SIN_VENTANA,
                 )
-                for linea in proceso.stdout:
-                    log_fn(linea.rstrip())
-                    dispatch_ui_fn(lambda l=linea.rstrip(): actualizar_progreso(l))
-                proceso.wait()
+                proc_ctrl["proceso"] = proceso
+                for linea in iterar_lineas_stream_bytes(proceso.stdout):
+                    if proc_ctrl["cancelado"]:
+                        break
+                    linea_limpia = linea.rstrip()
+                    if not linea_limpia:
+                        continue
+                    if parsear_linea_progreso(linea_limpia) is not None:
+                        dispatch_ui_fn(lambda l=linea_limpia: actualizar_progreso(l))
+                        continue
+                    log_fn(linea_limpia)
+                    dispatch_ui_fn(lambda l=linea_limpia: actualizar_progreso(l))
+                try:
+                    proceso.wait(timeout=5)
+                except Exception:
+                    detener_arbol_procesos(proceso, creationflags=SIN_VENTANA)
                 returncode = proceso.returncode
-                log_fn(f"[OK] Proceso finalizado (código {proceso.returncode}).")
+                if not proc_ctrl["cancelado"]:
+                    log_fn(f"[OK] Proceso finalizado (código {proceso.returncode}).")
             except Exception as ex:
-                log_fn(f"[ERROR] Error al ejecutar main.py: {ex}")
+                if not proc_ctrl["cancelado"]:
+                    log_fn(f"[ERROR] Error al ejecutar main.py: {ex}")
                 returncode = -1
             finally:
-                def _fin_proceso(rc=returncode, clips=clip_count["n"]):
+                cronometro_stop.set()
+                _limpiar_flag_pausa()
+                cancelado = bool(proc_ctrl["cancelado"])
+                borrar_clips = bool(proc_ctrl["borrar_clips"])
+                clips_root = Path(BASE_DIR) / "Clips_Listos"
+                clips_vod_dir = _carpeta_clips_vod_actual()
+                if cancelado:
+                    if clips_vod_dir is not None:
+                        parciales = limpiar_parciales_corrida(clips_vod_dir, proc_ctrl["foto"])
+                        if parciales:
+                            log_fn(f"[CONTROL] Limpiados {len(parciales)} archivo(s) parcial(es) video.part.mp4.")
+                    if borrar_clips:
+                        nuevos = detectar_clips_nuevos_corrida(clips_root, proc_ctrl["foto"], clips_vod_dir=clips_vod_dir)
+                        carpeta_desc = clips_vod_dir if (clips_vod_dir is not None and clips_vod_dir.is_dir()) else clips_root
+                        movidos = mover_clips_a_descartados(nuevos, carpeta_desc)
+                        log_fn(f"[CONTROL] Movidos {len(movidos)} clip(s) de esta corrida a _descartados.")
+                proc_ctrl["proceso"] = None
+                proc_ctrl["pausado_inmediato"] = False
+                proc_ctrl["crono"] = None
+
+                def _fin_proceso(rc=returncode, clips=clip_count["n"], fue_cancelado=cancelado, fue_descartado=borrar_clips):
                     estado["procesando"] = False
+                    progreso_etapa.clear()
+                    progreso_etapa.update(_progreso_vacio())
+                    etapa_progress_text.value = ""
+                    etapa_progress_bar.value = 0
+                    etapa_progress_box.visible = False
+                    _set_chip_procesando_texto("Procesando...", color=GOLD, visible=False)
                     try:
-                        chip_procesando.visible = False
                         actualizar_barra_estado_fn(False, "")
                     except Exception:
                         pass
                     btn_procesar.disabled = False
+                    _actualizar_botones_control(False)
                     proc_progress_ring.visible = False
-                    if rc == 0:
-                        set_paso(5, "completado", f"VOD procesado: {clips} clips listos")
+                    estados_stepper[:] = cerrar_stepper_al_finalizar(
+                        estados_stepper, rc, cancelado=fue_cancelado
+                    )
+                    if fue_cancelado:
+                        motivo = "Corrida descartada por el usuario" if fue_descartado else "Proceso detenido por el usuario"
+                        proc_progress_bar.value = 0
+                        proc_status_text.value = motivo
+                        renderizar_stepper(motivo)
+                        try:
+                            mostrar_toast(motivo, page=page)
+                        except Exception:
+                            pass
+                    elif rc == 0:
+                        renderizar_stepper(f"VOD procesado: {clips} clips listos")
                         proc_progress_bar.value = 1.0
                         proc_status_text.value = f"VOD procesado: {clips} clips listos"
                         btn_ir_galeria = boton(
@@ -695,7 +1700,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
                             pass
                     else:
                         motivo = "Proceso detenido" if (rc is not None and rc < 0) else f"Error (código {rc})"
-                        set_paso(4, "error", motivo)
+                        renderizar_stepper(motivo)
                         proc_status_text.value = motivo
                         try:
                             import winsound
@@ -769,6 +1774,16 @@ def construir_vista_procesar(ctx: dict) -> dict:
     proc_progress_bar = ft.ProgressBar(value=0, color=GOLD, bgcolor=SURFACE_ALT, visible=True)
     proc_timer_text = ft.Text("00:00", size=12, color=MUTED)
     proc_success_row = ft.Row([], spacing=10, visible=False)
+    etapa_progress_text = ft.Text("", size=11.5, color=GOLD)
+    etapa_progress_bar = ft.ProgressBar(value=0, color=GOLD, bgcolor=SURFACE_ALT)
+    etapa_progress_box = ft.Column(
+        [etapa_progress_text, etapa_progress_bar],
+        spacing=4,
+        visible=False,
+        tight=True,
+    )
+    estados_stepper: list[str] = ["pendiente"] * len(PASOS_PROCESO)
+    progreso_etapa: dict = _progreso_vacio()
 
     tarjeta_progreso = ft.Container(
         bgcolor=SURFACE,
@@ -786,8 +1801,10 @@ def construir_vista_procesar(ctx: dict) -> dict:
                     spacing=6,
                     vertical_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
+                etapa_progress_box,
                 ft.Row([proc_progress_ring, proc_status_text], spacing=8),
                 proc_progress_bar,
+                barra_acciones_proceso,
                 proc_success_row,
             ],
             spacing=10,
@@ -795,38 +1812,34 @@ def construir_vista_procesar(ctx: dict) -> dict:
         ),
     )
 
-    def set_paso(i: int, estado_paso: str, motivo: str = "") -> None:
+    def renderizar_stepper(motivo: str = "") -> None:
         for idx, (_, icono_base) in enumerate(PASOS_PROCESO):
-            if idx < i:
+            est = estados_stepper[idx] if idx < len(estados_stepper) else "pendiente"
+            if est in ("hecho", "completado"):
                 step_icons[idx].bgcolor = ft.Colors.with_opacity(0.16, GREEN)
                 step_icons[idx].border = ft.Border.all(1, GREEN)
                 step_icons[idx].content = ft.Icon(ft.Icons.CHECK, size=16, color=GREEN)
                 step_labels[idx].color = GREEN
-            elif idx == i:
-                if estado_paso == "activo":
-                    step_icons[idx].bgcolor = GOLD
-                    step_icons[idx].border = ft.Border.all(1, GOLD)
-                    step_icons[idx].content = ft.Icon(icono_base, size=16, color="#0A1018")
-                    step_labels[idx].color = GOLD
-                elif estado_paso == "error":
-                    step_icons[idx].bgcolor = RED
-                    step_icons[idx].border = ft.Border.all(1, RED)
-                    step_icons[idx].content = ft.Icon(ft.Icons.CLOSE, size=16, color="#FFFFFF")
-                    step_labels[idx].color = RED
-                elif estado_paso == "completado":
-                    step_icons[idx].bgcolor = ft.Colors.with_opacity(0.16, GREEN)
-                    step_icons[idx].border = ft.Border.all(1, GREEN)
-                    step_icons[idx].content = ft.Icon(ft.Icons.CHECK, size=16, color=GREEN)
-                    step_labels[idx].color = GREEN
+            elif est == "activo":
+                step_icons[idx].bgcolor = GOLD
+                step_icons[idx].border = ft.Border.all(1, GOLD)
+                step_icons[idx].content = ft.Icon(icono_base, size=16, color="#0A1018")
+                step_labels[idx].color = GOLD
+            elif est == "error":
+                step_icons[idx].bgcolor = RED
+                step_icons[idx].border = ft.Border.all(1, RED)
+                step_icons[idx].content = ft.Icon(ft.Icons.CLOSE, size=16, color="#FFFFFF")
+                step_labels[idx].color = RED
             else:
                 step_icons[idx].bgcolor = SURFACE_ALT
                 step_icons[idx].border = ft.Border.all(1, BORDER)
                 step_icons[idx].content = ft.Icon(icono_base, size=16, color=MUTED)
                 step_labels[idx].color = MUTED
         for l_idx, linea_ctrl in enumerate(step_lines):
-            if l_idx < i or (i >= len(PASOS_PROCESO) - 1 and estado_paso == "completado"):
+            est_izq = estados_stepper[l_idx] if l_idx < len(estados_stepper) else "pendiente"
+            if est_izq in ("hecho", "completado"):
                 linea_ctrl.bgcolor = GREEN
-            elif l_idx == i and estado_paso == "activo":
+            elif est_izq == "activo":
                 linea_ctrl.bgcolor = ft.Colors.with_opacity(0.45, GOLD)
             else:
                 linea_ctrl.bgcolor = BORDER
@@ -840,6 +1853,11 @@ def construir_vista_procesar(ctx: dict) -> dict:
             page.update()
         except Exception:
             pass
+
+    def set_paso(i: int, estado_paso: str, motivo: str = "") -> None:
+        if 0 <= i < len(estados_stepper):
+            estados_stepper[i] = "hecho" if estado_paso == "completado" else estado_paso
+        renderizar_stepper(motivo)
 
     tarjeta_vod = tarjeta(
         titulo_seccion("Recortar VOD", ft.Icons.MOVIE_CREATION),
@@ -951,4 +1969,21 @@ def construir_vista_procesar(ctx: dict) -> dict:
     }
 
 
-__all__ = ["construir_vista_procesar"]
+__all__ = [
+    "ControladorConsola",
+    "CronometroPausable",
+    "cerrar_stepper_al_finalizar",
+    "construir_vista_procesar",
+    "detectar_clips_nuevos_corrida",
+    "detener_arbol_procesos",
+    "iterar_lineas_stream_bytes",
+    "limpiar_parciales_corrida",
+    "mover_clips_a_descartados",
+    "parsear_linea_progreso",
+    "reanudar_arbol_procesos",
+    "reanudar_arbol_procesos_detallado",
+    "ruta_flag_pausa_ui",
+    "siguiente_estado_stepper",
+    "suspender_arbol_procesos",
+    "tomar_foto_salida",
+]

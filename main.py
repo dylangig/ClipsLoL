@@ -83,6 +83,18 @@ for _modname in ("publicador", "radar_camara", "titulos_ia", "generador_copy", "
 def normalizar_cortes(datos) -> list:
     if not isinstance(datos, list):
         return []
+    try:
+        cfg_norm = _cargar_config_seguro()
+    except Exception:
+        cfg_norm = {}
+    try:
+        score_minimo = float(config_get(cfg_norm, 'score_minimo', SCORE_MINIMO))
+    except (TypeError, ValueError):
+        score_minimo = float(SCORE_MINIMO)
+    try:
+        separacion_minima = float(config_get(cfg_norm, 'separacion_minima', SEPARACION_MINIMA))
+    except (TypeError, ValueError):
+        separacion_minima = float(SEPARACION_MINIMA)
     cortes = []
     for item in datos:
         if not isinstance(item, dict):
@@ -95,24 +107,42 @@ def normalizar_cortes(datos) -> list:
         razon = str(item.get('razon') or '').strip()
         score = _parsear_score(item.get('score'))
         if score is None:
-            score = SCORE_MINIMO
-            print(f"⚠️ Corte sin 'score' válido ('{titulo}') -> se conserva (score asumido {SCORE_MINIMO:.0f}).")
+            score = score_minimo
+            print(f"⚠️ Corte sin 'score' válido ('{titulo}') -> se conserva (score asumido {score_minimo:.1f}).")
         score = max(1.0, min(10.0, score))
-        cortes.append({'inicio': inicio, 'fin': fin, 'titulo': titulo or f'momento_{len(cortes) + 1}', 'razon': razon, 'score': score})
+        cortes.append({
+            'inicio': inicio,
+            'fin': fin,
+            'titulo': titulo or f'momento_{len(cortes) + 1}',
+            'razon': razon,
+            'score': score,
+            'ya_tiene_margen': bool(item.get('ya_tiene_margen', False)),
+        })
     cortes_ordenados = sorted(cortes, key=lambda c: c['inicio'])
     cortes_limpios = []
     for corte in cortes_ordenados:
-        if cortes_limpios and corte['inicio'] < cortes_limpios[-1]['fin'] + SEPARACION_MINIMA:
-            gap = corte['inicio'] - cortes_limpios[-1]['fin']
-            print(f"♻️ Descartado corte repetido/solapado (gap {gap:+.1f}s < {SEPARACION_MINIMA:.0f}s): {corte['inicio']:.1f}-{corte['fin']:.1f} ('{corte.get('titulo')}')")
-            continue
+        if cortes_limpios:
+            prev = cortes_limpios[-1]
+            if corte.get('ya_tiene_margen') and prev.get('ya_tiene_margen'):
+                if corte['fin'] <= prev['fin'] + 2.0:
+                    print(f"♻️ Descartado corte contenido/duplicado: {corte['inicio']:.1f}-{corte['fin']:.1f} ('{corte.get('titulo')}')")
+                    continue
+                if corte['inicio'] < prev['fin']:
+                    corte['inicio'] = prev['fin']
+                    if (corte['fin'] - corte['inicio']) < 6.0:
+                        print(f"♻️ Descartado corte tras recorte por solapamiento (< 6.0s): {corte['inicio']:.1f}-{corte['fin']:.1f} ('{corte.get('titulo')}')")
+                        continue
+            elif corte['inicio'] < prev['fin'] + separacion_minima:
+                gap = corte['inicio'] - prev['fin']
+                print(f"♻️ Descartado corte repetido/solapado (gap {gap:+.1f}s < {separacion_minima:.0f}s): {corte['inicio']:.1f}-{corte['fin']:.1f} ('{corte.get('titulo')}')")
+                continue
         cortes_limpios.append(corte)
     aprobados = []
     for corte in cortes_limpios:
-        if corte['score'] >= SCORE_MINIMO:
+        if corte['score'] >= score_minimo:
             aprobados.append(corte)
         else:
-            print(f"🗑️ Descartado por score bajo ({corte['score']:.0f}/10): '{corte['titulo']}'")
+            print(f"🗑️ Descartado por score bajo ({corte['score']:.1f}/10 < {score_minimo:.1f}): '{corte['titulo']}'")
     return aprobados
 
 
@@ -820,10 +850,21 @@ def seleccionar_top_clips(clips, top_n=0, score_minimo=6.2, **kw):
             v = c.get("score", 0)
         return v if v is not None else 0
 
-    filtrados = [c for c in (clips or []) if _sc(c) >= score_minimo]
+    lista = list(clips or [])
+    entraron = len(lista)
+    filtrados = [c for c in lista if _sc(c) >= score_minimo]
+    desc_score = entraron - len(filtrados)
     filtrados.sort(key=_sc, reverse=True)
-    if top_n and top_n > 0:
-        filtrados = filtrados[:top_n]
+    tope_eff = int(top_n or 0)
+    desc_tope = 0
+    if tope_eff > 0 and len(filtrados) > tope_eff:
+        desc_tope = len(filtrados) - tope_eff
+        filtrados = filtrados[:tope_eff]
+    sufijo = ", sin recortes" if (desc_score == 0 and desc_tope == 0) else ""
+    print(
+        f"🎯 Selección final: {entraron} → {len(filtrados)} "
+        f"(score_minimo={score_minimo:.1f}: -{desc_score}, tope={tope_eff}: -{desc_tope}{sufijo})"
+    )
     return filtrados
 
 
@@ -1343,6 +1384,20 @@ def _planificar_subcarpetas_partidas(cortes: list[dict]) -> list[tuple[dict, str
 
 
 # ------------------------------------------------------------------ Pipeline principal por VOD
+def formatear_resumen_etapas_vod(tiempos: dict, total_s: float | None = None) -> str:
+    """Formatea el resumen de tiempos por etapa al final de procesar_vod."""
+    orden = ("Whisper", "Eventos", "Visión", "Cortes", "Render")
+    vals = {k: max(0.0, float((tiempos or {}).get(k) or 0.0)) for k in orden}
+    suma = sum(vals.values())
+    tot = max(0.0, float(total_s)) if total_s is not None else suma
+    base_pct = tot if tot > 0.0 else suma
+    partes = []
+    for k in orden:
+        pct = (vals[k] / base_pct * 100.0) if base_pct > 0.0 else 0.0
+        partes.append(f"{k} {_fmt_dur(vals[k])} ({pct:.1f}%)")
+    return f"⏱️ Resumen por etapa (total {_fmt_dur(tot)}): " + " | ".join(partes)
+
+
 def procesar_vod(entry: dict) -> list:
     video_path: Path = entry.get('video')
     srt_path = entry.get('srt')
@@ -1350,6 +1405,14 @@ def procesar_vod(entry: dict) -> list:
         video_path = descargar_vod(entry.get('url'), entry.get('video'))
     srt_path = buscar_srt(video_path, srt_path)
     print(f'\n🎬 Procesando VOD: {video_path.name}')
+    t_vod_0 = time.perf_counter()
+    tiempos_etapas = {"Whisper": 0.0, "Eventos": 0.0, "Visión": 0.0, "Cortes": 0.0, "Render": 0.0}
+    try:
+        detector_jugadas.ULTIMOS_TIEMPOS_CLIENTE.update(
+            {"Whisper": 0.0, "Eventos": 0.0, "Visión": 0.0, "Cortes": 0.0}
+        )
+    except Exception:
+        pass
     duracion_total = obtener_duracion_video(video_path)
     try:
         _cfg_tope = _cargar_config_seguro()
@@ -1387,6 +1450,8 @@ def procesar_vod(entry: dict) -> list:
                     cortes_logger, srt_logger = detector_jugadas.obtener_cortes_cliente(
                         video_path, duracion_total, srt_path=srt_path
                     )
+                    for _k_t in ("Whisper", "Eventos", "Visión", "Cortes"):
+                        tiempos_etapas[_k_t] += float(detector_jugadas.ULTIMOS_TIEMPOS_CLIENTE.get(_k_t, 0.0))
                 except Exception as e:
                     print(f"⚠️ Error leyendo Eventos_LoL: {e}.")
                 if srt_logger is not None:
@@ -1405,6 +1470,8 @@ def procesar_vod(entry: dict) -> list:
                 cortes_logger, srt_logger = detector_jugadas.obtener_cortes_cliente(
                     video_path, duracion_total, srt_path=srt_path
                 )
+                for _k_t in ("Whisper", "Eventos", "Visión", "Cortes"):
+                    tiempos_etapas[_k_t] += float(detector_jugadas.ULTIMOS_TIEMPOS_CLIENTE.get(_k_t, 0.0))
             except Exception as e:
                 print(f'⚠️ Error leyendo Eventos_LoL: {e}')
             if srt_logger is not None:
@@ -1416,16 +1483,25 @@ def procesar_vod(entry: dict) -> list:
                 print(f'✅ Cortes desde Eventos_LoL ({len(cortes)}).')
             else:
                 if srt_path is None:
+                    t_wh_fb = time.perf_counter()
                     srt_path = generar_srt_nativo(video_path)
+                    tiempos_etapas["Whisper"] += time.perf_counter() - t_wh_fb
                 if srt_path is None:
                     raise FileNotFoundError(f'No se encontró ni se pudo generar .srt para: {video_path}')
+                t_cor_fb = time.perf_counter()
+                print("@@PROGRESS etapa=cortes estado=inicio", flush=True)
                 texto_transcripcion = leer_srt_texto(srt_path)
                 cortes = obtener_cortes_cohere(texto_transcripcion)
+                tiempos_etapas["Cortes"] += time.perf_counter() - t_cor_fb
+                print("@@PROGRESS etapa=cortes estado=fin", flush=True)
             if cortes:
                 guardar_cortes_cache(video_path, cortes)
     if not cortes:
         print('⚠️ No se generaron cortes para este VOD. Continuando con la siguiente.')
+        print(formatear_resumen_etapas_vod(tiempos_etapas, total_s=time.perf_counter() - t_vod_0))
         return []
+    t_cortes_sel0 = time.perf_counter()
+    print("@@PROGRESS etapa=cortes estado=inicio", flush=True)
     try:
         _resolver_campeon_unico(cortes)
     except Exception:
@@ -1435,7 +1511,7 @@ def procesar_vod(entry: dict) -> list:
     except Exception:
         pass
     try:
-        _top_n_cfg = int(config_get(_cfg_tope, 'top_n_clips', 0) or 0)
+        _top_n_cfg = limite_clips_efectivo(_cfg_tope)
         _score_min_cfg = float(config_get(_cfg_tope, 'score_minimo', 6.2) or 6.2)
         cortes = seleccionar_top_clips(cortes, top_n=_top_n_cfg, score_minimo=_score_min_cfg)
     except Exception:
@@ -1445,11 +1521,16 @@ def procesar_vod(entry: dict) -> list:
     except Exception:
         tope_teamfight = 70.0
     plan_partidas = _planificar_subcarpetas_partidas(cortes)
+    tiempos_etapas["Cortes"] += time.perf_counter() - t_cortes_sel0
+    print("@@PROGRESS etapa=cortes estado=fin", flush=True)
     os.makedirs(CLIPS_DIR, exist_ok=True)
     generados = []
     total = len(plan_partidas)
+    print("@@PROGRESS etapa=render estado=inicio", flush=True)
     for paso_actual, (corte, subcarpeta_partida, idx_en_partida) in enumerate(plan_partidas, start=1):
+        esperar_si_pausado(f"Render clip {paso_actual}/{total}")
         pct = int(paso_actual / max(total, 1) * 100)
+        print(f"@@PROGRESS etapa=render clip={paso_actual}/{total} pct={pct}", flush=True)
         ancho = 20
         llenos = int(round(pct / 100 * ancho))
         barra = '█' * llenos + '░' * (ancho - llenos)
@@ -1487,12 +1568,14 @@ def procesar_vod(entry: dict) -> list:
             if _clave in corte and corte.get(_clave) is not None:
                 corte_final[_clave] = corte.get(_clave)
         if VISION_ACTIVADA and not usar_corte_completo and not corte_final.get('refinado_vision'):
+            t_vis_c0 = time.perf_counter()
             try:
                 ia_clientes.analizar_jugada_vision_unificada(
                     video_path, corte_final, duracion_total, config=_cfg_tope
                 )
             except Exception:
                 pass
+            tiempos_etapas["Visión"] += time.perf_counter() - t_vis_c0
         try:
             recortar_duracion_maxima(corte_final, tope=tope_corte)
         except Exception:
@@ -1504,6 +1587,7 @@ def procesar_vod(entry: dict) -> list:
                 corte_final['inicio'] = max(0.0, corte_final['fin'] - tope_corte)
         except (TypeError, ValueError):
             pass
+        t_ren0 = time.perf_counter()
         try:
             try:
                 output_path = generar_clip_ffmpeg(
@@ -1594,6 +1678,10 @@ def procesar_vod(entry: dict) -> list:
         except Exception as e:
             print(f"❌ Falló el clip #{paso_actual} ('{corte.get('titulo')}'): {e}")
             continue
+        finally:
+            tiempos_etapas["Render"] += time.perf_counter() - t_ren0
+    print("@@PROGRESS etapa=render estado=fin", flush=True)
+    print(formatear_resumen_etapas_vod(tiempos_etapas, total_s=time.perf_counter() - t_vod_0))
     return generados
 
 
