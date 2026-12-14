@@ -718,6 +718,33 @@ def guardar_metadatos(carpeta_clip: Path, titulo: str, razon: str, corte: dict |
         cta_ov = str(
             corte.get('cta_overlay') or corte.get('cta') or existente.get('cta_overlay') or ''
         ).strip()
+        momentos_rel: list[float] | None = None
+        raw_moms = corte.get('momentos')
+        if isinstance(raw_moms, list) and raw_moms and corte.get('inicio') is not None:
+            try:
+                ini_c = float(corte.get('inicio'))
+                fin_c = float(corte.get('fin')) if corte.get('fin') is not None else None
+                dur_c = max(0.0, fin_c - ini_c) if fin_c is not None else None
+                calc_moms: list[float] = []
+                for t_m in raw_moms:
+                    try:
+                        rel_m = round(float(t_m) - ini_c, 2)
+                    except (TypeError, ValueError):
+                        continue
+                    if rel_m >= 0.0 and (dur_c is None or rel_m <= dur_c):
+                        calc_moms.append(rel_m)
+                momentos_rel = sorted(set(calc_moms))
+            except (TypeError, ValueError):
+                momentos_rel = None
+        if momentos_rel is None and isinstance(corte.get('momentos_rel'), list):
+            try:
+                momentos_rel = [round(float(x), 2) for x in corte['momentos_rel']]
+            except (TypeError, ValueError):
+                momentos_rel = None
+        if momentos_rel is None and isinstance(existente.get('momentos_rel'), list):
+            momentos_rel = list(existente['momentos_rel'])
+        if momentos_rel is None:
+            momentos_rel = []
         payload = {
             **existente,
             'titulo': titulo,
@@ -740,6 +767,7 @@ def guardar_metadatos(carpeta_clip: Path, titulo: str, razon: str, corte: dict |
             'es_teamfight': bool(corte.get('es_teamfight')),
             'inicio': corte.get('inicio'),
             'fin': corte.get('fin'),
+            'momentos_rel': momentos_rel,
             'hashtags': HASHTAGS,
         }
         if gancho_ov:

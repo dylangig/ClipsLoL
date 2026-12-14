@@ -12,10 +12,21 @@ from pathlib import Path
 
 import flet as ft
 
+try:
+    import render_graficos as _rg_mod
+except Exception:
+    _rg_mod = None
+
+try:
+    import compilador as _comp_mod
+except Exception:
+    _comp_mod = None
+
 from ui.tema import (
     AMBER,
     BORDER,
     CONSOLA_BG,
+    CYAN,
     GOLD,
     GREEN,
     MUTED,
@@ -32,6 +43,32 @@ from ui.tema import (
     tarjeta,
     titulo_seccion,
 )
+
+
+def calcular_foco_desde_evento(e, ancho: float, alto: float) -> tuple[float, float] | None:
+    """Extrae y normaliza ``(fx, fy)`` en ``[0.0, 1.0]`` desde un evento de toque/arrastre de Flet."""
+    if e is None or not ancho or not alto or float(ancho) <= 0 or float(alto) <= 0:
+        return None
+    lx = ly = None
+    lp = getattr(e, "local_position", None)
+    if lp is not None:
+        if isinstance(lp, dict):
+            lx = lp.get("x", lp.get("dx"))
+            ly = lp.get("y", lp.get("dy"))
+        else:
+            lx = getattr(lp, "x", getattr(lp, "dx", None))
+            ly = getattr(lp, "y", getattr(lp, "dy", None))
+    if lx is None or ly is None:
+        lx = getattr(e, "local_x", getattr(e, "x", None))
+        ly = getattr(e, "local_y", getattr(e, "y", None))
+    if lx is None or ly is None:
+        return None
+    try:
+        fx = max(0.0, min(1.0, float(lx) / float(ancho)))
+        fy = max(0.0, min(1.0, float(ly) / float(alto)))
+    except (TypeError, ValueError):
+        return None
+    return (round(fx, 4), round(fy, 4))
 
 
 def construir_vista_galeria(ctx: dict) -> dict:
@@ -299,8 +336,21 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         height=_PREV916_H,
                         fit=ft.BoxFit.COVER,
                     )
+                    try:
+                        ed_foco_bg_host.content = ft.Image(
+                            src=str(dest),
+                            width=ed_foco_w,
+                            height=ed_foco_h,
+                            fit=ft.BoxFit.COVER,
+                        )
+                    except Exception:
+                        pass
                 else:
                     preview_916_bg_host.content = _placeholder_preview_916()
+                    try:
+                        ed_foco_bg_host.content = _placeholder_foco_edicion()
+                    except Exception:
+                        pass
                 try:
                     page.update()
                 except Exception:
@@ -902,6 +952,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
             pass
         reproducir(carpeta)
         _actualizar_restaurar_gal()
+        try:
+            _sincronizar_edicion_rapida(carpeta, meta_clip_d)
+        except Exception:
+            pass
         page.update()
 
         def _cargar_duracion_worker() -> None:
@@ -920,6 +974,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 gal_sel_lbl.value = f"Duración seleccionada: {dur:.1f} s"
                 gal_fin_lbl.value = f"Fin: {_fmt_seg(dur)}"
                 gal_range_slider._prev = (0.0, float(dur))
+                if not (ed_puntos_field.value or "").strip() and dur > 0:
+                    ed_puntos_field.value = str(max(3.0, round(dur - 8.0, 1)))
             except Exception:
                 gal_duracion.value = ""
             try:
@@ -1102,6 +1158,22 @@ def construir_vista_galeria(ctx: dict) -> dict:
         tooltip_texto: str | None = None,
         etiqueta_header: str | None = None,
     ) -> ft.Container:
+        meta_it = _leer_json_dict(carpeta / "metadata.json")
+        badge_ver: list[ft.Control] = []
+        if meta_it.get("version_editada"):
+            if _rg_mod is not None:
+                _, ver_n = _rg_mod.nombre_base_familia_clip(carpeta.name)
+            else:
+                ver_n = 2
+            badge_ver.append(
+                ft.Container(
+                    bgcolor=ft.Colors.with_opacity(0.14, CYAN),
+                    border=ft.Border.all(1, ft.Colors.with_opacity(0.35, CYAN)),
+                    border_radius=6,
+                    padding=ft.Padding.symmetric(horizontal=5, vertical=1),
+                    content=ft.Text(f"v{max(2, ver_n)}", size=9.5, weight=ft.FontWeight.W_600, color=CYAN),
+                )
+            )
         return ft.Container(
             border_radius=8,
             ink=True,
@@ -1136,6 +1208,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                                         bgcolor=estado_col,
                                     ),
                                     ft.Text(estado_lbl, size=10, color=estado_col),
+                                    *badge_ver,
                                 ],
                                 spacing=4,
                                 tight=True,
@@ -1414,6 +1487,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
         clip_actual["todos"] = todos_ordenados
         clip_actual["por_partida"] = clips_por_partida_lbl
+        clip_actual["rutas_partidas"] = {
+            c["grupo_raw"]: c["ruta_dir"]
+            for c in carpetas_ui
+            if c["nombre"].lower() != "montajes"
+        }
+        try:
+            _refrescar_partidas_compilador()
+        except Exception:
+            pass
 
         # Registro y cola para indicadores discretos de estado por clip
         clips_reg: dict = {}
@@ -1684,6 +1766,881 @@ def construir_vista_galeria(ctx: dict) -> dict:
     gal_range_slider = ft.RangeSlider(min=0, max=1, start_value=0, end_value=1, divisions=1, active_color=GOLD, inactive_color=BORDER)
     gal_range_slider.on_change = lambda e: _on_gal_range_change(e)
     gal_duracion = ft.Text("", size=11, color=MUTED)
+    # ---------------------------------------------------------- Edición rápida (v2)
+    def _base_dir_edicion() -> Path:
+        try:
+            return _clips_dir().parent
+        except Exception:
+            return Path(".")
+
+    ed_foco_w, ed_foco_h = 162, 288
+    ed_foco_state = {"fx": 0.5, "fy": 0.5}
+    ed_presets_cache = (
+        _rg_mod.cargar_presets_edicion(_base_dir_edicion())
+        if _rg_mod is not None
+        else {}
+    )
+
+    ed_preset_dd = ft.Dropdown(
+        label="Preset de edición",
+        value=next(iter(ed_presets_cache.keys()), "Zoom clásico (limpio)"),
+        options=[ft.DropdownOption(key=k, text=k) for k in ed_presets_cache.keys()],
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=12,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        dense=True,
+        height=40,
+        expand=True,
+    )
+    ed_puntos_field = campo(
+        "Puntos de zoom (segundos, separados por coma)",
+        hint_text="ej. 8.5, 14.2",
+        expand=True,
+    )
+    ed_intensidad_dd = ft.Dropdown(
+        label="Intensidad",
+        value="medio",
+        options=[
+            ft.DropdownOption(key="suave", text="Suave"),
+            ft.DropdownOption(key="medio", text="Medio"),
+            ft.DropdownOption(key="fuerte", text="Fuerte"),
+        ],
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=12,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        dense=True,
+        height=40,
+        width=150,
+    )
+    ed_pulso_sw = ft.Switch(label="Pulso de impacto", value=False, active_color=GOLD)
+    ed_slowmo_sw = ft.Switch(label="Slow-mo breve (0.5x)", value=False, active_color=GOLD)
+    ed_setup_sw = ft.Switch(label="Acelerar setup previo (1.3x)", value=False, active_color=GOLD)
+    ed_estado_lbl = ft.Text("", size=11.5, color=MUTED)
+    ed_foco_lbl = ft.Text("Foco: (0.50, 0.50)", size=11, color=MUTED)
+
+    def _reintentar_frame_foco(e=None) -> None:
+        carp = clip_actual.get("carpeta")
+        if not carp:
+            mostrar_toast("Seleccioná un clip primero", tipo="error", page=page)
+            return
+        vp = carp / "video.mp4"
+        if not vp.is_file():
+            mostrar_toast("No se encontró video.mp4 del clip", tipo="error", page=page)
+            return
+        pts = _parsear_puntos_edicion()
+        seg_obj = pts[0] if pts else None
+        if seg_obj is None:
+            try:
+                p_ctrl = player_host.content
+                pos = getattr(p_ctrl, "position", None)
+                if isinstance(pos, (int, float)) and pos >= 0:
+                    seg_obj = float(pos)
+                elif hasattr(pos, "in_milliseconds"):
+                    seg_obj = float(pos.in_milliseconds) / 1000.0
+            except Exception:
+                seg_obj = None
+        if seg_obj is None:
+            seg_obj = 2.0
+
+        def _worker_frame_foco() -> None:
+            ffmpeg_bin = _ubicar_binario_edicion("ffmpeg")
+            dest = Path(tempfile.gettempdir()) / f"clipslol_foco_{os.getpid()}_{int(time.time() * 1000)}.jpg"
+            ok_ext = False
+            for t_cand in (max(0.0, float(seg_obj)), 1.0, 0.2):
+                try:
+                    r_f = subprocess.run(
+                        [
+                            ffmpeg_bin, "-y",
+                            "-ss", f"{t_cand:.3f}",
+                            "-i", str(vp),
+                            "-frames:v", "1",
+                            "-q:v", "4",
+                            "-loglevel", "error",
+                            str(dest),
+                        ],
+                        capture_output=True,
+                        timeout=15,
+                        creationflags=SIN_VENTANA,
+                    )
+                    if r_f.returncode == 0 and dest.is_file() and dest.stat().st_size > 0:
+                        ok_ext = True
+                        break
+                except Exception:
+                    continue
+
+            def _ui_frame():
+                if ok_ext and dest.is_file():
+                    ed_foco_bg_host.content = ft.Image(
+                        src=str(dest),
+                        width=ed_foco_w,
+                        height=ed_foco_h,
+                        fit=ft.BoxFit.COVER,
+                    )
+                    try:
+                        ed_foco_stack.update()
+                    except Exception:
+                        try:
+                            page.update()
+                        except Exception:
+                            pass
+                else:
+                    mostrar_toast("No se pudo extraer el frame del clip", tipo="error", page=page)
+
+            _dispatch_ui(_ui_frame)
+
+        threading.Thread(target=_worker_frame_foco, daemon=True).start()
+
+    def _placeholder_foco_edicion() -> ft.Control:
+        return ft.Container(
+            width=ed_foco_w,
+            height=ed_foco_h,
+            bgcolor="#070C14",
+            alignment=ft.Alignment.CENTER,
+            padding=8,
+            content=ft.Column(
+                [
+                    ft.Icon(ft.Icons.IMAGE_SEARCH, size=24, color=MUTED),
+                    ft.Text(
+                        "Sin frame cargado.\nClic para fijar foco.",
+                        size=10.5,
+                        color=MUTED,
+                        text_align=ft.TextAlign.CENTER,
+                    ),
+                ],
+                spacing=6,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                alignment=ft.MainAxisAlignment.CENTER,
+                tight=True,
+            ),
+        )
+
+    ed_foco_bg_host = ft.Container(
+        width=ed_foco_w,
+        height=ed_foco_h,
+        content=_placeholder_foco_edicion(),
+    )
+    ed_foco_marker = ft.Container(
+        width=22,
+        height=22,
+        border_radius=11,
+        border=ft.Border.all(2.5, GOLD),
+        bgcolor=ft.Colors.with_opacity(0.30, GOLD),
+        alignment=ft.Alignment.CENTER,
+        content=ft.Container(width=6, height=6, border_radius=3, bgcolor=RED),
+        left=ed_foco_w * 0.5 - 11,
+        top=ed_foco_h * 0.5 - 11,
+    )
+    ed_foco_stack = ft.Stack(
+        [
+            ed_foco_bg_host,
+            ed_foco_marker,
+        ],
+        width=ed_foco_w,
+        height=ed_foco_h,
+    )
+
+    def _actualizar_marcador_foco(fx: float, fy: float) -> None:
+        fx_c = max(0.0, min(1.0, float(fx)))
+        fy_c = max(0.0, min(1.0, float(fy)))
+        ed_foco_state["fx"] = round(fx_c, 4)
+        ed_foco_state["fy"] = round(fy_c, 4)
+        ed_foco_marker.left = fx_c * ed_foco_w - 11
+        ed_foco_marker.top = fy_c * ed_foco_h - 11
+        ed_foco_lbl.value = f"Foco: ({fx_c:.2f}, {fy_c:.2f})"
+        try:
+            ed_foco_stack.update()
+            ed_foco_lbl.update()
+            return
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _on_tap_foco(e) -> None:
+        coords = calcular_foco_desde_evento(e, ed_foco_w, ed_foco_h)
+        if coords is None:
+            return
+        _actualizar_marcador_foco(coords[0], coords[1])
+
+    ed_foco_selector = ft.Container(
+        width=ed_foco_w,
+        height=ed_foco_h,
+        border_radius=10,
+        border=ft.Border.all(1, BORDER),
+        bgcolor="#070C14",
+        clip_behavior=ft.ClipBehavior.HARD_EDGE,
+        content=ft.GestureDetector(
+            width=ed_foco_w,
+            height=ed_foco_h,
+            mouse_cursor=ft.MouseCursor.CLICK,
+            on_tap_down=_on_tap_foco,
+            on_tap_up=_on_tap_foco,
+            on_pan_down=_on_tap_foco,
+            on_pan_start=_on_tap_foco,
+            on_pan_update=_on_tap_foco,
+            content=ed_foco_stack,
+        ),
+    )
+
+    def _aplicar_preset_edicion(e=None) -> None:
+        nombre_p = ed_preset_dd.value
+        vals = ed_presets_cache.get(nombre_p)
+        if not isinstance(vals, dict):
+            return
+        ed_intensidad_dd.value = str(vals.get("intensidad", "medio")).lower()
+        ed_pulso_sw.value = bool(vals.get("pulso_impacto", False))
+        ed_slowmo_sw.value = bool(vals.get("slowmo_impacto", False))
+        ed_setup_sw.value = bool(vals.get("acelerar_setup", False))
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    ed_preset_dd.on_select = _aplicar_preset_edicion
+
+    def _abrir_guardar_preset_edicion(e=None) -> None:
+        if _rg_mod is None:
+            return
+        nombre_tf = campo("Nombre del preset", hint_text="ej. Mi zoom toplane")
+
+        def _confirmar_guardar(ev=None):
+            nom = (nombre_tf.value or "").strip()
+            if not nom:
+                mostrar_toast("Ingresá un nombre para el preset", tipo="error", page=page)
+                return
+            try:
+                nuevos = _rg_mod.guardar_preset_edicion(
+                    nom,
+                    {
+                        "intensidad": ed_intensidad_dd.value or "medio",
+                        "pulso_impacto": bool(ed_pulso_sw.value),
+                        "slowmo_impacto": bool(ed_slowmo_sw.value),
+                        "acelerar_setup": bool(ed_setup_sw.value),
+                    },
+                    base_dir=_base_dir_edicion(),
+                )
+                ed_presets_cache.clear()
+                ed_presets_cache.update(nuevos)
+                ed_preset_dd.options = [ft.DropdownOption(key=k, text=k) for k in ed_presets_cache.keys()]
+                ed_preset_dd.value = nom
+                cerrar_dialogo(dlg_pre, page)
+                mostrar_toast(f"Preset '{nom}' guardado en presets_edicion.json", page=page)
+            except Exception as ex:
+                mostrar_toast(f"Error guardando preset: {ex}", tipo="error", page=page)
+
+        dlg_pre = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Guardar preset de edición"),
+            content=nombre_tf,
+            actions=[
+                ft.TextButton(content="Cancelar", on_click=lambda ev: cerrar_dialogo(dlg_pre, page)),
+                boton("Guardar", icono=ft.Icons.SAVE, primario=True, on_click=_confirmar_guardar),
+            ],
+        )
+        abrir_dialogo(dlg_pre, page)
+
+    def _parsear_puntos_edicion() -> list[float]:
+        raw = (ed_puntos_field.value or "").strip()
+        pts: list[float] = []
+        for tok in raw.split(","):
+            tok = tok.strip()
+            if not tok:
+                continue
+            try:
+                v = float(tok)
+                if v >= 0.0:
+                    pts.append(round(v, 2))
+            except ValueError:
+                pass
+        return sorted(set(pts))
+
+    def _auto_puntos_kills(e=None) -> None:
+        carp = clip_actual.get("carpeta")
+        if not carp:
+            return
+        meta_c = _leer_json_dict(carp / "metadata.json")
+        moms = meta_c.get("momentos_rel")
+        if isinstance(moms, list) and moms:
+            ed_puntos_field.value = ", ".join(f"{float(t):.1f}" for t in moms if isinstance(t, (int, float)))
+        else:
+            dur_val = float(getattr(gal_range_slider, "max", 0) or 0)
+            ed_puntos_field.value = str(max(3.0, round(dur_val - 8.0, 1))) if dur_val > 0 else "5.0"
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _usar_segundo_actual(e=None) -> None:
+        seg = None
+        try:
+            p_ctrl = player_host.content
+            pos = getattr(p_ctrl, "position", None)
+            if isinstance(pos, (int, float)) and pos >= 0:
+                seg = float(pos)
+            elif hasattr(pos, "in_milliseconds"):
+                seg = float(pos.in_milliseconds) / 1000.0
+        except Exception:
+            seg = None
+        if seg is None:
+            try:
+                seg = float(gal_range_slider.start_value or 0.0)
+            except Exception:
+                seg = 5.0
+        actuales = _parsear_puntos_edicion()
+        seg_r = round(max(0.0, seg), 1)
+        if seg_r not in actuales:
+            actuales.append(seg_r)
+            actuales.sort()
+        ed_puntos_field.value = ", ".join(f"{x:.1f}" for x in actuales)
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _sincronizar_edicion_rapida(carpeta: Path, meta_d: dict | None = None) -> None:
+        meta_c = meta_d if isinstance(meta_d, dict) else _leer_json_dict(carpeta / "metadata.json")
+        moms = meta_c.get("momentos_rel")
+        if isinstance(moms, list) and moms:
+            ed_puntos_field.value = ", ".join(f"{float(t):.1f}" for t in moms if isinstance(t, (int, float)))
+        else:
+            ed_puntos_field.value = ""
+        receta = meta_c.get("edicion_receta") if isinstance(meta_c.get("edicion_receta"), dict) else None
+        if receta:
+            foco_r = receta.get("foco")
+            if isinstance(foco_r, (list, tuple)) and len(foco_r) >= 2:
+                _actualizar_marcador_foco(float(foco_r[0]), float(foco_r[1]))
+            ed_intensidad_dd.value = str(receta.get("intensidad", "medio")).lower()
+            ed_pulso_sw.value = bool(receta.get("pulso_impacto", False))
+            ed_slowmo_sw.value = bool(receta.get("slowmo_impacto", False))
+            ed_setup_sw.value = bool(receta.get("acelerar_setup", False))
+        variantes = _rg_mod.listar_variantes_familia_clip(carpeta) if _rg_mod is not None else []
+        btn_ed_quedarse.visible = len(variantes) > 1
+        ed_estado_lbl.value = ""
+
+    def _foco_gameplay_actual() -> tuple[float, float]:
+        fx_c, fy_c = float(ed_foco_state["fx"]), float(ed_foco_state["fy"])
+        if _rg_mod is not None and hasattr(_rg_mod, "mapear_foco_canvas_a_gameplay"):
+            try:
+                gp_y = int(_rg_mod.obtener_layout_activo(config).get("gameplay_y", 640) or 640)
+            except Exception:
+                gp_y = 640
+            return _rg_mod.mapear_foco_canvas_a_gameplay(fx_c, fy_c, gameplay_y=gp_y, canvas_h=1920)
+        return (fx_c, fy_c)
+
+    def _lanzar_preview_edicion(e=None) -> None:
+        carp = clip_actual.get("carpeta")
+        if not carp or _rg_mod is None:
+            mostrar_toast("Seleccioná un clip primero", tipo="error", page=page)
+            return
+        pts = _parsear_puntos_edicion()
+        foco_gp = _foco_gameplay_actual()
+        btn_ed_preview.disabled = True
+        btn_ed_generar.disabled = True
+        ed_estado_lbl.value = "Generando preview rápido (6–8 s)..."
+        page.update()
+
+        def _worker():
+            try:
+                prev_path = _rg_mod.generar_preview_edicion_clip(
+                    carp,
+                    puntos_zoom=pts or None,
+                    intensidad=ed_intensidad_dd.value or "medio",
+                    foco=foco_gp,
+                    pulso_impacto=bool(ed_pulso_sw.value),
+                    slowmo_impacto=bool(ed_slowmo_sw.value),
+                    config=config,
+                )
+
+                def _ok():
+                    btn_ed_preview.disabled = False
+                    btn_ed_generar.disabled = False
+                    ed_estado_lbl.value = f"Preview listo: {prev_path.name}"
+                    _recargar_video_player_galeria(prev_path)
+                    mostrar_toast("Preview rápido listo", page=page)
+                    page.update()
+
+                _dispatch_ui(_ok)
+            except Exception as ex:
+                def _err(msg=str(ex)):
+                    btn_ed_preview.disabled = False
+                    btn_ed_generar.disabled = False
+                    ed_estado_lbl.value = f"Error preview: {msg}"
+                    mostrar_toast(f"Error en preview: {msg}", tipo="error", page=page)
+                    page.update()
+
+                _dispatch_ui(_err)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _lanzar_generar_version(e=None) -> None:
+        carp = clip_actual.get("carpeta")
+        if not carp or _rg_mod is None:
+            mostrar_toast("Seleccioná un clip primero", tipo="error", page=page)
+            return
+        pts = _parsear_puntos_edicion()
+        foco_gp = _foco_gameplay_actual()
+        btn_ed_preview.disabled = True
+        btn_ed_generar.disabled = True
+        ed_estado_lbl.value = "Renderizando versión editada _vN..."
+        page.update()
+
+        def _worker():
+            try:
+                nueva_carp = _rg_mod.generar_version_editada_clip(
+                    carp,
+                    puntos_zoom=pts or None,
+                    intensidad=ed_intensidad_dd.value or "medio",
+                    foco=foco_gp,
+                    pulso_impacto=bool(ed_pulso_sw.value),
+                    slowmo_impacto=bool(ed_slowmo_sw.value),
+                    acelerar_setup=bool(ed_setup_sw.value),
+                    aplicar_overlays=True,
+                    config=config,
+                )
+
+                def _ok():
+                    btn_ed_preview.disabled = False
+                    btn_ed_generar.disabled = False
+                    ed_estado_lbl.value = f"Versión generada: {nueva_carp.name}"
+                    cargar_galeria()
+                    seleccionar_clip(nueva_carp)
+                    mostrar_toast(f"Versión creada: {nueva_carp.name}", page=page)
+                    page.update()
+
+                _dispatch_ui(_ok)
+            except Exception as ex:
+                def _err(msg=str(ex)):
+                    btn_ed_preview.disabled = False
+                    btn_ed_generar.disabled = False
+                    ed_estado_lbl.value = f"Error generando versión: {msg}"
+                    mostrar_toast(f"Error generando versión: {msg}", tipo="error", page=page)
+                    page.update()
+
+                _dispatch_ui(_err)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _confirmar_quedarse_version(e=None) -> None:
+        carp = clip_actual.get("carpeta")
+        if not carp or _rg_mod is None:
+            return
+        variantes = _rg_mod.listar_variantes_familia_clip(carp)
+        otras = [v for v in variantes if v.resolve() != carp.resolve()]
+        if not otras:
+            btn_ed_quedarse.visible = False
+            page.update()
+            return
+        lista_txt = "\n".join(f"  • {v.name}" for v in otras)
+
+        def _aceptar(ev=None):
+            cerrar_dialogo(dlg_ver, page)
+            try:
+                movidas = _rg_mod.quedarse_con_version_clip(carp)
+                cargar_galeria()
+                seleccionar_clip(carp)
+                mostrar_toast(
+                    f"Se movieron {len(movidas)} variante(s) a _descartados",
+                    page=page,
+                )
+            except Exception as ex:
+                mostrar_toast(f"Error moviendo variantes: {ex}", tipo="error", page=page)
+
+        dlg_ver = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Quedarme con esta versión"),
+            content=ft.Text(
+                f"Se conservará '{carp.name}' y se moverán a _descartados/ las siguientes variantes:\n\n{lista_txt}",
+                size=12.5,
+            ),
+            actions=[
+                ft.TextButton(content="Cancelar", on_click=lambda ev: cerrar_dialogo(dlg_ver, page)),
+                boton("Confirmar", icono=ft.Icons.CHECK_CIRCLE, primario=True, on_click=_aceptar),
+            ],
+        )
+        abrir_dialogo(dlg_ver, page)
+
+    btn_ed_preview = boton(
+        "Preview rápido (6–8 s)",
+        icono=ft.Icons.PREVIEW,
+        on_click=_lanzar_preview_edicion,
+    )
+    btn_ed_generar = boton(
+        "Generar versión _vN",
+        icono=ft.Icons.AUTO_FIX_HIGH,
+        primario=True,
+        on_click=_lanzar_generar_version,
+    )
+    btn_ed_quedarse = boton(
+        "Quedarme con esta versión",
+        icono=ft.Icons.CHECK_CIRCLE_OUTLINE,
+        on_click=_confirmar_quedarse_version,
+        visible=False,
+    )
+
+    tarjeta_edicion_rapida = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+        content=ft.ExpansionTile(
+            title=titulo_seccion("Edición rápida (v2)", ft.Icons.ZOOM_IN),
+            subtitle=ft.Text("Zoom de impacto, foco interactivo y efectos no destructivos (_vN)", size=11, color=MUTED),
+            expanded=False,
+            dense=True,
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=12, top=6),
+            controls=[
+                ft.Column(
+                    [
+                        ft.Row(
+                            [
+                                ed_preset_dd,
+                                boton("Guardar preset", icono=ft.Icons.BOOKMARK_ADD, on_click=_abrir_guardar_preset_edicion),
+                            ],
+                            spacing=8,
+                        ),
+                        ft.Row([ed_puntos_field], spacing=6),
+                        ft.Row(
+                            [
+                                ft.TextButton(content="Usar segundo actual", icon=ft.Icons.SCHEDULE, on_click=_usar_segundo_actual),
+                                ft.TextButton(content="Auto (kills)", icon=ft.Icons.AUTO_AWESOME, on_click=_auto_puntos_kills),
+                            ],
+                            spacing=6,
+                            wrap=True,
+                        ),
+                        ft.Row(
+                            [
+                                ft.Column(
+                                    [
+                                        ed_foco_selector,
+                                        ed_foco_lbl,
+                                        ft.Row(
+                                            [
+                                                ft.TextButton(
+                                                    content="Centrar (0.5, 0.5)",
+                                                    on_click=lambda ev: _actualizar_marcador_foco(0.5, 0.5),
+                                                ),
+                                                ft.TextButton(
+                                                    content="Capturar frame",
+                                                    on_click=_reintentar_frame_foco,
+                                                ),
+                                            ],
+                                            spacing=2,
+                                            tight=True,
+                                        ),
+                                    ],
+                                    spacing=4,
+                                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                    tight=True,
+                                ),
+                                ft.Column(
+                                    [
+                                        ed_intensidad_dd,
+                                        ed_pulso_sw,
+                                        ed_slowmo_sw,
+                                        ed_setup_sw,
+                                    ],
+                                    spacing=6,
+                                    tight=True,
+                                    expand=True,
+                                ),
+                            ],
+                            spacing=14,
+                            vertical_alignment=ft.CrossAxisAlignment.START,
+                        ),
+                        ft.Row([btn_ed_preview, btn_ed_generar, btn_ed_quedarse], spacing=8, wrap=True),
+                        ed_estado_lbl,
+                    ],
+                    spacing=10,
+                    tight=True,
+                ),
+            ],
+        ),
+    )
+
+    # ---------------------------------------------------------- Compilador de montajes
+    comp_state = {"segmentos": []}
+    comp_partida_dd = ft.Dropdown(
+        label="Partida",
+        options=[],
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=12,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        dense=True,
+        height=40,
+        expand=True,
+    )
+    comp_victima_field = campo(
+        "Filtrar por víctima (opcional)",
+        hint_text="ej. Kalista, Jhin... vacío = toda la partida",
+        expand=True,
+    )
+    comp_gancho_field = campo(
+        "Gancho del montaje",
+        hint_text="Sugerido automáticamente según la partida o víctima",
+        expand=True,
+    )
+    comp_cta_field = campo(
+        "CTA final (opcional)",
+        hint_text="ej. ¿Seguís bancando a este champ?",
+        expand=True,
+    )
+    comp_contador_sw = ft.Switch(label="Mostrar contador 1/N", value=True, active_color=GOLD)
+    comp_victimas_chips = ft.Row(wrap=True, spacing=6, run_spacing=6)
+    comp_lista_col = ft.Column([], spacing=6, tight=True)
+    comp_estado_lbl = ft.Text("", size=11.5, color=MUTED)
+
+    def _refrescar_partidas_compilador() -> None:
+        rutas_p = clip_actual.get("rutas_partidas") or {}
+        comp_partida_dd.options = [ft.DropdownOption(key=k, text=k) for k in rutas_p.keys()]
+        if rutas_p and comp_partida_dd.value not in rutas_p:
+            comp_partida_dd.value = next(iter(rutas_p.keys()))
+
+    def _renderizar_segmentos_compilador() -> None:
+        comp_lista_col.controls.clear()
+        segs = comp_state["segmentos"]
+        if not segs:
+            comp_lista_col.controls.append(
+                ft.Text("No hay segmentos cargados. Elegí una partida y tocá 'Cargar segmentos'.", size=11.5, color=MUTED)
+            )
+            return
+        total = len(segs)
+        for idx, seg in enumerate(segs):
+            ini_tf = ft.TextField(
+                value=f"{seg['inicio']:.1f}",
+                label="Ini",
+                width=72,
+                dense=True,
+                text_size=11.5,
+                content_padding=ft.Padding.symmetric(horizontal=6, vertical=4),
+            )
+            fin_tf = ft.TextField(
+                value=f"{seg['fin']:.1f}",
+                label="Fin",
+                width=72,
+                dense=True,
+                text_size=11.5,
+                content_padding=ft.Padding.symmetric(horizontal=6, vertical=4),
+            )
+
+            def _on_recorte_blur(ev, i=idx, tf_i=ini_tf, tf_f=fin_tf):
+                if _comp_mod is None:
+                    return
+                try:
+                    v_i = float((tf_i.value or "0").replace(",", "."))
+                    v_f = float((tf_f.value or "0").replace(",", "."))
+                except ValueError:
+                    return
+                comp_state["segmentos"] = _comp_mod.actualizar_recorte_segmento(comp_state["segmentos"], i, v_i, v_f)
+                _renderizar_segmentos_compilador()
+                page.update()
+
+            ini_tf.on_blur = _on_recorte_blur
+            fin_tf.on_blur = _on_recorte_blur
+
+            def _mover(ev, i=idx, d=-1):
+                if _comp_mod is None:
+                    return
+                comp_state["segmentos"] = _comp_mod.reordenar_segmento(comp_state["segmentos"], i, d)
+                _renderizar_segmentos_compilador()
+                page.update()
+
+            def _quitar(ev, i=idx):
+                if 0 <= i < len(comp_state["segmentos"]):
+                    comp_state["segmentos"].pop(i)
+                    _renderizar_segmentos_compilador()
+                    page.update()
+
+            v_txt = f" · vs {', '.join(seg.get('victimas') or [])}" if seg.get("victimas") else ""
+            comp_lista_col.controls.append(
+                ft.Container(
+                    bgcolor=SURFACE_ALT,
+                    border=ft.Border.all(1, BORDER),
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=6),
+                    content=ft.Row(
+                        [
+                            ft.Text(f"{idx + 1}/{total}", size=11, weight=ft.FontWeight.BOLD, color=GOLD, width=32),
+                            ft.Column(
+                                [
+                                    ft.Text(seg.get("titulo") or seg.get("clip_nombre"), size=11.5, color=TEXT, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                    ft.Text(f"{seg.get('clip_nombre')}{v_txt}", size=10, color=MUTED, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                                ],
+                                spacing=1,
+                                tight=True,
+                                expand=True,
+                            ),
+                            ini_tf,
+                            fin_tf,
+                            ft.IconButton(icon=ft.Icons.ARROW_UPWARD, icon_size=15, width=26, height=26, tooltip="Subir", on_click=lambda ev, i=idx: _mover(ev, i, -1)),
+                            ft.IconButton(icon=ft.Icons.ARROW_DOWNWARD, icon_size=15, width=26, height=26, tooltip="Bajar", on_click=lambda ev, i=idx: _mover(ev, i, 1)),
+                            ft.IconButton(icon=ft.Icons.CLOSE, icon_size=15, width=26, height=26, icon_color=RED, tooltip="Quitar", on_click=_quitar),
+                        ],
+                        spacing=4,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+
+    def _cargar_segmentos_compilador(e=None) -> None:
+        if _comp_mod is None:
+            mostrar_toast("Módulo compilador.py no disponible", tipo="error", page=page)
+            return
+        rutas_p = clip_actual.get("rutas_partidas") or {}
+        clave = comp_partida_dd.value
+        pdir = rutas_p.get(clave)
+        if not pdir:
+            mostrar_toast("Elegí una partida primero", tipo="error", page=page)
+            return
+        v_filtro = (comp_victima_field.value or "").strip()
+        comp_estado_lbl.value = "Analizando segmentos de la partida..."
+        page.update()
+
+        def _worker():
+            try:
+                victimas_disp = _comp_mod.listar_victimas_partida(pdir)
+                segs = _comp_mod.recolectar_segmentos_partida(pdir, victima_filtro=v_filtro or None)
+                gancho_sug = _comp_mod.sugerir_gancho_montaje(segs, victima_filtro=v_filtro or None)
+
+                def _ok():
+                    comp_state["segmentos"] = segs
+                    comp_gancho_field.value = gancho_sug
+                    comp_victimas_chips.controls.clear()
+                    for v_nom in victimas_disp[:8]:
+                        comp_victimas_chips.controls.append(
+                            ft.TextButton(
+                                content=v_nom,
+                                on_click=lambda ev, vn=v_nom: (
+                                    setattr(comp_victima_field, "value", vn),
+                                    _cargar_segmentos_compilador(),
+                                ),
+                                style=ft.ButtonStyle(text_style=ft.TextStyle(size=11), padding=ft.Padding.symmetric(horizontal=8, vertical=2)),
+                            )
+                        )
+                    _renderizar_segmentos_compilador()
+                    comp_estado_lbl.value = f"{len(segs)} segmento(s) listos para compilar."
+                    page.update()
+
+                _dispatch_ui(_ok)
+            except Exception as ex:
+                _dispatch_ui(lambda msg=str(ex): (setattr(comp_estado_lbl, "value", f"Error: {msg}"), page.update()))
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _lanzar_compilar_montaje(e=None) -> None:
+        if _comp_mod is None or not comp_state["segmentos"]:
+            mostrar_toast("Cargá al menos un segmento primero", tipo="error", page=page)
+            return
+        segs_snap = [dict(s) for s in comp_state["segmentos"]]
+        gancho_v = (comp_gancho_field.value or "").strip()
+        cta_v = (comp_cta_field.value or "").strip()
+        v_filtro = (comp_victima_field.value or "").strip()
+        clave_p = str(comp_partida_dd.value or "Montaje")
+        vod_nom = clave_p.split(" / ", 1)[0] if " / " in clave_p else ""
+        nom_base = f"Montaje_{v_filtro or clave_p.split(' / ')[-1]}"
+
+        btn_comp_generar.disabled = True
+        comp_estado_lbl.value = f"Compilando montaje ({len(segs_snap)} segmentos)..."
+        page.update()
+
+        def _worker():
+            try:
+                out_dir = _comp_mod.compilar_montaje(
+                    segs_snap,
+                    nombre_montaje=nom_base,
+                    gancho_texto=gancho_v or None,
+                    cta_texto=cta_v or None,
+                    mostrar_contador=bool(comp_contador_sw.value),
+                    aplicar_overlays=True,
+                    config=config,
+                    clips_dir=_clips_dir(),
+                    vod_nombre=vod_nom or None,
+                    victima_filtro=v_filtro or None,
+                )
+
+                def _ok():
+                    btn_comp_generar.disabled = False
+                    comp_estado_lbl.value = f"Montaje creado: {out_dir.name}"
+                    cargar_galeria()
+                    seleccionar_clip(out_dir)
+                    mostrar_toast(f"Montaje creado: {out_dir.name}", page=page)
+                    page.update()
+
+                _dispatch_ui(_ok)
+            except Exception as ex:
+                def _err(msg=str(ex)):
+                    btn_comp_generar.disabled = False
+                    comp_estado_lbl.value = f"Error compilando: {msg}"
+                    mostrar_toast(f"Error compilando montaje: {msg}", tipo="error", page=page)
+                    page.update()
+
+                _dispatch_ui(_err)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    btn_comp_generar = boton(
+        "Generar montaje",
+        icono=ft.Icons.MOVIE_FILTER,
+        primario=True,
+        on_click=_lanzar_compilar_montaje,
+    )
+
+    tarjeta_compilador_montajes = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+        content=ft.ExpansionTile(
+            title=titulo_seccion("Compilador de montajes", ft.Icons.VIDEO_COLLECTION),
+            subtitle=ft.Text("Uní jugadas de una partida o contra una víctima con contador 1/N y gancho único", size=11, color=MUTED),
+            expanded=False,
+            dense=True,
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls_padding=ft.Padding.only(left=8, right=8, bottom=12, top=6),
+            controls=[
+                ft.Column(
+                    [
+                        ft.Row(
+                            [
+                                comp_partida_dd,
+                                boton("Cargar segmentos", icono=ft.Icons.SEARCH, on_click=_cargar_segmentos_compilador),
+                            ],
+                            spacing=8,
+                        ),
+                        ft.Row([comp_victima_field], spacing=6),
+                        comp_victimas_chips,
+                        comp_lista_col,
+                        ft.Row([comp_gancho_field], spacing=6),
+                        ft.Row([comp_cta_field], spacing=6),
+                        ft.Row([comp_contador_sw, btn_comp_generar], spacing=10, wrap=True),
+                        comp_estado_lbl,
+                    ],
+                    spacing=8,
+                    tight=True,
+                ),
+            ],
+        ),
+    )
+
     btn_recortar_gal = boton("Recortar Video", icono=ft.Icons.CONTENT_CUT, primario=True, on_click=lambda e: recortar_clip_galeria())
     btn_restaurar_gal = boton("Restaurar Original", icono=ft.Icons.RESTORE, on_click=lambda e: restaurar_original_galeria())
     _actualizar_restaurar_gal()
@@ -1808,6 +2765,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
                                     ),
                                     metadata_panel,
                                     tarjeta_editar_gancho,
+                                    tarjeta_edicion_rapida,
+                                    tarjeta_compilador_montajes,
                                 ],
                                 spacing=10,
                                 scroll=ft.ScrollMode.AUTO,
@@ -1836,7 +2795,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
         "seek_player_async": _seek_player_async,
         "borrar_ruta_con_reintentos": _borrar_ruta_con_reintentos,
         "fmt_seg": _fmt_seg,
+        "edicion_rapida": {
+            "foco_state": ed_foco_state,
+            "foco_lbl": ed_foco_lbl,
+            "foco_marker": ed_foco_marker,
+            "on_tap_foco": _on_tap_foco,
+            "lanzar_preview": _lanzar_preview_edicion,
+            "lanzar_generar": _lanzar_generar_version,
+        },
     }
 
 
-__all__ = ["construir_vista_galeria"]
+__all__ = ["calcular_foco_desde_evento", "construir_vista_galeria"]

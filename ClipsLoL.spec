@@ -21,7 +21,7 @@ a = Analysis(
     hiddenimports=[
         'generador_copy', 'generador_portada', 'publicador', 'titulos_ia', 'ia_clientes',
         'detector_jugadas', 'render_graficos', 'config_utils', 'transcripcion', 'lol_logger',
-        'radar_camara', 'subtitulos_ass', 'psutil',
+        'radar_camara', 'subtitulos_ass', 'compilador', 'psutil',
         'ui', 'ui.tema', 'ui.procesar', 'ui.galeria', 'ui.publicador', 'ui.biblioteca',
         'ui.estadisticas', 'ui.config',
     ] + flet_desktop_hiddenimports,

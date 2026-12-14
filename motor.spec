@@ -18,6 +18,7 @@ a = Analysis(
         'titulos_ia',
         'radar_camara',
         'subtitulos_ass',
+        'compilador',
         'ia_clientes',
         'detector_jugadas',
         'render_graficos',

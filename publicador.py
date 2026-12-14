@@ -1308,6 +1308,56 @@ def auto_rellenar_cola_desde_listos(base_dir, config=None):
     except Exception:
         candidatos = []
 
+    def _familia_clip_pub(path_o_nombre):
+        """Devuelve (nombre_base_familia, numero_version, es_editada) para deduplicar variantes _vN."""
+        if isinstance(path_o_nombre, Path):
+            p = path_o_nombre
+            nom = p.stem if p.is_file() else p.name
+            meta_p = (p.parent / "metadata.json") if p.is_file() else (p / "metadata.json")
+        else:
+            nom = str(path_o_nombre or "")
+            meta_p = None
+        m = re.match(r"^(.*)_v(\d+)$", nom)
+        base_nom = m.group(1) if m else nom
+        ver_num = max(2, int(m.group(2))) if m else 1
+        es_ed = bool(m)
+        if meta_p is not None and meta_p.is_file():
+            try:
+                d_m = json.loads(meta_p.read_text(encoding="utf-8"))
+                if isinstance(d_m, dict):
+                    if d_m.get("version_editada"):
+                        es_ed = True
+                        ver_num = max(2, ver_num)
+                    if d_m.get("clip_origen"):
+                        mo = re.match(r"^(.*)_v(\d+)$", str(d_m["clip_origen"]))
+                        base_nom = mo.group(1) if mo else str(d_m["clip_origen"])
+            except Exception:
+                pass
+        return base_nom, ver_num, es_ed
+
+    # Familias ya publicadas/programadas/en cola: ninguna hermana debe auto-encolarse después.
+    familias_descartadas = {_familia_clip_pub(x)[0] for x in descartados if x}
+    try:
+        for c_en_cola in descubrir_clips(cola_dir):
+            familias_descartadas.add(_familia_clip_pub(Path(c_en_cola))[0])
+    except Exception:
+        pass
+
+    # Si un clip original tiene variantes hermanas _vN, quedarse solo con la variante editada más reciente.
+    mejor_por_familia: dict[tuple[str, str], tuple[int, float, Path]] = {}
+    for c in candidatos:
+        pc = Path(c)
+        base_fam, ver_n, _es_ed = _familia_clip_pub(pc)
+        clave_fam = (str(pc.parent), base_fam)
+        try:
+            mt = pc.stat().st_mtime
+        except OSError:
+            mt = 0.0
+        prev = mejor_por_familia.get(clave_fam)
+        if prev is None or (ver_n, mt) > (prev[0], prev[1]):
+            mejor_por_familia[clave_fam] = (ver_n, mt, pc)
+    candidatos_dedup = [item[2] for item in mejor_por_familia.values()]
+
     def _leer_score(path):
         p = Path(path)
         if p.is_file():
@@ -1343,9 +1393,10 @@ def auto_rellenar_cola_desde_listos(base_dir, config=None):
         umbral = 0.0
 
     scored = []
-    for c in candidatos:
+    for c in candidatos_dedup:
         cid = _clave_clip(c)
-        if cid in descartados:
+        base_fam, _ver_n, _es_ed = _familia_clip_pub(Path(c))
+        if cid in descartados or base_fam in familias_descartadas:
             continue
         sc = _leer_score(c)
         if sc >= umbral:

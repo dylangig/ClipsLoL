@@ -1251,6 +1251,17 @@ def recortar_video_clip(video_path, inicio_seg=0.0, fin_seg=None):
                 if key in data:
                     data[key] = nueva_duracion
                     actualizado = True
+            if isinstance(data.get("momentos_rel"), list):
+                nuevos_moms = []
+                for t_m in data["momentos_rel"]:
+                    try:
+                        rel_m = round(float(t_m) - inicio, 2)
+                    except (TypeError, ValueError):
+                        continue
+                    if 0.0 <= rel_m <= nueva_duracion:
+                        nuevos_moms.append(rel_m)
+                data["momentos_rel"] = nuevos_moms
+                actualizado = True
             if actualizado:
                 json_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         except Exception:

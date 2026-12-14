@@ -3,10 +3,11 @@ import sys
 import re
 import json
 import subprocess
+import time
 from pathlib import Path
 
 from config_utils import *
-from config_utils import FFPROBE_PATH, SUBPROCESS_CREATIONFLAGS, _RES_CACHE
+from config_utils import FFPROBE_PATH, SUBPROCESS_CREATIONFLAGS, _RES_CACHE, _cargar_config_seguro
 
 
 def _resolucion_video(video_path: Path) -> tuple[int, int] | None:
@@ -1419,3 +1420,955 @@ def generar_watermark_overlay_png(plataforma, nombre, salida, gameplay_y=640, lo
         if log:
             print(f"[Watermark] Error generando PNG de marca de agua: {e}")
         return None
+
+
+# ==================================================================
+# EDICIÓN NO DESTRUCTIVA DE CLIPS (_vN): REMAPEO TEMPORAL Y ZOOM
+# ==================================================================
+
+def _normalizar_tramos_velocidad(
+    duracion: float,
+    tramos_velocidad: list[tuple[float, float, float]] | None,
+) -> list[tuple[float, float, float]]:
+    """Normaliza tramos (inicio, fin, velocidad) en segmentos contiguos no solapados sobre [0, duracion]."""
+    dur = max(0.0, float(duracion or 0.0))
+    if dur <= 0.0:
+        return []
+    limpios: list[tuple[float, float, float]] = []
+    for item in sorted(tramos_velocidad or [], key=lambda x: float(x[0])):
+        try:
+            a, b, vel = float(item[0]), float(item[1]), float(item[2])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if vel <= 0.0:
+            continue
+        a = max(0.0, min(dur, a))
+        b = max(0.0, min(dur, b))
+        if b <= a + 1e-4:
+            continue
+        if limpios and a < limpios[-1][1]:
+            a = limpios[-1][1]
+            if b <= a + 1e-4:
+                continue
+        limpios.append((a, b, vel))
+
+    segmentos: list[tuple[float, float, float]] = []
+    cursor = 0.0
+    for a, b, vel in limpios:
+        if a > cursor + 1e-4:
+            segmentos.append((cursor, a, 1.0))
+        segmentos.append((a, b, vel))
+        cursor = b
+    if cursor < dur - 1e-4 or not segmentos:
+        segmentos.append((cursor, dur, 1.0))
+    return segmentos
+
+
+def construir_mapeo_tiempo(
+    duracion: float,
+    tramos_velocidad: list[tuple[float, float, float]] | None,
+):
+    """Construye una función continua y monótona ``mapear(t_orig) -> t_nuevo``.
+
+    Cada tramo es ``(inicio, fin, velocidad)`` (velocidad > 1 acelera, < 1 ralentiza).
+    Los huecos fuera de los tramos se mapean a velocidad 1.0.
+    """
+    dur = max(0.0, float(duracion or 0.0))
+    segmentos = _normalizar_tramos_velocidad(dur, tramos_velocidad)
+    tabla: list[tuple[float, float, float, float, float]] = []
+    out_cursor = 0.0
+    for a, b, vel in segmentos:
+        out_fin = out_cursor + (b - a) / vel
+        tabla.append((a, b, vel, out_cursor, out_fin))
+        out_cursor = out_fin
+    dur_final = out_cursor
+
+    def mapear(t_orig: float) -> float:
+        t = float(t_orig)
+        if t <= 0.0:
+            return 0.0
+        if not tabla:
+            return t
+        if t >= dur:
+            return round(dur_final + (t - dur), 4)
+        for a, b, vel, out_a, _out_b in tabla:
+            if t <= b + 1e-9:
+                return round(out_a + max(0.0, t - a) / vel, 4)
+        return round(dur_final, 4)
+
+    return mapear
+
+
+_RE_MARCA_SRT_LINEA = re.compile(
+    r"^(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{3})(.*)$"
+)
+
+
+def remapear_srt(srt_origen: Path, srt_destino: Path, mapear_fn) -> Path:
+    """Copia y reescribe los timestamps de un archivo .srt usando ``mapear_fn``."""
+    src = Path(srt_origen)
+    dst = Path(srt_destino)
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    texto = src.read_text(encoding="utf-8-sig")
+    lineas_out: list[str] = []
+    for linea in texto.splitlines():
+        m = _RE_MARCA_SRT_LINEA.match(linea.strip())
+        if m:
+            h1, m1, s1, ms1, h2, m2, s2, ms2, resto = m.groups()
+            t1 = int(h1) * 3600 + int(m1) * 60 + int(s1) + int(ms1) / 1000.0
+            t2 = int(h2) * 3600 + int(m2) * 60 + int(s2) + int(ms2) / 1000.0
+            n1 = max(0.0, float(mapear_fn(t1)))
+            n2 = max(n1 + 0.05, float(mapear_fn(t2)))
+            lineas_out.append(f"{formato_tiempo_srt(n1)} --> {formato_tiempo_srt(n2)}{resto}")
+        else:
+            lineas_out.append(linea)
+    dst.write_text("\n".join(lineas_out) + ("\n" if lineas_out else ""), encoding="utf-8")
+    return dst
+
+
+def _siguiente_carpeta_version(clip_dir: Path) -> Path:
+    """Calcula la siguiente carpeta hermana no destructiva ``<base>_vN`` (n >= 2) sin encadenar _v2_v2."""
+    clip_dir = Path(clip_dir)
+    m = re.match(r"^(.*)_v(\d+)$", clip_dir.name)
+    base_name = m.group(1) if m else clip_dir.name
+    n = 2
+    while True:
+        cand = clip_dir.parent / f"{base_name}_v{n}"
+        if not cand.exists():
+            return cand
+        n += 1
+
+
+def _resolver_foco_zoom(foco) -> tuple[float, float]:
+    """Convierte foco normalizado (fx, fy), string 'fx,fy' o nombre de ZOOM_ZONAS a (fx, fy) en [0, 1]."""
+    if isinstance(foco, str):
+        clave = foco.strip().lower()
+        alias = ZOOM_ZONAS_ALIAS.get(clave)
+        if alias and alias in ZOOM_ZONAS:
+            fx, fy = ZOOM_ZONAS[alias]
+            return (max(0.0, min(1.0, float(fx))), max(0.0, min(1.0, float(fy))))
+        if "," in clave:
+            partes = clave.split(",", 1)
+            try:
+                fx, fy = float(partes[0].strip()), float(partes[1].strip())
+                return (max(0.0, min(1.0, fx)), max(0.0, min(1.0, fy)))
+            except ValueError:
+                pass
+    elif isinstance(foco, (tuple, list)) and len(foco) >= 2:
+        try:
+            fx, fy = float(foco[0]), float(foco[1])
+            return (max(0.0, min(1.0, fx)), max(0.0, min(1.0, fy)))
+        except (TypeError, ValueError):
+            pass
+    return (0.5, 0.5)
+
+
+def _resolver_parametros_zoom(intensidad) -> tuple[float, float]:
+    """Devuelve (factor_zoom, mantener_s) desde ZOOM_NIVELES o un factor numérico directo."""
+    if isinstance(intensidad, str):
+        clave = intensidad.strip().lower()
+        if clave in ZOOM_NIVELES:
+            fac, mant = ZOOM_NIVELES[clave]
+            return (float(fac), float(mant))
+        try:
+            fac_f = float(clave)
+            return (max(1.0, min(2.2, fac_f)), float(ZOOM_MANTENER_S))
+        except ValueError:
+            pass
+    elif isinstance(intensidad, (int, float)) and not isinstance(intensidad, bool):
+        return (max(1.0, min(2.2, float(intensidad))), float(ZOOM_MANTENER_S))
+    fac, mant = ZOOM_NIVELES.get("medio", (1.40, 1.20))
+    return (float(fac), float(mant))
+
+
+def _tiene_audio_video(video_path: Path) -> bool:
+    """Devuelve True si el archivo contiene al menos una pista de audio."""
+    try:
+        r = subprocess.run(
+            [
+                str(FFPROBE_PATH or "ffprobe"),
+                "-v", "error",
+                "-select_streams", "a:0",
+                "-show_entries", "stream=codec_type",
+                "-of", "csv=p=0",
+                str(video_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            creationflags=SUBPROCESS_CREATIONFLAGS,
+        )
+        return r.returncode == 0 and bool((r.stdout or "").strip())
+    except Exception:
+        return False
+
+
+def _construir_tramos_velocidad(
+    duracion: float,
+    puntos_zoom: list[float],
+    acelerar_setup: bool = False,
+    slowmo_impacto: bool = False,
+) -> list[tuple[float, float, float]]:
+    tramos: list[tuple[float, float, float]] = []
+    pts = sorted(t for t in (puntos_zoom or []) if 0.0 <= float(t) <= duracion)
+    if acelerar_setup and pts:
+        primer_z = pts[0]
+        if primer_z >= 4.5:
+            tramos.append((0.0, primer_z - 2.0, 1.3))
+    if slowmo_impacto and pts:
+        for tk in pts:
+            a = max(0.0, tk - 0.15)
+            b = min(duracion, tk + 0.25)
+            if b > a + 0.05:
+                tramos.append((a, b, 0.5))
+    return tramos
+
+
+def _cadena_atempo(vel: float) -> str:
+    """Construye una cadena válida de filtros atempo (cada uno en [0.5, 2.0])."""
+    v = max(0.25, min(4.0, float(vel)))
+    partes: list[str] = []
+    while v > 2.0:
+        partes.append("atempo=2.0")
+        v /= 2.0
+    while v < 0.5:
+        partes.append("atempo=0.5")
+        v /= 0.5
+    partes.append(f"atempo={v:.4f}")
+    return ",".join(partes)
+
+
+ZOOM_EDICION_ANTES_S = 0.55
+ZOOM_EDICION_ENTRADA_S = 0.22
+ZOOM_EDICION_DESPUES_S = 0.95
+ZOOM_EDICION_SALIDA_S = 0.35
+ZOOM_MARGEN_SUP_RATIO = 0.08
+
+PRESETS_EDICION_DEFECTO: dict[str, dict] = {
+    "Zoom clásico (limpio)": {
+        "intensidad": "medio",
+        "pulso_impacto": False,
+        "slowmo_impacto": False,
+        "acelerar_setup": False,
+    },
+    "Impacto TikTok": {
+        "intensidad": "medio",
+        "pulso_impacto": True,
+        "slowmo_impacto": True,
+        "acelerar_setup": False,
+    },
+    "Ritmo rápido": {
+        "intensidad": "fuerte",
+        "pulso_impacto": True,
+        "slowmo_impacto": False,
+        "acelerar_setup": True,
+    },
+}
+
+
+def ruta_presets_edicion(base_dir: Path | str | None = None) -> Path:
+    """Devuelve la ruta del archivo independiente de presets de edición (App/presets_edicion.json)."""
+    base = Path(base_dir) if base_dir is not None else BASE_DIR
+    return base / "presets_edicion.json"
+
+
+def cargar_presets_edicion(base_dir: Path | str | None = None) -> dict[str, dict]:
+    """Lee presets de edición desde ``presets_edicion.json`` (con los 3 defaults si no existe)."""
+    presets: dict[str, dict] = {k: dict(v) for k, v in PRESETS_EDICION_DEFECTO.items()}
+    ruta = ruta_presets_edicion(base_dir)
+    if ruta.is_file():
+        try:
+            raw = json.loads(ruta.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                for nombre, vals in raw.items():
+                    if isinstance(nombre, str) and nombre.strip() and isinstance(vals, dict):
+                        presets[nombre.strip()] = {
+                            "intensidad": str(vals.get("intensidad", "medio")).strip().lower() or "medio",
+                            "pulso_impacto": bool(vals.get("pulso_impacto", False)),
+                            "slowmo_impacto": bool(vals.get("slowmo_impacto", False)),
+                            "acelerar_setup": bool(vals.get("acelerar_setup", False)),
+                        }
+        except Exception:
+            pass
+    return presets
+
+
+def guardar_preset_edicion(
+    nombre: str,
+    valores: dict,
+    base_dir: Path | str | None = None,
+) -> dict[str, dict]:
+    """Guarda un preset de edición en ``presets_edicion.json`` (NUNCA modifica config.json)."""
+    nombre_limpio = str(nombre or "").strip()
+    if not nombre_limpio:
+        raise ValueError("El nombre del preset no puede estar vacío.")
+    presets = cargar_presets_edicion(base_dir)
+    presets[nombre_limpio] = {
+        "intensidad": str((valores or {}).get("intensidad", "medio")).strip().lower() or "medio",
+        "pulso_impacto": bool((valores or {}).get("pulso_impacto", False)),
+        "slowmo_impacto": bool((valores or {}).get("slowmo_impacto", False)),
+        "acelerar_setup": bool((valores or {}).get("acelerar_setup", False)),
+    }
+    ruta = ruta_presets_edicion(base_dir)
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    ruta.write_text(json.dumps(presets, indent=2, ensure_ascii=False), encoding="utf-8")
+    return presets
+
+
+def nombre_base_familia_clip(nombre: str) -> tuple[str, int]:
+    """Extrae ``(nombre_base, numero_version)`` de un nombre de carpeta de clip (original = 1)."""
+    m = re.match(r"^(.*)_v(\d+)$", str(nombre or ""))
+    if m:
+        return m.group(1), max(2, int(m.group(2)))
+    return str(nombre or ""), 1
+
+
+def listar_variantes_familia_clip(clip_dir: Path | str) -> list[Path]:
+    """Lista todas las variantes hermanas (original + _v2/_v3...) de una misma familia en clip_dir.parent."""
+    carpeta = Path(clip_dir)
+    padre = carpeta.parent
+    if not padre.is_dir():
+        return [carpeta] if carpeta.is_dir() else []
+
+    base_ref, _ = nombre_base_familia_clip(carpeta.name)
+    meta_ref = carpeta / "metadata.json"
+    if meta_ref.is_file():
+        try:
+            d_ref = json.loads(meta_ref.read_text(encoding="utf-8"))
+            if isinstance(d_ref, dict) and d_ref.get("clip_origen"):
+                base_ref, _ = nombre_base_familia_clip(str(d_ref["clip_origen"]))
+        except Exception:
+            pass
+
+    variantes: list[tuple[int, str, Path]] = []
+    for cand in padre.iterdir():
+        if not cand.is_dir() or cand.name.startswith("_"):
+            continue
+        base_c, ver_c = nombre_base_familia_clip(cand.name)
+        es_familia = (base_c == base_ref)
+        if not es_familia:
+            jp = cand / "metadata.json"
+            if jp.is_file():
+                try:
+                    d_c = json.loads(jp.read_text(encoding="utf-8"))
+                    if isinstance(d_c, dict) and d_c.get("clip_origen"):
+                        orig_base, _ = nombre_base_familia_clip(str(d_c["clip_origen"]))
+                        if orig_base == base_ref:
+                            es_familia = True
+                except Exception:
+                    pass
+        if es_familia:
+            variantes.append((ver_c, cand.name, cand))
+
+    variantes.sort(key=lambda x: (x[0], x[1]))
+    return [p for _, _, p in variantes]
+
+
+def quedarse_con_version_clip(clip_dir: Path | str) -> list[Path]:
+    """Mueve todas las demás variantes hermanas de ``clip_dir`` a ``_descartados/`` conservando ``clip_dir``."""
+    carpeta = Path(clip_dir)
+    variantes = listar_variantes_familia_clip(carpeta)
+    try:
+        ref_res = carpeta.resolve()
+    except OSError:
+        ref_res = carpeta
+    otras = []
+    for v in variantes:
+        try:
+            if v.resolve() != ref_res:
+                otras.append(v)
+        except OSError:
+            if v != carpeta:
+                otras.append(v)
+    if not otras:
+        return []
+    desc_dir = carpeta.parent / "_descartados"
+    desc_dir.mkdir(parents=True, exist_ok=True)
+    movidas: list[Path] = []
+    for v in otras:
+        if not v.exists():
+            continue
+        dest = desc_dir / v.name
+        n = 1
+        while dest.exists():
+            dest = desc_dir / f"{v.name}_{n}"
+            n += 1
+        try:
+            shutil.move(str(v), str(dest))
+            movidas.append(dest)
+        except OSError:
+            continue
+    return movidas
+
+
+def _resolver_inyectar_overlays_clip():
+    """Resuelve ``inyectar_overlays_clip`` desde render_graficos o main sin ciclos rígidos ni NameError."""
+    fn = globals().get("inyectar_overlays_clip")
+    if callable(fn):
+        return fn
+    mod_main = sys.modules.get("main")
+    if mod_main is None:
+        try:
+            import main as mod_main
+        except Exception:
+            mod_main = None
+    if mod_main is not None:
+        fn = getattr(mod_main, "inyectar_overlays_clip", None)
+        if callable(fn):
+            return fn
+    return None
+
+
+def _normalizar_puntos_zoom_con_foco(
+    puntos_zoom,
+    foco_default: tuple[float, float],
+    duracion: float | None = None,
+) -> list[tuple[float, float, float]]:
+    """Normaliza puntos de zoom a lista ordenada ``[(t, fx, fy), ...]``.
+
+    Acepta floats simples, tuplas ``(t, fx, fy)`` o dicts ``{"t": ..., "fx": ..., "fy": ...}``.
+    """
+    fx_def, fy_def = foco_default
+    out: list[tuple[float, float, float]] = []
+    for item in (puntos_zoom or []):
+        t_val = None
+        fx_v, fy_v = fx_def, fy_def
+        if isinstance(item, dict):
+            try:
+                t_val = float(item.get("t", item.get("tiempo", item.get("sec"))))
+                if "foco" in item:
+                    fx_v, fy_v = _resolver_foco_zoom(item["foco"])
+                else:
+                    fx_v = float(item.get("fx", fx_def))
+                    fy_v = float(item.get("fy", fy_def))
+            except (TypeError, ValueError):
+                continue
+        elif isinstance(item, (tuple, list)) and len(item) >= 3:
+            try:
+                t_val = float(item[0])
+                fx_v = float(item[1])
+                fy_v = float(item[2])
+            except (TypeError, ValueError):
+                continue
+        else:
+            try:
+                t_val = float(item)
+            except (TypeError, ValueError):
+                continue
+        if t_val is None or t_val < 0.0:
+            continue
+        if duracion is not None and t_val > duracion:
+            continue
+        out.append((
+            round(t_val, 3),
+            max(0.0, min(1.0, float(fx_v))),
+            max(0.0, min(1.0, float(fy_v))),
+        ))
+    out.sort(key=lambda p: p[0])
+    return out
+
+
+def _expr_coord_suave(puntos_coord: list[tuple[float, float]]) -> str:
+    """Construye una expresión FFmpeg continua (sin saltos bruscos) que interpola una coordenada entre puntos."""
+    if not puntos_coord:
+        return "0.5000"
+    vals = [c for _, c in puntos_coord]
+    if len(puntos_coord) == 1 or max(vals) - min(vals) < 1e-4:
+        return f"{vals[0]:.4f}"
+    # Suma acumulada de transiciones suaves entre puntos consecutivos
+    partes = [f"{puntos_coord[0][1]:.4f}"]
+    for i in range(len(puntos_coord) - 1):
+        t0, c0 = puntos_coord[i]
+        t1, c1 = puntos_coord[i + 1]
+        dc = c1 - c0
+        if abs(dc) < 1e-4:
+            continue
+        dt = max(0.35, t1 - t0)
+        partes.append(f"{dc:+.4f}*clip((t-{t0:.3f})/{dt:.3f}\\,0\\,1)")
+    return "".join(partes)
+
+
+def _construir_filtro_edicion_clip(
+    duracion: float,
+    puntos_zoom_eff: list,
+    gameplay_y: int,
+    factor_zoom: float,
+    mantener_s: float,
+    fx: float,
+    fy: float,
+    pulso_impacto: bool = False,
+    tramos_velocidad: list[tuple[float, float, float]] | None = None,
+    tiene_audio: bool = True,
+    out_w: int = 1080,
+    out_h: int = 1920,
+    margen_superior_px: int | None = None,
+) -> tuple[str, str, str | None]:
+    """Construye el filter_complex de edición: velocidad opcional + zoom solo en gameplay + pulso opcional.
+
+    - Curva ágil sin tirones (smoothstep): entra en ~0.22 s, acompaña de -0.55 s a +0.95 s, sale en ~0.35 s.
+    - Resguarda un margen superior sobre la franja de gameplay (``gameplay_y + margen``) al calcular ``y``
+      del ``crop`` para no recortar campeones en la parte superior.
+    - Suaviza transiciones entre múltiples puntos cercanos sin saltos bruscos de coordenadas.
+    Devuelve ``(filter_complex, vout_label, aout_label_o_None)``.
+    """
+    out_w = max(64, (int(out_w) // 2) * 2)
+    out_h = max(64, (int(out_h) // 2) * 2)
+    gp_y = max(0, min(out_h - 64, (int(gameplay_y) // 2) * 2))
+    gp_h = out_h - gp_y
+    margen_sup = (
+        max(0, int(margen_superior_px))
+        if margen_superior_px is not None
+        else int(round(gp_h * ZOOM_MARGEN_SUP_RATIO))
+    )
+    margen_frac = min(0.25, margen_sup / max(float(gp_h), 1.0))
+
+    partes_fc: list[str] = []
+    segmentos = _normalizar_tramos_velocidad(duracion, tramos_velocidad) if tramos_velocidad else []
+    hay_vel = any(abs(v - 1.0) > 1e-3 for _, _, v in segmentos)
+
+    if hay_vel:
+        v_labels = []
+        a_labels = []
+        for idx_s, (a, b, vel) in enumerate(segmentos):
+            vl = f"vs{idx_s}"
+            partes_fc.append(
+                f"[0:v]trim=start={a:.4f}:end={b:.4f},setpts=(PTS-STARTPTS)/{vel:.4f},"
+                f"scale={out_w}:{out_h}:flags=lanczos,setsar=1[{vl}]"
+            )
+            v_labels.append(f"[{vl}]")
+            if tiene_audio:
+                al = f"as{idx_s}"
+                atempo_str = f",{_cadena_atempo(vel)}" if abs(vel - 1.0) > 1e-3 else ""
+                partes_fc.append(
+                    f"[0:a]atrim=start={a:.4f}:end={b:.4f},asetpts=PTS-STARTPTS{atempo_str}[{al}]"
+                )
+                a_labels.append(f"[{al}]")
+        if tiene_audio:
+            interleaved = "".join(v_labels[i] + a_labels[i] for i in range(len(segmentos)))
+            partes_fc.append(f"{interleaved}concat=n={len(segmentos)}:v=1:a=1[vbase][aout]")
+            aout_label: str | None = "[aout]"
+        else:
+            partes_fc.append(f"{''.join(v_labels)}concat=n={len(segmentos)}:v=1:a=0[vbase]")
+            aout_label = None
+    else:
+        partes_fc.append(f"[0:v]setpts=PTS-STARTPTS,scale={out_w}:{out_h}:flags=lanczos,setsar=1[vbase]")
+        aout_label = "0:a:0?" if tiene_audio else None
+
+    pts_norm = _normalizar_puntos_zoom_con_foco(puntos_zoom_eff, (fx, fy))
+    pts_tiempos = [p[0] for p in pts_norm]
+    aplicar_zoom = bool(pts_norm and factor_zoom > 1.001)
+
+    if gp_y > 0 and (aplicar_zoom or (pulso_impacto and pts_tiempos)):
+        partes_fc.append("[vbase]split=2[top_src][gp_src]")
+        partes_fc.append(f"[top_src]crop={out_w}:{gp_y}:0:0[top]")
+        partes_fc.append(f"[gp_src]crop={out_w}:{gp_h}:0:{gp_y}[gp]")
+        gp_in = "gp"
+    elif aplicar_zoom or (pulso_impacto and pts_tiempos):
+        gp_in = "vbase"
+    else:
+        partes_fc.append("[vbase]format=yuv420p[vout]")
+        return ";".join(partes_fc), "[vout]", aout_label
+
+    gp_cur = gp_in
+    if aplicar_zoom:
+        ent = ZOOM_EDICION_ENTRADA_S
+        sal = ZOOM_EDICION_SALIDA_S
+        ant = ZOOM_EDICION_ANTES_S
+        desp = ZOOM_EDICION_DESPUES_S
+        curvas = []
+        for tk, _fx_k, _fy_k in pts_norm:
+            t_ini = max(0.0, tk - ant)
+            t_out_end = max(t_ini + ent + 0.20 + sal, tk + desp + sal)
+            curvas.append(
+                f"clip((t-{t_ini:.3f})/{ent:.3f}\\,0\\,1)*clip(({t_out_end:.3f}-t)/{sal:.3f}\\,0\\,1)"
+            )
+        p_sum = "+".join(curvas)
+        delta = factor_zoom - 1.0
+        # Smoothstep u*u*(3-2*u) sobre la envolvente clipeada (sin ';' para filter_complex)
+        z_expr = f"1+{delta:.4f}*pow(st(0\\,clip({p_sum}\\,0\\,1))\\,2)*(3-2*ld(0))"
+
+        # Coordenadas con resguardo superior sobre gameplay (evita recortar campeones arriba)
+        # y transición continua entre múltiples puntos consecutivos.
+        fx_pts = [(t, x_k) for t, x_k, _ in pts_norm]
+        fy_pts = [(t, max(0.0, min(0.78, y_k - margen_frac))) for t, _, y_k in pts_norm]
+        fx_expr = _expr_coord_suave(fx_pts)
+        fy_expr = _expr_coord_suave(fy_pts)
+
+        # Usar las dimensiones escaladas actuales (cw, ch) en x/y del crop:
+        # en FFmpeg, iw/ih dentro de crop se congelan al tamaño del frame t=0 (cuando z=1 -> iw-out_w=0).
+        cw_expr = f"trunc({out_w}*({z_expr})/2)*2"
+        ch_expr = f"trunc({gp_h}*({z_expr})/2)*2"
+        partes_fc.append(
+            f"[{gp_cur}]scale=w='{cw_expr}':h='{ch_expr}'"
+            f":eval=frame:flags=lanczos,"
+            f"crop=w={out_w}:h={gp_h}"
+            f":x='max(0\\,min(({cw_expr})-{out_w}\\,({cw_expr})*({fx_expr})-{out_w}/2))'"
+            f":y='max(0\\,min(({ch_expr})-{gp_h}\\,({ch_expr})*({fy_expr})-{gp_h}/2))'[gp_z]"
+        )
+        gp_cur = "gp_z"
+
+    if pulso_impacto and pts_tiempos:
+        pulsos = [
+            f"between(t\\,{max(0.0, tk - 0.075):.3f}\\,{tk + 0.075:.3f})"
+            for tk in pts_tiempos
+        ]
+        p_expr = f"min(1\\,{'+'.join(pulsos)})"
+        partes_fc.append(
+            f"[{gp_cur}]eq=brightness='0.14*({p_expr})':contrast='1+0.18*({p_expr})':eval=frame[gp_fx]"
+        )
+        gp_cur = "gp_fx"
+
+    if gp_y > 0:
+        partes_fc.append(f"[top][{gp_cur}]vstack=inputs=2,format=yuv420p[vout]")
+    else:
+        partes_fc.append(f"[{gp_cur}]format=yuv420p[vout]")
+
+    return ";".join(partes_fc), "[vout]", aout_label
+
+
+def generar_version_editada_clip(
+    clip_dir: Path | str,
+    puntos_zoom: list[float] | None = None,
+    intensidad: str | float = "medio",
+    foco: tuple[float, float] | str = (0.5, 0.5),
+    pulso_impacto: bool = False,
+    slowmo_impacto: bool = False,
+    acelerar_setup: bool = False,
+    aplicar_overlays: bool = True,
+    config: dict | None = None,
+) -> Path:
+    """Genera una versión editada no destructiva ``<clip_dir>_vN`` con zoom solo en gameplay y efectos opcionales.
+
+    Nunca sobrescribe ``clip_dir``; prioriza ``video.orig.mp4`` como base limpia y aplica overlays al final.
+    Devuelve la ruta a la nueva carpeta ``_vN``.
+    """
+    clip_dir = Path(clip_dir)
+    if not clip_dir.is_dir():
+        raise FileNotFoundError(f"No existe la carpeta del clip: {clip_dir}")
+
+    orig_limpio = clip_dir / "video.orig.mp4"
+    fuente_video = orig_limpio if (orig_limpio.is_file() and orig_limpio.stat().st_size > 0) else (clip_dir / "video.mp4")
+    if not fuente_video.is_file() or fuente_video.stat().st_size == 0:
+        raise FileNotFoundError(f"No se encontró video fuente válido en: {clip_dir}")
+
+    meta_origen: dict = {}
+    meta_json_src = clip_dir / "metadata.json"
+    if meta_json_src.is_file():
+        try:
+            cargado = json.loads(meta_json_src.read_text(encoding="utf-8"))
+            if isinstance(cargado, dict):
+                meta_origen = cargado
+        except Exception:
+            meta_origen = {}
+
+    cfg = config if isinstance(config, dict) else _cargar_config_seguro()
+    dur_orig = obtener_duracion_video(fuente_video)
+    tiene_audio = _tiene_audio_video(fuente_video)
+
+    if puntos_zoom is None:
+        pts_raw = meta_origen.get("momentos_rel") or []
+    else:
+        pts_raw = list(puntos_zoom)
+    pts_orig = sorted(
+        round(float(t), 3)
+        for t in pts_raw
+        if isinstance(t, (int, float)) and 0.0 <= float(t) <= dur_orig
+    )
+
+    fx, fy = _resolver_foco_zoom(foco)
+    factor_zoom, mantener_s = _resolver_parametros_zoom(intensidad)
+    lay = obtener_layout_activo(cfg)
+    gameplay_y = int(lay.get("gameplay_y", 640) or 640)
+
+    tramos_vel = _construir_tramos_velocidad(
+        dur_orig, pts_orig, acelerar_setup=acelerar_setup, slowmo_impacto=slowmo_impacto
+    )
+    mapear = construir_mapeo_tiempo(dur_orig, tramos_vel)
+    pts_eff = [round(float(mapear(t)), 3) for t in pts_orig]
+    nueva_dur_est = round(float(mapear(dur_orig)), 3)
+
+    fc, vout_label, aout_label = _construir_filtro_edicion_clip(
+        duracion=dur_orig,
+        puntos_zoom_eff=pts_eff,
+        gameplay_y=gameplay_y,
+        factor_zoom=factor_zoom,
+        mantener_s=mantener_s,
+        fx=fx,
+        fy=fy,
+        pulso_impacto=pulso_impacto,
+        tramos_velocidad=tramos_vel,
+        tiene_audio=tiene_audio,
+        out_w=WIDTH_V,
+        out_h=HEIGHT_V,
+    )
+
+    destino_dir = _siguiente_carpeta_version(clip_dir)
+    destino_dir.mkdir(parents=True, exist_ok=False)
+    video_out = destino_dir / "video.mp4"
+    tmp_out = destino_dir / "video.part.mp4"
+
+    ffmpeg_bin = str(FFMPEG_PATH or "ffmpeg")
+    cmd = [
+        ffmpeg_bin, "-y",
+        "-i", str(fuente_video),
+        "-filter_complex", fc,
+        "-map", vout_label,
+    ]
+    if aout_label is not None:
+        cmd += ["-map", aout_label, "-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+    else:
+        cmd += ["-an"]
+    cmd += [
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        "-loglevel", "error",
+        str(tmp_out),
+    ]
+
+    r = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+        creationflags=SUBPROCESS_CREATIONFLAGS,
+    )
+    if r.returncode != 0 or not tmp_out.is_file() or tmp_out.stat().st_size == 0:
+        tmp_out.unlink(missing_ok=True)
+        shutil.rmtree(destino_dir, ignore_errors=True)
+        raise RuntimeError(f"FFmpeg falló al generar versión editada: {(r.stderr or '').strip()}")
+
+    os.replace(tmp_out, video_out)
+
+    # Overlays al final (respaldando antes video.orig.mp4 limpio dentro de _vN)
+    gancho_ov = str(meta_origen.get("gancho_overlay") or meta_origen.get("texto_portada") or "").strip()
+    cta_ov = str(meta_origen.get("cta_overlay") or meta_origen.get("cta") or "").strip()
+    if aplicar_overlays and (gancho_ov or cta_ov):
+        try:
+            shutil.copy2(video_out, destino_dir / "video.orig.mp4")
+        except OSError:
+            pass
+        fn_ov = _resolver_inyectar_overlays_clip()
+        if fn_ov is not None:
+            try:
+                fn_ov(
+                    video_out,
+                    gancho_texto=gancho_ov or None,
+                    cta_texto=cta_ov or None,
+                    config=cfg,
+                )
+            except Exception as e_ov:
+                print(f"⚠️ Aviso aplicando overlays en {destino_dir.name}: {e_ov}")
+        else:
+            print(f"⚠️ Aviso: inyectar_overlays_clip no disponible al generar {destino_dir.name}.")
+
+    # Copiar metadata.txt y copiar/remapear subtitulos.srt
+    meta_txt_src = clip_dir / "metadata.txt"
+    if meta_txt_src.is_file():
+        try:
+            shutil.copy2(meta_txt_src, destino_dir / "metadata.txt")
+        except OSError:
+            pass
+
+    srt_src = clip_dir / "subtitulos.srt"
+    if srt_src.is_file():
+        try:
+            remapear_srt(srt_src, destino_dir / "subtitulos.srt", mapear)
+        except Exception:
+            try:
+                shutil.copy2(srt_src, destino_dir / "subtitulos.srt")
+            except OSError:
+                pass
+
+    try:
+        dur_real = round(obtener_duracion_video(video_out), 2)
+    except Exception:
+        dur_real = round(nueva_dur_est, 2)
+
+    moms_orig = meta_origen.get("momentos_rel") if isinstance(meta_origen.get("momentos_rel"), list) else pts_orig
+    moms_remapeados = [round(float(mapear(float(t))), 2) for t in moms_orig if isinstance(t, (int, float))]
+
+    meta_nueva = {
+        **meta_origen,
+        "version_editada": True,
+        "clip_origen": clip_dir.name,
+        "duracion": dur_real,
+        "momentos_rel": moms_remapeados,
+        "edicion_receta": {
+            "puntos_zoom_orig": pts_orig,
+            "puntos_zoom_eff": pts_eff,
+            "foco": [round(fx, 4), round(fy, 4)],
+            "intensidad": intensidad,
+            "factor_zoom": round(factor_zoom, 3),
+            "mantener_s": round(mantener_s, 3),
+            "pulso_impacto": bool(pulso_impacto),
+            "slowmo_impacto": bool(slowmo_impacto),
+            "acelerar_setup": bool(acelerar_setup),
+            "aplicar_overlays": bool(aplicar_overlays),
+            "gameplay_y": gameplay_y,
+        },
+    }
+    (destino_dir / "metadata.json").write_text(
+        json.dumps(meta_nueva, indent=2, ensure_ascii=False), encoding="utf-8"
+    )
+    return destino_dir
+
+
+def mapear_foco_canvas_a_gameplay(
+    fx: float,
+    fy: float,
+    gameplay_y: int = 640,
+    canvas_h: int = 1920,
+) -> tuple[float, float]:
+    """Convierte un clic (fx, fy) sobre el canvas completo 9:16 a coordenadas relativas al gameplay."""
+    fx_c = max(0.0, min(1.0, float(fx)))
+    fy_c = max(0.0, min(1.0, float(fy)))
+    gp_frac = max(0.0, min(0.95, float(gameplay_y) / max(float(canvas_h), 1.0)))
+    if gp_frac <= 0.0:
+        return (round(fx_c, 4), round(fy_c, 4))
+    fy_gp = max(0.0, min(1.0, (fy_c - gp_frac) / (1.0 - gp_frac)))
+    return (round(fx_c, 4), round(fy_gp, 4))
+
+
+def generar_preview_edicion_clip(
+    clip_dir: Path | str,
+    puntos_zoom: list[float] | None = None,
+    intensidad: str | float = "medio",
+    foco: tuple[float, float] | str = (0.5, 0.5),
+    pulso_impacto: bool = False,
+    slowmo_impacto: bool = False,
+    salida_path: Path | str | None = None,
+    config: dict | None = None,
+) -> Path:
+    """Renderiza un preview rápido (6–8 s alrededor del primer zoom, 540x960, preset ultrafast)."""
+    clip_dir = Path(clip_dir)
+    orig_limpio = clip_dir / "video.orig.mp4"
+    fuente_video = orig_limpio if (orig_limpio.is_file() and orig_limpio.stat().st_size > 0) else (clip_dir / "video.mp4")
+    if not fuente_video.is_file() or fuente_video.stat().st_size == 0:
+        raise FileNotFoundError(f"No se encontró video fuente válido en: {clip_dir}")
+
+    cfg = config if isinstance(config, dict) else _cargar_config_seguro()
+    dur_orig = obtener_duracion_video(fuente_video)
+    tiene_audio = _tiene_audio_video(fuente_video)
+
+    pts = sorted(float(t) for t in (puntos_zoom or []) if 0.0 <= float(t) <= dur_orig)
+    centro = pts[0] if pts else min(dur_orig / 2.0, 3.0)
+    win_ini = max(0.0, centro - 3.0)
+    win_fin = min(dur_orig, win_ini + 7.0)
+    if win_fin - win_ini < 2.0:
+        win_ini = max(0.0, dur_orig - 7.0)
+        win_fin = dur_orig
+    win_dur = max(1.0, win_fin - win_ini)
+    pts_rel = [round(t - win_ini, 3) for t in pts if win_ini <= t <= win_fin]
+
+    fx, fy = _resolver_foco_zoom(foco)
+    factor_zoom, mantener_s = _resolver_parametros_zoom(intensidad)
+    lay = obtener_layout_activo(cfg)
+    gameplay_y_full = int(lay.get("gameplay_y", 640) or 640)
+    prev_w, prev_h = 540, 960
+    gp_y_prev = int(round(gameplay_y_full * (prev_h / float(HEIGHT_V))))
+
+    tramos_prev = _construir_tramos_velocidad(
+        win_dur, pts_rel, acelerar_setup=False, slowmo_impacto=bool(slowmo_impacto)
+    )
+    mapear_prev = construir_mapeo_tiempo(win_dur, tramos_prev)
+    pts_rel_eff = [round(float(mapear_prev(t)), 3) for t in pts_rel]
+
+    fc, vout_label, aout_label = _construir_filtro_edicion_clip(
+        duracion=win_dur,
+        puntos_zoom_eff=pts_rel_eff,
+        gameplay_y=gp_y_prev,
+        factor_zoom=factor_zoom,
+        mantener_s=mantener_s,
+        fx=fx,
+        fy=fy,
+        pulso_impacto=pulso_impacto,
+        tramos_velocidad=tramos_prev or None,
+        tiene_audio=tiene_audio,
+        out_w=prev_w,
+        out_h=prev_h,
+    )
+
+    if salida_path is not None:
+        out_path = Path(salida_path)
+    else:
+        for viejo_p in clip_dir.glob("_preview_edicion*.mp4"):
+            try:
+                viejo_p.unlink(missing_ok=True)
+            except OSError:
+                pass
+        out_path = clip_dir / f"_preview_edicion_{int(time.time() * 1000)}.mp4"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    ffmpeg_bin = str(FFMPEG_PATH or "ffmpeg")
+    cmd = [
+        ffmpeg_bin, "-y",
+        "-ss", f"{win_ini:.3f}",
+        "-t", f"{win_dur:.3f}",
+        "-i", str(fuente_video),
+        "-filter_complex", fc,
+        "-map", vout_label,
+    ]
+    if aout_label is not None:
+        cmd += ["-map", aout_label, "-c:a", "aac", "-b:a", "128k", "-ac", "2"]
+    else:
+        cmd += ["-an"]
+    cmd += [
+        "-c:v", "libx264", "-preset", "ultrafast", "-crf", "28",
+        "-pix_fmt", "yuv420p",
+        "-movflags", "+faststart",
+        "-loglevel", "error",
+        str(out_path),
+    ]
+    r = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        creationflags=SUBPROCESS_CREATIONFLAGS,
+    )
+    if r.returncode != 0 or not out_path.is_file() or out_path.stat().st_size == 0:
+        raise RuntimeError(f"FFmpeg falló generando preview: {(r.stderr or '').strip()}")
+    return out_path
+
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="CLI de prueba rápida para edición no destructiva de clips (_vN).")
+    parser.add_argument("--editar-clip", required=True, help="Carpeta del clip a editar (ej. App/Clips_Listos/.../Clip_01_...)")
+    parser.add_argument("--puntos", default="", help="Timestamps en segundos separados por coma (ej. 10.5,16.2). Vacío = momentos_rel")
+    parser.add_argument("--intensidad", default="medio", help="suave | medio | fuerte | factor numérico (ej. 1.45)")
+    parser.add_argument("--foco", default="0.5,0.5", help="Coordenadas fx,fy en [0,1] o nombre de zona (ej. centro, arriba-derecha)")
+    parser.add_argument("--pulso", action="store_true", help="Activar pulso breve de brillo/contraste en el impacto")
+    parser.add_argument("--slowmo", action="store_true", help="Activar micro slow-mo 0.5x en el impacto")
+    parser.add_argument("--acelerar-setup", action="store_true", help="Acelerar el setup inicial a 1.3x")
+    parser.add_argument("--sin-overlays", action="store_true", help="No re-aplicar gancho/CTA de metadata.json")
+    parser.add_argument("--preview", action="store_true", help="Generar solo preview rápido (6-8s, 540x960)")
+    args = parser.parse_args()
+
+    pts_cli = [float(x.strip()) for x in args.puntos.split(",") if x.strip()] if args.puntos.strip() else None
+    if args.preview:
+        res = generar_preview_edicion_clip(
+            args.editar_clip,
+            puntos_zoom=pts_cli,
+            intensidad=args.intensidad,
+            foco=args.foco,
+            pulso_impacto=args.pulso,
+        )
+        print(f"✅ Preview generado: {res}")
+    else:
+        res = generar_version_editada_clip(
+            args.editar_clip,
+            puntos_zoom=pts_cli,
+            intensidad=args.intensidad,
+            foco=args.foco,
+            pulso_impacto=args.pulso,
+            slowmo_impacto=args.slowmo,
+            acelerar_setup=args.acelerar_setup,
+            aplicar_overlays=not args.sin_overlays,
+        )
+        print(f"✅ Versión editada generada: {res}")
