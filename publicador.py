@@ -3349,16 +3349,60 @@ def _fijar_hora_tiktok(page, owners, fecha_norm):
             pass
     _esperar_ms(page, 400)
     ok_h = ok_m = False
+    def _clic_en_columna_timepicker(scope, texto_obj, columna="hora"):
+        """Hace clic en un valor del timepicker distinguiendo columna izquierda (hora) vs derecha (minuto).
+
+        Evita que horas múltiplos de 5 (00, 05, 10, 15, 20) hagan clic en la columna de minutos.
+        """
+        try:
+            loc = scope.get_by_text(str(texto_obj), exact=True)
+            cnt = loc.count()
+            if cnt <= 0:
+                return False
+            visibles = []
+            for i in range(cnt):
+                el = loc.nth(i)
+                try:
+                    if not el.is_visible():
+                        continue
+                    box = None
+                    try:
+                        box = el.bounding_box()
+                    except Exception:
+                        box = None
+                    visibles.append((el, box))
+                except Exception:
+                    continue
+            if not visibles:
+                return False
+            con_box = [(el, box) for el, box in visibles if isinstance(box, dict) and "x" in box]
+            if len(con_box) >= 2:
+                # Ordenar por X: izquierda = horas, derecha = minutos
+                con_box.sort(key=lambda item: (float(item[1]["x"]), float(item[1].get("y", 0.0))))
+                elegido = con_box[0][0] if columna == "hora" else con_box[-1][0]
+            else:
+                elegido = visibles[0][0] if columna == "hora" else visibles[-1][0]
+            try:
+                elegido.scroll_into_view_if_needed(timeout=2000)
+            except Exception:
+                pass
+            elegido.click(force=True, timeout=3000)
+            return True
+        except Exception:
+            return False
+
     cols = (
         ('.tiktok-timepicker-left', '.tiktok-timepicker-right'),
         ('[class*="timepicker" i] [class*="left" i]', '[class*="timepicker" i] [class*="right" i]'),
         ('[class*="time-picker" i] ul >> nth=0', '[class*="time-picker" i] ul >> nth=1'),
+        ('[class*="TUXTime" i] [role="listbox"] >> nth=0', '[class*="TUXTime" i] [role="listbox"] >> nth=1'),
+        ('[role="listbox"] >> nth=0', '[role="listbox"] >> nth=1'),
     )
     for col_h, col_m in cols:
         try:
             hl, ml = owner.locator(col_h), owner.locator(col_m)
             if hl.count() > 0 and ml.count() > 0:
-                ok_h = _clic_texto_exacto(hl.last, hour_str, usar_last=True)
+                ok_h = _clic_texto_exacto(hl.last, hour_str, usar_last=False)
                 _esperar_ms(page, 250)
                 ok_m = _clic_texto_exacto(ml.last, minute_str, usar_last=True)
                 if ok_h and ok_m:
@@ -3366,9 +3410,11 @@ def _fijar_hora_tiktok(page, owners, fecha_norm):
         except Exception:
             continue
     if not (ok_h and ok_m):
-        ok_h = ok_h or _clic_texto_exacto(owner, hour_str, usar_last=True)
-        _esperar_ms(page, 250)
-        ok_m = ok_m or _clic_texto_exacto(owner, minute_str, usar_last=True)
+        if not ok_h:
+            ok_h = _clic_en_columna_timepicker(owner, hour_str, columna="hora")
+            _esperar_ms(page, 250)
+        if not ok_m:
+            ok_m = _clic_en_columna_timepicker(owner, minute_str, columna="minuto")
     # Respaldo para mocks de <input>/<select> sin popover DOM
     if not (ok_h and ok_m):
         for sel_m in ('input[aria-label*="minuto" i]', 'input[aria-label*="minute" i]',
@@ -4117,8 +4163,9 @@ def subir_tiktok(carpeta_clip, metadata=None, page=None, fecha_programada=None,
                     _base = _base + timedelta(hours=int(cada_horas) * max(int(indice), 1))
                 _fp = _base
             _fn = normalizar_fecha_programada_tiktok(_fp)
+            _fn_disp = _fn.astimezone() if getattr(_fn, "tzinfo", None) is not None else _fn
             _horas = int(cada_horas) if int(cada_horas or 0) > 0 else 4
-            print(f"[TikTok] Turno calculado: PROGRAMADO para {_fn.strftime('%Y-%m-%d %H:%M')} (+{_horas}h)")
+            print(f"[TikTok] Turno calculado: PROGRAMADO para {_fn_disp.strftime('%Y-%m-%d %H:%M')} (+{_horas}h)")
         else:
             print("[TikTok] Turno calculado: INMEDIATO (primer clip tras inactividad)")
     except Exception:
@@ -4387,6 +4434,21 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                 len(clips), ahora_plan, cada_horas, programar_activo,
                 _leer_ultimo_slot("tiktok", registro))
 
+        def _extraer_item_plan(plan_lista, pos_idx):
+            if plan_lista is None or pos_idx >= len(plan_lista):
+                return False, None
+            item = plan_lista[pos_idx]
+            prog = bool(item is not None and item.get("modo") == "programado")
+            sl = item.get("fecha_programada") if item is not None else None
+            if isinstance(sl, str):
+                sl = datetime.fromisoformat(sl.replace("Z", "+00:00"))
+                if sl.tzinfo is None:
+                    sl = sl.replace(tzinfo=timezone.utc)
+            return prog, sl
+
+        yt_slot_idx = 0
+        tt_slot_idx = 0
+
         tiktok_context = None
         tiktok_page = None
         tiktok_playwright = None
@@ -4395,24 +4457,6 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                 clave = _clave_clip(clip)
                 meta = leer_metadata(clip)
                 print(f"\n🎬 Clip: {clave}")
-
-                # Plan unificado por plataforma (inmediato/programado)
-                yt_item = yt_plan[idx] if yt_plan is not None else None
-                tt_item = tt_plan[idx] if tt_plan is not None else None
-                yt_programar = bool(yt_item is not None and yt_item.get("modo") == "programado")
-                yt_slot = yt_item.get("fecha_programada") if yt_item is not None else None
-                tt_programar = bool(tt_item is not None and tt_item.get("modo") == "programado")
-                tt_slot = tt_item.get("fecha_programada") if tt_item is not None else None
-                if isinstance(yt_slot, str):
-                    yt_slot = datetime.fromisoformat(yt_slot.replace("Z", "+00:00"))
-                    if yt_slot.tzinfo is None:
-                        yt_slot = yt_slot.replace(tzinfo=timezone.utc)
-                if isinstance(tt_slot, str):
-                    tt_slot = datetime.fromisoformat(tt_slot.replace("Z", "+00:00"))
-                    if tt_slot.tzinfo is None:
-                        tt_slot = tt_slot.replace(tzinfo=timezone.utc)
-                programar = yt_programar or tt_programar
-                slot = yt_slot if yt_slot is not None else tt_slot
 
                 with _contexto_upload_clip(clip, meta):
                     # YouTube
@@ -4444,7 +4488,9 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                         elif not youtube_disponible(registro):
                             print(f"   YouTube: cuota diaria alcanzada ({_max_publicaciones_dia()}). Queda pendiente para mañana.")
                         else:
+                            yt_programar, yt_slot = _extraer_item_plan(yt_plan, yt_slot_idx)
                             if dry_run:
+                                yt_slot_idx += 1
                                 print(f"   [dry-run] Subiría a YouTube: {meta['youtube_titulo']}")
                             else:
                                 try:
@@ -4454,11 +4500,13 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                                     }
                                     _guardar_registro(registro)
                                     if yt_programar and yt_slot is not None:
-                                        print(f"   YouTube: Programado para {yt_slot.strftime('%d/%m %H:%M')}")
+                                        yt_slot_disp = yt_slot.astimezone() if getattr(yt_slot, "tzinfo", None) is not None else yt_slot
+                                        print(f"   YouTube: Programado para {yt_slot_disp.strftime('%d/%m %H:%M')}")
                                     else:
                                         print("   YouTube: Al instante")
-                                    res = subir_youtube(clip, metadata=meta, cada_horas=cada_horas, indice=idx,
+                                    res = subir_youtube(clip, metadata=meta, cada_horas=cada_horas, indice=yt_slot_idx,
                                                         programar=yt_programar, programado_para=yt_slot)
+                                    yt_slot_idx += 1
                                     registro["clips"][clave]["youtube"] = res
                                     _incrementar_youtube(registro)
                                     try:
@@ -4518,7 +4566,9 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                         if omitir_tt:
                             pass
                         else:
+                            tt_programar, tt_slot = _extraer_item_plan(tt_plan, tt_slot_idx)
                             if dry_run:
+                                tt_slot_idx += 1
                                 print(f"   [dry-run] Subiría a TikTok: {meta['tiktok_texto'][:60]}...")
                             else:
                                 try:
@@ -4536,14 +4586,15 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                                         tiktok_context = _abrir_contexto_tiktok(tiktok_playwright)
                                         tiktok_page = tiktok_context.new_page()
                                     if tt_programar and tt_slot is not None:
-                                        print(f"[TikTok] Turno calculado: PROGRAMADO para {tt_slot.strftime('%Y-%m-%d %H:%M')} (+{int(cada_horas or 4)}h)")
-                                        print(f"   TikTok: Programado para {tt_slot.strftime('%d/%m %H:%M')}")
+                                        tt_slot_disp = tt_slot.astimezone() if getattr(tt_slot, "tzinfo", None) is not None else tt_slot
+                                        print(f"[TikTok] Turno calculado: PROGRAMADO para {tt_slot_disp.strftime('%Y-%m-%d %H:%M')} (+{int(cada_horas or 4)}h)")
+                                        print(f"   TikTok: Programado para {tt_slot_disp.strftime('%d/%m %H:%M')}")
                                     else:
                                         print("[TikTok] Turno calculado: INMEDIATO (primer clip tras inactividad)")
                                         print("   TikTok: Al instante")
                                     res = subir_tiktok(clip, metadata=meta, page=tiktok_page,
                                                         fecha_programada=tt_slot, programar=tt_programar,
-                                                        cada_horas=cada_horas, indice=idx,
+                                                        cada_horas=cada_horas, indice=tt_slot_idx,
                                                         programado_para=tt_slot)
                                     if res is False:
                                         registro["clips"][clave]["tiktok"] = {
@@ -4554,6 +4605,7 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                                         }
                                         print("   ❌ TikTok error: TikTok Studio no activó el modo Programar")
                                     else:
+                                        tt_slot_idx += 1
                                         registro["clips"][clave]["tiktok"] = res
                                         if tt_programar and tt_slot is not None and isinstance(res, dict) and res.get("estado") == "programado":
                                             _guardar_ultimo_slot(registro, "tiktok", tt_slot.astimezone() if getattr(tt_slot, "tzinfo", None) is not None else tt_slot)

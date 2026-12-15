@@ -1093,6 +1093,81 @@ def generar_overlay_png(texto, salida, gameplay_y=590, font_size=None, log=True,
         return None
 
 
+def _seleccionar_seeks_portada(
+    duracion: float,
+    puntos_zoom: list[float] | None = None,
+    usando_orig: bool = False,
+) -> tuple[str, ...]:
+    """Calcula timestamps candidatos para la portada evitando tramos con zoom activo en clips _vN."""
+    dur = max(0.0, float(duracion or 0.0))
+    pts: list[float] = []
+    for p in (puntos_zoom or []):
+        try:
+            v = float(p)
+            if 0.0 <= v <= max(dur, v):
+                pts.append(v)
+        except (TypeError, ValueError):
+            continue
+    pts.sort()
+
+    if dur >= 6.0:
+        base_seeks = [dur * 0.55, dur * 0.40, dur * 0.70, 3.5, 1.0]
+    else:
+        base_seeks = [1.0, 0.2, 0.0] if usando_orig else [3.5, 1.0, 0.2, 0.0]
+
+    if not pts or dur <= 0.2:
+        return tuple(f"{max(0.0, min(dur, t)):.2f}" if dur > 0 else f"{t:.2f}" for t in base_seeks)
+
+    ant = float(globals().get("ZOOM_EDICION_ANTES_S", 0.55))
+    desp = float(globals().get("ZOOM_EDICION_DESPUES_S", 0.95))
+    sal = float(globals().get("ZOOM_EDICION_SALIDA_S", 0.35))
+    margen = 0.25
+    ventanas_zoom = [
+        (max(0.0, tk - ant - margen), min(dur, tk + desp + sal + margen))
+        for tk in pts
+    ]
+
+    def _en_zoom(t_val: float) -> bool:
+        return any(a <= t_val <= b for a, b in ventanas_zoom)
+
+    t_max = max(0.0, dur - 0.15)
+    candidatos: list[float] = []
+    # 1) Momentos justo antes del primer zoom (setup limpio de la jugada sin recorte)
+    candidatos.extend([pts[0] - ant - 0.70, pts[0] - ant - 1.50])
+    # 2) Momentos estándar de clímax + puntos distribuidos fuera de zoom
+    candidatos.extend(base_seeks)
+    candidatos.extend([dur * 0.25, dur * 0.82, dur * 0.15, pts[-1] + desp + sal + 0.55])
+    # 3) Muestreo fino cada 1.0s como red de seguridad
+    t_cur = 0.5
+    while t_cur <= t_max:
+        candidatos.append(t_cur)
+        t_cur += 1.0
+
+    sin_zoom_limpios: list[float] = []
+    sin_zoom_cualquiera: list[float] = []
+
+    def _agregar_unico(lista: list[float], val: float) -> None:
+        v = round(max(0.0, min(t_max, val)), 2)
+        if all(abs(v - x) >= 0.35 for x in lista):
+            lista.append(v)
+
+    for cand in candidatos:
+        if cand < 0.0 or cand > t_max:
+            continue
+        if _en_zoom(cand):
+            continue
+        # Si no hay video.orig.mp4, evitar t < 2.7s (gancho quemado) y t > dur - 2.3s (CTA quemado)
+        if not usando_orig and dur >= 6.0 and (cand < 2.7 or cand > dur - 2.3):
+            _agregar_unico(sin_zoom_cualquiera, cand)
+        else:
+            _agregar_unico(sin_zoom_limpios, cand)
+
+    elegidos = sin_zoom_limpios + [x for x in sin_zoom_cualquiera if all(abs(x - y) >= 0.35 for y in sin_zoom_limpios)]
+    if not elegidos:
+        elegidos = [round(max(0.0, min(t_max, t)), 2) for t in base_seeks]
+    return tuple(f"{t:.2f}" for t in elegidos[:8])
+
+
 def generar_portada_png(ruta_video, texto, salida_png=None, gameplay_y=None, config=None, log=True, **kw):
     """Genera el PNG 1080x1920 completo de portada (frame vertical + tarjeta de gancho 9:16)."""
     try:
@@ -1153,29 +1228,52 @@ def generar_portada_png(ruta_video, texto, salida_png=None, gameplay_y=None, con
             try:
                 orig = video.with_name(video.stem + ".orig" + video.suffix)
                 if orig.exists() and orig.stat().st_size > 0:
-                    fuente_frame = orig
-                    usando_orig = True
+                    usar_orig = True
+                    try:
+                        d_v = float(obtener_duracion_video(video) or 0.0)
+                        d_o = float(obtener_duracion_video(orig) or 0.0)
+                        if d_v > 0 and d_o > 0 and abs(d_v - d_o) > 1.5:
+                            usar_orig = False
+                    except Exception:
+                        pass
+                    if usar_orig:
+                        fuente_frame = orig
+                        usando_orig = True
             except Exception:
                 fuente_frame = video
 
+            # Detectar puntos de zoom en metadata.json (clips _vN) para no sacar el frame en pleno zoom
+            puntos_zoom_portada: list[float] = []
+            try:
+                jp_port = video.parent / "metadata.json"
+                if jp_port.is_file():
+                    meta_p = json.loads(jp_port.read_text(encoding="utf-8"))
+                    if isinstance(meta_p, dict):
+                        rec_p = meta_p.get("edicion_receta")
+                        if isinstance(rec_p, dict):
+                            fac_p = float(rec_p.get("factor_zoom") or 1.0)
+                            if fac_p > 1.001:
+                                raw_pts = rec_p.get("puntos_zoom_eff") or rec_p.get("puntos_zoom_orig") or []
+                                if isinstance(raw_pts, list):
+                                    puntos_zoom_portada = [
+                                        float(t) for t in raw_pts if isinstance(t, (int, float))
+                                    ]
+            except Exception:
+                puntos_zoom_portada = []
+
             ffmpeg_bin = str(globals().get("FFMPEG_PATH") or "ffmpeg")
             tmp_frame = salida.with_name(f"_tmp_portada_frame_{os.getpid()}_{salida.stem}.png")
-            # Muestrear cerca del clímax del clip (55%, 40%, 70%) y evitar frames con el marcador TAB abierto.
+            # Muestrear cerca del clímax del clip (evitando ventanas con zoom y el marcador TAB abierto).
             dur_vid_p = 0.0
             try:
                 dur_vid_p = float(obtener_duracion_video(fuente_frame) or 0.0)
             except Exception:
                 dur_vid_p = 0.0
-            if dur_vid_p >= 6.0:
-                seeks = (
-                    f"{dur_vid_p * 0.55:.2f}",
-                    f"{dur_vid_p * 0.40:.2f}",
-                    f"{dur_vid_p * 0.70:.2f}",
-                    "3.5",
-                    "1.0",
-                )
-            else:
-                seeks = ("1.0", "0.2", "0.0") if usando_orig else ("3.5", "1.0", "0.2", "0.0")
+            seeks = _seleccionar_seeks_portada(
+                dur_vid_p,
+                puntos_zoom=puntos_zoom_portada,
+                usando_orig=usando_orig,
+            )
 
             def _parece_scoreboard_tab(im_rgba) -> bool:
                 """Detecta si el tercio medio del gameplay está tapado por el scoreboard oscuro de TAB."""
@@ -2026,6 +2124,40 @@ def _construir_filtro_edicion_clip(
     return ";".join(partes_fc), "[vout]", aout_label
 
 
+def _resolver_fuente_edicion_clip(clip_dir: Path) -> tuple[Path, bool, bool]:
+    """Resuelve el video fuente para edición/preview evitando leer respaldos desfasados en duración.
+
+    Devuelve ``(fuente_video, es_base_limpia, orig_desfasado)``:
+    - Usa ``video.orig.mp4`` solo si existe, pesa > 0 y su duración coincide con ``video.mp4`` (±1.5 s)
+      (o si ``video.mp4`` no es legible por ffprobe).
+    - Si ``video.orig.mp4`` tiene otra duración (ej. clip recortado con respaldo viejo sin recortar),
+      devuelve ``video.mp4`` con ``es_base_limpia=False, orig_desfasado=True`` para respetar el recorte.
+    """
+    vid_mp4 = clip_dir / "video.mp4"
+    orig_limpio = clip_dir / "video.orig.mp4"
+    tiene_orig = orig_limpio.is_file() and orig_limpio.stat().st_size > 0
+    tiene_vid = vid_mp4.is_file() and vid_mp4.stat().st_size > 0
+
+    if tiene_orig:
+        if not tiene_vid:
+            return orig_limpio, True, False
+        try:
+            dur_orig = float(obtener_duracion_video(orig_limpio))
+        except Exception:
+            dur_orig = None
+        try:
+            dur_vid = float(obtener_duracion_video(vid_mp4))
+        except Exception:
+            dur_vid = None
+        if dur_orig is not None and dur_vid is not None and abs(dur_orig - dur_vid) > 1.5:
+            return vid_mp4, False, True
+        return orig_limpio, True, False
+
+    if tiene_vid:
+        return vid_mp4, False, False
+    raise FileNotFoundError(f"No se encontró video fuente válido en: {clip_dir}")
+
+
 def generar_version_editada_clip(
     clip_dir: Path | str,
     puntos_zoom: list[float] | None = None,
@@ -2046,10 +2178,7 @@ def generar_version_editada_clip(
     if not clip_dir.is_dir():
         raise FileNotFoundError(f"No existe la carpeta del clip: {clip_dir}")
 
-    orig_limpio = clip_dir / "video.orig.mp4"
-    fuente_video = orig_limpio if (orig_limpio.is_file() and orig_limpio.stat().st_size > 0) else (clip_dir / "video.mp4")
-    if not fuente_video.is_file() or fuente_video.stat().st_size == 0:
-        raise FileNotFoundError(f"No se encontró video fuente válido en: {clip_dir}")
+    fuente_video, es_base_limpia, orig_desfasado = _resolver_fuente_edicion_clip(clip_dir)
 
     meta_origen: dict = {}
     meta_json_src = clip_dir / "metadata.json"
@@ -2142,10 +2271,14 @@ def generar_version_editada_clip(
 
     os.replace(tmp_out, video_out)
 
-    # Overlays al final (respaldando antes video.orig.mp4 limpio dentro de _vN)
+    # Overlays al final (respaldando antes video.orig.mp4 limpio dentro de _vN).
+    # Si no había base limpia (video.orig.mp4) y el video origen ya tenía overlays quemados,
+    # omitimos re-quemarlos para evitar duplicar gancho/CTA sobre el video con zoom.
     gancho_ov = str(meta_origen.get("gancho_overlay") or meta_origen.get("texto_portada") or "").strip()
     cta_ov = str(meta_origen.get("cta_overlay") or meta_origen.get("cta") or "").strip()
-    if aplicar_overlays and (gancho_ov or cta_ov):
+    evitar_duplicar_ov = (not es_base_limpia) and (bool(meta_origen.get("overlays_quemados")) or orig_desfasado)
+    overlays_aplicados_ahora = False
+    if aplicar_overlays and (gancho_ov or cta_ov) and not evitar_duplicar_ov:
         try:
             shutil.copy2(video_out, destino_dir / "video.orig.mp4")
         except OSError:
@@ -2153,16 +2286,28 @@ def generar_version_editada_clip(
         fn_ov = _resolver_inyectar_overlays_clip()
         if fn_ov is not None:
             try:
-                fn_ov(
-                    video_out,
-                    gancho_texto=gancho_ov or None,
-                    cta_texto=cta_ov or None,
-                    config=cfg,
-                )
+                try:
+                    fn_ov(
+                        video_out,
+                        gancho_texto=gancho_ov or None,
+                        cta_texto=cta_ov or None,
+                        config=cfg,
+                        forzar=True,
+                    )
+                except TypeError:
+                    fn_ov(
+                        video_out,
+                        gancho_texto=gancho_ov or None,
+                        cta_texto=cta_ov or None,
+                        config=cfg,
+                    )
+                overlays_aplicados_ahora = True
             except Exception as e_ov:
                 print(f"⚠️ Aviso aplicando overlays en {destino_dir.name}: {e_ov}")
         else:
             print(f"⚠️ Aviso: inyectar_overlays_clip no disponible al generar {destino_dir.name}.")
+    elif evitar_duplicar_ov:
+        print(f"⚠️ Aviso: se omitió re-quemar Gancho/CTA en {destino_dir.name} porque el clip origen no tenía base limpia sincronizada.")
 
     # Copiar metadata.txt y copiar/remapear subtitulos.srt
     meta_txt_src = clip_dir / "metadata.txt"
@@ -2196,6 +2341,7 @@ def generar_version_editada_clip(
         "clip_origen": clip_dir.name,
         "duracion": dur_real,
         "momentos_rel": moms_remapeados,
+        "overlays_quemados": bool(overlays_aplicados_ahora or meta_origen.get("overlays_quemados")),
         "edicion_receta": {
             "puntos_zoom_orig": pts_orig,
             "puntos_zoom_eff": pts_eff,
@@ -2244,10 +2390,7 @@ def generar_preview_edicion_clip(
 ) -> Path:
     """Renderiza un preview rápido (6–8 s alrededor del primer zoom, 540x960, preset ultrafast)."""
     clip_dir = Path(clip_dir)
-    orig_limpio = clip_dir / "video.orig.mp4"
-    fuente_video = orig_limpio if (orig_limpio.is_file() and orig_limpio.stat().st_size > 0) else (clip_dir / "video.mp4")
-    if not fuente_video.is_file() or fuente_video.stat().st_size == 0:
-        raise FileNotFoundError(f"No se encontró video fuente válido en: {clip_dir}")
+    fuente_video, _es_limpia_prev, _desf_prev = _resolver_fuente_edicion_clip(clip_dir)
 
     cfg = config if isinstance(config, dict) else _cargar_config_seguro()
     dur_orig = obtener_duracion_video(fuente_video)

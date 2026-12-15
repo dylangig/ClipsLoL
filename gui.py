@@ -1159,8 +1159,12 @@ def _obtener_duracion_video_edicion(video_path, ffprobe_bin=None) -> float:
 
 
 def recortar_video_clip(video_path, inicio_seg=0.0, fin_seg=None):
-    """Recorta un .mp4 con FFmpeg, respaldando el original como <nombre>.orig.mp4.
+    """Recorta un .mp4 con FFmpeg manteniendo sincronizada su base limpia ``video.orig.mp4``.
 
+    - Guarda el respaldo completo pre-recorte en ``<nombre>.full.orig.mp4`` (solo si aún no existe)
+      para que "Restaurar Original" vuelva a la duración original.
+    - Si ``<nombre>.orig.mp4`` ya existía (base limpia sin gancho/CTA), también lo recorta al mismo
+      tramo ``[inicio_seg, fin_seg]`` para que aplicar Ganchos/CTA o generar ``_vN`` respete el recorte.
     ``inicio_seg`` y ``fin_seg`` son segundos ABSOLUTOS del tramo a conservar.
     Devuelve la ruta del video recortado.
     """
@@ -1190,36 +1194,50 @@ def recortar_video_clip(video_path, inicio_seg=0.0, fin_seg=None):
     if nueva_duracion < 3:
         raise ValueError("El clip resultante debe tener al menos 3 segundos")
 
-    # Respaldo del original (solo si no existe ya)
-    backup = video_path.with_name(video_path.stem + ".orig" + video_path.suffix)
-    if not backup.exists():
+    orig_path = video_path.with_name(video_path.stem + ".orig" + video_path.suffix)
+    full_backup = video_path.with_name(video_path.stem + ".full.orig" + video_path.suffix)
+    tenia_orig = orig_path.is_file() and orig_path.stat().st_size > 0
+    dur_orig = None
+    if tenia_orig:
         try:
-            shutil.copy2(video_path, backup)
+            dur_orig = _obtener_duracion_video_edicion(orig_path, ffprobe_bin)
+        except Exception:
+            dur_orig = None
+
+    # Respaldo del clip completo original (una sola vez antes del primer recorte)
+    if not full_backup.exists():
+        fuente_respaldo = orig_path if tenia_orig else video_path
+        try:
+            shutil.copy2(fuente_respaldo, full_backup)
         except Exception:
             pass
+
+    def _recortar_archivo(src: Path, dst_tmp: Path) -> None:
+        try:
+            if dst_tmp.exists():
+                dst_tmp.unlink()
+        except Exception:
+            pass
+        cmd = [
+            ffmpeg_bin, "-y", "-ss", str(inicio), "-to", str(fin), "-i", str(src),
+            "-c:v", "libx264", "-crf", "18", "-preset", "veryfast",
+            "-c:a", "aac", "-b:a", "192k", str(dst_tmp),
+        ]
+        r = subprocess.run(
+            cmd, capture_output=True, text=True, encoding="utf-8", timeout=300,
+            creationflags=SIN_VENTANA,
+        )
+        rc = getattr(r, "returncode", 0)
+        if rc != 0:
+            try:
+                if dst_tmp.exists():
+                    dst_tmp.unlink()
+            except Exception:
+                pass
+            raise RuntimeError((getattr(r, "stderr", None) or "Error al recortar el video").strip())
 
     tmp = video_path.with_suffix(".tmp.mp4")
-    try:
-        if tmp.exists():
-            tmp.unlink()
-    except Exception:
-        pass
-
-    cmd = [
-        ffmpeg_bin, "-y", "-ss", str(inicio), "-to", str(fin), "-i", str(video_path),
-        "-c:v", "libx264", "-crf", "18", "-preset", "veryfast",
-        "-c:a", "aac", "-b:a", "192k", str(tmp),
-    ]
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", timeout=300,
-                       creationflags=SIN_VENTANA)
-    rc = getattr(r, "returncode", 0)
-    if rc != 0:
-        try:
-            if tmp.exists():
-                tmp.unlink()
-        except Exception:
-            pass
-        raise RuntimeError((getattr(r, "stderr", None) or "Error al recortar el video").strip())
+    _recortar_archivo(video_path, tmp)
 
     try:
         os.replace(tmp, video_path)
@@ -1230,6 +1248,36 @@ def recortar_video_clip(video_path, inicio_seg=0.0, fin_seg=None):
         except Exception:
             pass
         raise RuntimeError(f"Error al reemplazar el video: {ex}")
+
+    # Mantener video.orig.mp4 sincronizado con el mismo tramo recortado
+    if tenia_orig:
+        sincronizado = (dur_orig is None) or (abs(float(dur_orig) - float(duracion)) <= 1.5)
+        if sincronizado:
+            tmp_orig = orig_path.with_name(orig_path.stem + ".tmp" + orig_path.suffix)
+            try:
+                _recortar_archivo(orig_path, tmp_orig)
+                os.replace(tmp_orig, orig_path)
+            except Exception:
+                try:
+                    tmp_orig.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                # Nunca dejar un video.orig.mp4 viejo con la duración completa sin recortar
+                try:
+                    orig_path.unlink(missing_ok=True)
+                except Exception:
+                    pass
+        else:
+            # video.orig.mp4 ya estaba desfasado de un recorte anterior: limpiarlo (respaldo queda en .full.orig.mp4)
+            try:
+                orig_path.unlink(missing_ok=True)
+            except Exception:
+                pass
+
+    # Invalidar caché de duración para las rutas modificadas
+    for ruta_mod in (str(video_path), str(orig_path)):
+        for k_cache in [k for k in list(_DURACION_VIDEO_CACHE.keys()) if k[0] == ruta_mod]:
+            _DURACION_VIDEO_CACHE.pop(k_cache, None)
 
     # Actualizar metadata.json (y JSON homónimo) sin borrar campos de copy
     carpeta = video_path.parent

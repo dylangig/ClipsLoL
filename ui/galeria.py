@@ -610,6 +610,30 @@ def construir_vista_galeria(ctx: dict) -> dict:
             try:
                 time.sleep(0.15)
                 if main_mod is not None and hasattr(main_mod, "inyectar_overlays_clip"):
+                    # Garantizar base limpia video.orig.mp4 sincronizada con la duración actual de video.mp4
+                    # antes de quemar Gancho/CTA, para que ni "Aplicar al video" ni "_vN" vuelvan a la duración
+                    # sin recortar ni zoomeen/dupliquen textos quemados.
+                    orig_p = vp.with_name(vp.stem + ".orig" + vp.suffix)
+                    full_p = vp.with_name(vp.stem + ".full.orig" + vp.suffix)
+                    try:
+                        if orig_p.is_file() and orig_p.stat().st_size > 0:
+                            try:
+                                d_vp = float(_obtener_duracion_video_edicion(vp))
+                                d_or = float(_obtener_duracion_video_edicion(orig_p))
+                                if abs(d_or - d_vp) > 1.5:
+                                    if not full_p.exists():
+                                        try:
+                                            shutil.copy2(orig_p, full_p)
+                                        except Exception:
+                                            pass
+                                    shutil.copy2(vp, orig_p)
+                            except Exception:
+                                pass
+                        else:
+                            shutil.copy2(vp, orig_p)
+                    except Exception:
+                        pass
+
                     main_mod.inyectar_overlays_clip(
                         vp,
                         gancho_texto=gancho_clean or None,
@@ -627,6 +651,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         meta_d["texto_portada"] = gancho_clean
                         meta_d["cta"] = cta_clean
                         meta_d["cta_overlay"] = cta_clean
+                        meta_d["overlays_quemados"] = True
                         jp.write_text(json.dumps(meta_d, indent=2, ensure_ascii=False), encoding="utf-8")
                         if banco_estilo is not None:
                             try:
@@ -1634,8 +1659,9 @@ def construir_vista_galeria(ctx: dict) -> dict:
         if vp is None:
             btn_restaurar_gal.visible = False
             return
-        backup = vp.with_name(vp.stem + ".orig" + vp.suffix)
-        btn_restaurar_gal.visible = bool(backup.exists())
+        backup_full = vp.with_name(vp.stem + ".full.orig" + vp.suffix)
+        backup_orig = vp.with_name(vp.stem + ".orig" + vp.suffix)
+        btn_restaurar_gal.visible = bool(backup_full.exists() or backup_orig.exists())
 
     def recortar_clip_galeria(e=None) -> None:
         vp = _video_path_galeria()
@@ -1647,6 +1673,11 @@ def construir_vista_galeria(ctx: dict) -> dict:
         try:
             if TIENE_VIDEO and isinstance(player_host.content, Video):
                 player_ref = player_host.content
+                try:
+                    player_ref.playlist = []
+                    player_ref.update()
+                except Exception:
+                    pass
                 player_host.content = None
                 page.update()
                 page.run_task(_pausar_video_async, player_ref)
@@ -1663,6 +1694,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
         def worker():
             try:
+                time.sleep(0.15)
                 recortar_video_clip(vp, inicio, fin)
 
                 def _ok_gal():
@@ -1678,20 +1710,13 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         gal_sel_lbl.value = f"Duración seleccionada: {dur:.1f} s"
                         gal_fin_lbl.value = f"Fin: {_fmt_seg(dur)}"
                         gal_range_slider._prev = (0.0, float(dur))
+                        _sincronizar_edicion_rapida(vp.parent)
                     except Exception:
                         pass
                     log(f"[OK] Clip recortado: {vp.name}")
                     try:
-                        if TIENE_VIDEO:
-                            player_host.content = Video(
-                                playlist=[VideoMedia(resource=vp.as_uri())],
-                                autoplay=True,
-                                expand=True,
-                                fit=ft.BoxFit.CONTAIN,
-                                fill_color=CONSOLA_BG,
-                                playlist_mode=PlaylistMode.NONE,
-                            )
-                            page.update()
+                        _recargar_video_player_galeria(vp)
+                        _cargar_frame_preview_916(vp)
                     except Exception:
                         pass
                     try:
@@ -1707,6 +1732,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     except Exception:
                         pass
                     log(f"[ERROR] Error recortando clip: {ex}")
+                    try:
+                        _recargar_video_player_galeria(vp)
+                    except Exception:
+                        pass
                 _dispatch_ui(_err_gal)
 
             def _fin_gal():
@@ -1721,8 +1750,9 @@ def construir_vista_galeria(ctx: dict) -> dict:
         vp = _video_path_galeria()
         if vp is None:
             return
-        backup = vp.with_name(vp.stem + ".orig" + vp.suffix)
-        if not backup.exists():
+        backup_full = vp.with_name(vp.stem + ".full.orig" + vp.suffix)
+        backup_orig = vp.with_name(vp.stem + ".orig" + vp.suffix)
+        if not backup_full.exists() and not backup_orig.exists():
             log("[AVISO] No hay respaldo original.")
             page.update()
             return
@@ -1730,19 +1760,40 @@ def construir_vista_galeria(ctx: dict) -> dict:
         try:
             if TIENE_VIDEO and isinstance(player_host.content, Video):
                 player_ref = player_host.content
+                try:
+                    player_ref.playlist = []
+                    player_ref.update()
+                except Exception:
+                    pass
                 player_host.content = None
                 page.update()
                 page.run_task(_pausar_video_async, player_ref)
         except Exception:
             pass
         try:
-            os.replace(backup, vp)
+            if backup_full.exists():
+                os.replace(backup_full, vp)
+                try:
+                    backup_orig.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            else:
+                os.replace(backup_orig, vp)
             log(f"[OK] Original restaurado: {vp.name}")
         except Exception as ex:
             log(f"[ERROR] Error restaurando: {ex}")
-        # Recargar reproductor y resetear barra
+        # Recargar reproductor, metadata y resetear barra
         try:
             dur = _obtener_duracion_video_edicion(vp)
+            jp_meta = vp.parent / "metadata.json"
+            if jp_meta.is_file():
+                try:
+                    d_m = json.loads(jp_meta.read_text(encoding="utf-8"))
+                    if isinstance(d_m, dict) and "duracion" in d_m:
+                        d_m["duracion"] = round(float(dur), 2)
+                        jp_meta.write_text(json.dumps(d_m, indent=2, ensure_ascii=False), encoding="utf-8")
+                except Exception:
+                    pass
             gal_duracion.value = f"Duración: {dur:.1f} s"
             gal_range_slider.min = 0
             gal_range_slider.max = dur if dur > 0 else 1

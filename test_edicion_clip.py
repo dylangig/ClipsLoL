@@ -511,6 +511,112 @@ def test_zoom_desplaza_realmente_el_encuadre_segun_foco_ffmpeg_real(tmp_path):
     assert r_der > 200 and g_der < 40, f"fx=0.90 debió enfocar lado rojo, obtuvo {colores_centro[0.90]}"
 
 
+def test_recortar_clip_sincroniza_video_orig_y_preserva_duracion_en_v2(tmp_path):
+    """Recortar un clip que ya tiene video.orig.mp4 debe recortar también video.orig.mp4,
+    respaldar el completo en video.full.orig.mp4 y mantener la duración recortada al generar _v2."""
+    clip_dir = tmp_path / "Clip_01_Recorte"
+    clip_dir.mkdir()
+    _crear_video_sintetico_1080x1920(clip_dir / "video.mp4", duracion_s=10.0)
+    _crear_video_sintetico_1080x1920(clip_dir / "video.orig.mp4", duracion_s=10.0)
+    (clip_dir / "metadata.json").write_text(
+        json.dumps({"titulo": "Test recorte", "duracion": 10.0, "momentos_rel": [5.0]}, indent=2),
+        encoding="utf-8",
+    )
+
+    # Recortar de 2.0s a 6.0s -> debe quedar en ~4.0s tanto video.mp4 como video.orig.mp4
+    gui.recortar_video_clip(clip_dir / "video.mp4", inicio_seg=2.0, fin_seg=6.0)
+
+    full_bak = clip_dir / "video.full.orig.mp4"
+    assert full_bak.is_file() and full_bak.stat().st_size > 0
+    assert abs(config_utils.obtener_duracion_video(full_bak) - 10.0) < 0.4
+    assert abs(config_utils.obtener_duracion_video(clip_dir / "video.mp4") - 4.0) < 0.4
+    assert abs(config_utils.obtener_duracion_video(clip_dir / "video.orig.mp4") - 4.0) < 0.4
+
+    # Al generar _v2 (o aplicar overlays), lee video.orig.mp4 ya recortado -> mantiene ~4.0s, NO vuelve a 10s
+    v2_dir = render_graficos.generar_version_editada_clip(
+        clip_dir,
+        puntos_zoom=[2.0],
+        intensidad="medio",
+        foco=(0.5, 0.5),
+        aplicar_overlays=False,
+        config={"layout_preset": "Clásico LoL v2 (Gameplay 69%)"},
+    )
+    dur_v2 = config_utils.obtener_duracion_video(v2_dir / "video.mp4")
+    assert abs(dur_v2 - 4.0) < 0.5, f"_v2 volvió a la duración sin recortar: {dur_v2}s"
 
 
+def test_generar_version_ignora_orig_desfasado_y_no_duplica_overlays(monkeypatch, tmp_path):
+    """Si video.orig.mp4 quedó desfasado (ej. 10s viejo mientras video.mp4 está recortado a 4s),
+    generar_version_editada_clip debe respetar los 4s y NO re-quemar overlays duplicados."""
+    clip_dir = tmp_path / "Clip_02_Desfasado"
+    clip_dir.mkdir()
+    _crear_video_sintetico_1080x1920(clip_dir / "video.orig.mp4", duracion_s=10.0)
+    _crear_video_sintetico_1080x1920(clip_dir / "video.mp4", duracion_s=4.0)
+    (clip_dir / "metadata.json").write_text(
+        json.dumps({
+            "titulo": "Clip desfasado",
+            "duracion": 4.0,
+            "momentos_rel": [2.0],
+            "gancho_overlay": "El gank que nunca falla",
+            "cta_overlay": "Te hacen este gank seguido?",
+            "overlays_quemados": True,
+        }, indent=2),
+        encoding="utf-8",
+    )
+
+    llamadas_ov = []
+    monkeypatch.setattr(
+        render_graficos,
+        "_resolver_inyectar_overlays_clip",
+        lambda: (lambda *a, **kw: llamadas_ov.append((a, kw))),
+    )
+
+    v2_dir = render_graficos.generar_version_editada_clip(
+        clip_dir,
+        puntos_zoom=[2.0],
+        intensidad="medio",
+        foco=(0.5, 0.5),
+        aplicar_overlays=True,
+        config={"layout_preset": "Clásico LoL v2 (Gameplay 69%)"},
+    )
+    dur_v2 = config_utils.obtener_duracion_video(v2_dir / "video.mp4")
+    assert abs(dur_v2 - 4.0) < 0.5, f"Debió respetar la duración recortada (4s), obtuvo {dur_v2}s"
+    assert len(llamadas_ov) == 0, "No debió re-quemar overlays sobre un video sin base limpia sincronizada"
+
+
+def test_portada_evita_tramo_con_zoom_en_clip_vN(tmp_path):
+    """_seleccionar_seeks_portada y generar_portada_png deben elegir un frame fuera de la ventana
+    de zoom activo en clips _vN para no magnificar el gameplay ni el watermark detrás del gancho."""
+    # En un clip de 10s con zoom en t=5.5s (ventana activa ~4.70..7.05), 55% (5.5s) queda descartado
+    seeks = render_graficos._seleccionar_seeks_portada(10.0, puntos_zoom=[5.5], usando_orig=True)
+    assert len(seeks) >= 1
+    primero = float(seeks[0])
+    assert not (4.70 <= primero <= 7.05), f"Primer seek cayó dentro del zoom: {seeks}"
+
+    # Sin zoom -> conserva los seeks estándar centrados en 55%
+    seeks_normal = render_graficos._seleccionar_seeks_portada(10.0, puntos_zoom=[], usando_orig=True)
+    assert seeks_normal[0] == "5.50"
+
+    # Prueba con clip _v2 real y metadata con edicion_receta
+    clip_dir = tmp_path / "Clip_01_ZoomPortada"
+    clip_dir.mkdir()
+    _crear_video_sintetico_1080x1920(clip_dir / "video.mp4", duracion_s=8.0)
+    (clip_dir / "metadata.json").write_text(
+        json.dumps({"titulo": "Rumble solokill", "momentos_rel": [4.4]}, indent=2),
+        encoding="utf-8",
+    )
+    v2_dir = render_graficos.generar_version_editada_clip(
+        clip_dir,
+        puntos_zoom=[4.4],
+        intensidad="fuerte",
+        foco=(0.9, 0.2),
+        aplicar_overlays=False,
+        config={"layout_preset": "Clásico LoL v2 (Gameplay 69%)"},
+    )
+    out_png = render_graficos.generar_portada_png(
+        v2_dir / "video.mp4",
+        "Warwick se creyo inmortal",
+        config={"layout_preset": "Clásico LoL v2 (Gameplay 69%)"},
+    )
+    assert out_png is not None and Path(out_png).is_file() and Path(out_png).stat().st_size > 0
 
