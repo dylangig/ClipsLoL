@@ -20,7 +20,8 @@ def test_clip_omitido_no_desperdicia_slot_tiktok(monkeypatch, tmp_path):
     (c2 / "metadata.json").write_text(json.dumps({"titulo": "C2", "score": 8.0}), encoding="utf-8")
 
     ar = timezone(timedelta(hours=-3))
-    ultimo_tt = datetime(2026, 12, 15, 4, 19, 25, tzinfo=ar)
+    ultimo_tt = (datetime.now(ar) + timedelta(hours=2)).replace(second=0, microsecond=0)
+    ayer_str = (datetime.now(ar) - timedelta(days=1)).date().isoformat()
     reg_path = tmp_path / "publicaciones.json"
     reg_path.write_text(
         json.dumps(
@@ -30,12 +31,12 @@ def test_clip_omitido_no_desperdicia_slot_tiktok(monkeypatch, tmp_path):
                         "youtube": None,
                         "tiktok": {
                             "estado": "programado",
-                            "programado_para": "2026-12-15T04:20:00-03:00",
+                            "programado_para": ultimo_tt.isoformat(),
                             "plataforma": "tiktok",
                         },
                     }
                 },
-                "youtube_hoy": {"fecha": "2026-12-14", "cantidad": 2},
+                "youtube_hoy": {"fecha": ayer_str, "cantidad": 2},
                 "ultimo_slot_tiktok": ultimo_tt.isoformat(),
             }
         ),

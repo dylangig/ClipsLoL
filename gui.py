@@ -677,9 +677,9 @@ def aplicar_perfil_retencion(config=None) -> None:
         data = {}
     # no tocar proveedores ni riot id ni tope de clips
     data.pop("top_n_clips", None)
-    data["duracion_min"] = 15
-    data["duracion_max"] = 27
-    data["duracion_tope"] = 30
+    data["duracion_min"] = 14
+    data["duracion_max"] = 22
+    data["duracion_tope"] = 26
     data["pre_roll"] = 1.5
     data["post_roll"] = 1.0
     data["score_minimo"] = 6.5
@@ -1318,6 +1318,91 @@ def recortar_video_clip(video_path, inicio_seg=0.0, fin_seg=None):
     return video_path
 
 
+def sugerir_recorte_clip(video_path, config=None) -> dict:
+    """Bloque 3: calcula (sin tocar archivos) el tramo sugerido ``[inicio_s, fin_s]`` de un clip ya generado.
+
+    Usa ``momentos_rel`` de metadata.json, ``subtitulos.srt`` de la carpeta y la duración real del video
+    (segundos relativos al ``video.mp4`` actual). Devuelve ``hay_sugerencia=False`` si no hay nada que recortar.
+    """
+    import detector_ritmo
+
+    video_path = Path(video_path)
+    vacio = {"hay_sugerencia": False, "ajustar_inicio": False, "ajustar_fin": False,
+             "inicio_s": 0.0, "fin_s": 0.0, "motivo_inicio": "", "motivo_fin": ""}
+    try:
+        dur = float(_obtener_duracion_video_edicion(video_path))
+    except Exception:
+        return vacio
+    if dur <= 0:
+        return vacio
+    vacio["fin_s"] = dur
+    carpeta = video_path.parent
+    meta = _leer_json_dict(carpeta / "metadata.json") or {}
+    momentos = meta.get("momentos_rel") if isinstance(meta.get("momentos_rel"), list) else []
+    segmentos = detector_ritmo.leer_srt_segmentos(carpeta / "subtitulos.srt")
+    cfg = config if isinstance(config, dict) else {}
+    try:
+        from config_utils import duracion_tope_efectivo
+        tope = max(26.0, float(duracion_tope_efectivo(cfg))) if cfg.get("modo_margen_manual") else 26.0
+    except Exception:
+        tope = 26.0
+    sug = detector_ritmo.evaluar_ritmo_clip(
+        dur, momentos_rel=momentos, segmentos_srt=segmentos, duracion_tope_s=tope,
+    )
+    ini = float(sug["inicio_sugerido_s"]) if sug["ajustar_inicio"] else 0.0
+    fin = float(sug["fin_sugerido_s"]) if sug["ajustar_fin"] else dur
+    return {
+        "hay_sugerencia": bool(sug["ajustar_inicio"] or sug["ajustar_fin"]) and (fin - ini) >= 3.0,
+        "ajustar_inicio": bool(sug["ajustar_inicio"]),
+        "ajustar_fin": bool(sug["ajustar_fin"]),
+        "inicio_s": round(ini, 2),
+        "fin_s": round(fin, 2),
+        "motivo_inicio": sug["motivo_inicio"],
+        "motivo_fin": sug["motivo_fin"],
+    }
+
+
+def resincronizar_overlays_clip(video_path, config=None) -> bool:
+    """Tras recortar: si existe ``video.orig.mp4`` sincronizado (base limpia) y el clip tiene Gancho/CTA,
+    reaplica los overlays UNA sola vez desde esa base (``inyectar_overlays_clip`` restaura la base limpia antes
+    de quemar, así no se duplican). Si ``recortar_video_clip`` descartó un orig desfasado, no hace nada."""
+    video_path = Path(video_path)
+    orig = video_path.with_name(video_path.stem + ".orig" + video_path.suffix)
+    if main_mod is None or not (orig.is_file() and orig.stat().st_size > 0):
+        return False
+    meta = _leer_json_dict(video_path.parent / "metadata.json") or {}
+    gancho = str(meta.get("gancho_overlay") or meta.get("texto_portada") or "").strip()
+    cta = str(meta.get("cta_overlay") or meta.get("cta") or "").strip()
+    if not (gancho or cta):
+        return False
+    main_mod.inyectar_overlays_clip(
+        video_path, gancho_texto=gancho or None, cta_texto=cta or None,
+        config=config if isinstance(config, dict) else None, forzar=True,
+    )
+    return True
+
+
+def aplicar_sugerencia_recorte_clip(video_path, sugerencia=None, config=None) -> dict:
+    """Aplica la sugerencia de Bloque 3 con ``recortar_video_clip`` (mantiene video.orig.mp4 / full.orig
+    sincronizados) y re-sincroniza overlays sin duplicarlos. Devuelve la sugerencia aplicada (o ``hay_sugerencia=False``)."""
+    video_path = Path(video_path)
+    sug = sugerencia if isinstance(sugerencia, dict) else sugerir_recorte_clip(video_path, config=config)
+    if not sug.get("hay_sugerencia"):
+        return {**sug, "aplicado": False}
+    recortar_video_clip(video_path, sug["inicio_s"], sug["fin_s"])
+    try:
+        resincronizar_overlays_clip(video_path, config=config)
+    except Exception as ex:
+        print(f"[AVISO] No se pudieron re-sincronizar los overlays: {ex}")
+    json_path = video_path.parent / "metadata.json"
+    try:
+        data = _leer_json_dict(json_path)
+        if isinstance(data, dict) and isinstance(data.get("sugerencia_ritmo"), dict):
+            data["sugerencia_ritmo"].update({"aplicado": True, "ajustar_inicio": False, "ajustar_fin": False})
+            json_path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+    except Exception:
+        pass
+    return {**sug, "aplicado": True}
 
 
 def limpiar_respaldos_recorte(clips_dir=None, cola_dir=None) -> float:
@@ -2356,6 +2441,8 @@ def main(page: ft.Page) -> None:
             "ubicar_binario_edicion": _ubicar_binario_edicion,
             "obtener_duracion_video_edicion": _obtener_duracion_video_edicion,
             "recortar_video_clip": recortar_video_clip,
+            "sugerir_recorte_clip": sugerir_recorte_clip,
+            "aplicar_sugerencia_recorte_clip": aplicar_sugerencia_recorte_clip,
             "enviar_clip_a_cola_fn": enviar_clip_a_cola,
             "mtime_fn": _mtime,
             "leer_json_dict": _leer_json_dict,

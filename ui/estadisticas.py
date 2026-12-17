@@ -10,6 +10,11 @@ try:
 except Exception:
     _banco_estilo = None
 
+try:
+    import analytics_csv as _analytics
+except Exception:
+    _analytics = None
+
 from ui.tema import (
     BORDER,
     CYAN,
@@ -33,6 +38,7 @@ def construir_vista_estadisticas(
     cargar_registro_fn,
     dispatch_ui_fn,
     abrir_url_fn,
+    analytics_base_dir=None,
 ) -> ft.Column:
     """Construye y devuelve la vista de Estadísticas."""
     est_valores = {
@@ -440,10 +446,151 @@ def construir_vista_estadisticas(
         spacing=10,
     )
 
+    # ------------------------------------------------------------------ Importar CSV + Insights
+    ana_ruta = ft.TextField(
+        hint_text="Ruta a CSV o ZIP de TikTok Studio / YouTube Studio (varias separadas con |)",
+        expand=True,
+        dense=True,
+        text_size=12,
+        height=40,
+        filled=True,
+        fill_color=SURFACE_ALT,
+    )
+    ana_estado = ft.Text("", size=11.5, color=MUTED)
+    ana_insights = ft.Column(spacing=4, scroll=ft.ScrollMode.AUTO, height=170)
+
+    def _pintar_insights(update: bool = True) -> None:
+        ana_insights.controls.clear()
+        if _analytics is None:
+            ana_insights.controls.append(ft.Text("Módulo de analytics no disponible.", size=12, color=RED))
+        else:
+            try:
+                ins = _analytics.generar_insights_analytics(base_dir=analytics_base_dir)
+            except Exception as ex:
+                ins = {"hay_datos": False, "recomendaciones": [f"No se pudieron calcular insights: {ex}"]}
+            r = ins.get("resumen") or {}
+            if r:
+                ana_insights.controls.append(
+                    ft.Text(
+                        f"{ins.get('n_clips', 0)} clips · {_num(r.get('vistas_total'))} vistas · "
+                        f"prom. {_num(r.get('prom_vistas'))} · engagement {r.get('engagement_pct', 0)}%",
+                        size=12.5, weight=ft.FontWeight.BOLD, color=TEXT,
+                    )
+                )
+            for titulo, clave in (
+                ("Duración", "por_duracion"), ("Gancho", "por_gancho"),
+                ("Ritmo diario", "por_frecuencia"), ("Campeón", "por_campeon"),
+            ):
+                grupos = ins.get(clave) or []
+                if grupos:
+                    ana_insights.controls.append(
+                        ft.Text(
+                            f"{titulo}: " + " · ".join(f"{g['grupo']} {_num(g['prom_vistas'])} (n={g['n']})" for g in grupos[:6]),
+                            size=11.5, color=MUTED,
+                        )
+                    )
+            for rec in ins.get("recomendaciones") or []:
+                ana_insights.controls.append(ft.Text(f"• {rec}", size=12, color=GOLD if ins.get("hay_datos") else MUTED))
+        if update:
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    def _importar_csv(e=None) -> None:
+        rutas = [x.strip() for x in str(ana_ruta.value or "").split("|") if x.strip()]
+        if not rutas:
+            ana_estado.value = "Indicá la ruta de un CSV o ZIP exportado."
+            ana_estado.color = RED
+            page.update()
+            return
+        if _analytics is None:
+            ana_estado.value = "Módulo de analytics no disponible."
+            ana_estado.color = RED
+            page.update()
+            return
+        nuevos = act = vinc = regs = 0
+        errores: list[str] = []
+        for ruta in rutas:
+            res = _analytics.importar_csv(ruta, base_dir=analytics_base_dir)
+            nuevos += res.get("nuevos", 0)
+            act += res.get("actualizados", 0)
+            vinc += res.get("vinculados", 0)
+            regs += res.get("registros", 0) + res.get("diarios", 0)
+            errores.extend(res.get("errores") or [])
+        if errores and not regs:
+            ana_estado.value = "No se importó nada: " + "; ".join(errores)
+            ana_estado.color = RED
+        else:
+            ana_estado.value = (
+                f"Importados {regs} registros ({nuevos} nuevos, {act} actualizados, {vinc} vinculados a tus clips)."
+            )
+            ana_estado.color = GREEN
+        _pintar_insights(update=False)
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _examinar_csv(e=None) -> None:
+        def _worker():
+            try:
+                import tkinter as tk
+                from tkinter import filedialog
+
+                raiz = tk.Tk()
+                raiz.withdraw()
+                raiz.attributes("-topmost", True)
+                sel = filedialog.askopenfilenames(
+                    title="Elegí CSV/ZIP de TikTok o YouTube Studio",
+                    filetypes=[("CSV o ZIP", "*.csv *.zip"), ("Todos", "*.*")],
+                )
+                raiz.destroy()
+            except Exception:
+                sel = ()
+            if sel:
+                def _aplicar():
+                    ana_ruta.value = "|".join(sel)
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
+
+                dispatch_ui_fn(_aplicar)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    panel_analytics = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=14,
+        content=ft.Column(
+            [
+                titulo_seccion("Analytics CSV e Insights", ft.Icons.INSIGHTS),
+                ft.Row(
+                    [
+                        ana_ruta,
+                        boton("Examinar", icono=ft.Icons.FOLDER_OPEN, on_click=_examinar_csv),
+                        boton("Importar CSV (TikTok / YT)", icono=ft.Icons.UPLOAD_FILE, primario=True, on_click=_importar_csv),
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ana_estado,
+                ana_insights,
+            ],
+            spacing=8,
+            tight=True,
+        ),
+    )
+    _pintar_insights(update=False)
+
     vista_estadisticas = ft.Column(
         [
             cabecera,
             fila_kpis,
+            panel_analytics,
             contenido_tabla_host,
         ],
         spacing=14,

@@ -94,6 +94,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
     _ubicar_binario_edicion = ctx["ubicar_binario_edicion"]
     _obtener_duracion_video_edicion = ctx["obtener_duracion_video_edicion"]
     recortar_video_clip = ctx["recortar_video_clip"]
+    sugerir_recorte_clip = ctx.get("sugerir_recorte_clip")
+    aplicar_sugerencia_recorte_clip = ctx.get("aplicar_sugerencia_recorte_clip")
     enviar_clip_a_cola_fn = ctx["enviar_clip_a_cola_fn"]
     _mtime = ctx["mtime_fn"]
     _leer_json_dict = ctx["leer_json_dict"]
@@ -1663,6 +1665,51 @@ def construir_vista_galeria(ctx: dict) -> dict:
         backup_orig = vp.with_name(vp.stem + ".orig" + vp.suffix)
         btn_restaurar_gal.visible = bool(backup_full.exists() or backup_orig.exists())
 
+    _sugerencia_gal: dict = {"sug": None, "vp": None}
+
+    def sugerir_corte_galeria(e=None) -> None:
+        """Bloque 3: pre-carga en el slider el recorte sugerido (arranque/cola muerta); no toca archivos."""
+        vp = _video_path_galeria()
+        if vp is None or sugerir_recorte_clip is None:
+            log("[AVISO] Seleccioná un clip primero.")
+            page.update()
+            return
+
+        def worker_sug():
+            try:
+                sug = sugerir_recorte_clip(vp)
+            except Exception as ex:
+                _dispatch_ui(lambda: (log(f"[ERROR] No se pudo evaluar el ritmo del clip: {ex}"), page.update()))
+                return
+
+            def _ui_sug():
+                if not sug.get("hay_sugerencia"):
+                    _sugerencia_gal["sug"] = None
+                    log("[OK] Ritmo correcto: sin arranque ni cola muerta que recortar.")
+                    page.update()
+                    return
+                dur = float(gal_range_slider.max or 0.0)
+                ini = min(max(0.0, round(float(sug["inicio_s"]) * 2) / 2), dur)
+                fin = min(max(ini, round(float(sug["fin_s"]) * 2) / 2), dur)
+                if fin - ini < 3.0:
+                    log("[AVISO] La sugerencia dejaría un clip demasiado corto; se ignora.")
+                    page.update()
+                    return
+                _sugerencia_gal.update({"sug": {**sug, "inicio_s": ini, "fin_s": fin}, "vp": vp})
+                gal_range_slider.start_value = ini
+                gal_range_slider.end_value = fin
+                _on_gal_range_change()
+                motivos = " | ".join(m for m in (
+                    sug.get("motivo_inicio") if sug.get("ajustar_inicio") else "",
+                    sug.get("motivo_fin") if sug.get("ajustar_fin") else "",
+                ) if m)
+                log(f"[OK] Corte sugerido {_fmt_seg(ini)} → {_fmt_seg(fin)}: {motivos}. Usá «Recortar Video» para aplicarlo.")
+                page.update()
+
+            _dispatch_ui(_ui_sug)
+
+        threading.Thread(target=worker_sug, daemon=True).start()
+
     def recortar_clip_galeria(e=None) -> None:
         vp = _video_path_galeria()
         if vp is None:
@@ -1695,7 +1742,16 @@ def construir_vista_galeria(ctx: dict) -> dict:
         def worker():
             try:
                 time.sleep(0.15)
-                recortar_video_clip(vp, inicio, fin)
+                sug_v = _sugerencia_gal.get("sug")
+                if (
+                    sug_v and aplicar_sugerencia_recorte_clip is not None and _sugerencia_gal.get("vp") == vp
+                    and abs(inicio - float(sug_v["inicio_s"])) <= 0.3 and abs(fin - float(sug_v["fin_s"])) <= 0.3
+                ):
+                    # Sugerencia vigente: recorta y re-sincroniza Gancho/CTA desde video.orig.mp4 (sin duplicar).
+                    aplicar_sugerencia_recorte_clip(vp, {**sug_v, "inicio_s": inicio, "fin_s": fin})
+                else:
+                    recortar_video_clip(vp, inicio, fin)
+                _sugerencia_gal["sug"] = None
 
                 def _ok_gal():
                     try:
@@ -2694,6 +2750,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
     btn_recortar_gal = boton("Recortar Video", icono=ft.Icons.CONTENT_CUT, primario=True, on_click=lambda e: recortar_clip_galeria())
     btn_restaurar_gal = boton("Restaurar Original", icono=ft.Icons.RESTORE, on_click=lambda e: restaurar_original_galeria())
+    btn_sugerir_gal = boton("Sugerir corte", icono=ft.Icons.AUTO_FIX_HIGH, on_click=lambda e: sugerir_corte_galeria())
     _actualizar_restaurar_gal()
 
     panel_lista = ft.Container(
@@ -2808,7 +2865,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                                             [
                                                 ft.Row([gal_inicio_lbl, gal_sel_lbl, gal_fin_lbl], spacing=12),
                                                 gal_range_slider,
-                                                ft.Row([gal_duracion, btn_recortar_gal, btn_restaurar_gal], spacing=8),
+                                                ft.Row([gal_duracion, btn_sugerir_gal, btn_recortar_gal, btn_restaurar_gal], spacing=8),
                                             ],
                                             spacing=4,
                                         ),

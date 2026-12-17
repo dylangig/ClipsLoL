@@ -21,6 +21,7 @@ a = Analysis(
         'compilador',
         'ia_clientes',
         'detector_jugadas',
+        'detector_ritmo',
         'render_graficos',
         'config_utils',
         'transcripcion',

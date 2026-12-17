@@ -223,15 +223,15 @@ def registrar_metricas_clip(evento, metricas_path=None):
 registrar_evento_metricas = registrar_metricas_clip
 append_metricas_clips = registrar_metricas_clip
 
-def registrar_metricas_generado(**kwargs):
+def registrar_metricas_generado(metricas_path=None, **kwargs):
     ev = {"tipo": "generado"}
     ev.update(kwargs)
-    registrar_metricas_clip(ev)
+    registrar_metricas_clip(ev, metricas_path=metricas_path)
 
-def registrar_metricas_publicado(**kwargs):
+def registrar_metricas_publicado(metricas_path=None, **kwargs):
     ev = {"tipo": "publicado"}
     ev.update(kwargs)
-    registrar_metricas_clip(ev)
+    registrar_metricas_clip(ev, metricas_path=metricas_path)
 
 def modo_margen_manual_activo(config=None):
     """Devuelve True si el modo margen manual está activo (exporta limpio sin textos)."""

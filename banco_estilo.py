@@ -36,39 +36,40 @@ CANALES_DEFECTO = [
 ]
 
 BASE_GANCHOS_CURADOS = [
-    "zaahen vs malphite en top",
-    "ulteo con wukong a 4 personas",
-    "asi juegan los masters de LAS?",
-    "tiro tp para flanquear y pasa esto",
-    "me divean a 1 de vida en top",
-    "nivel 1 mas sucio que vi",
-    "5 contra mi y no me matan",
-    "me campea el jungla y le sale mal",
-    "el wave management que gana solo",
-    "dicen que esto me hace counter",
+    "¿Acá me regalé o el jungla durmió?",
+    "¿Qué elo le das a esto?",
+    "¿Skill issue o champ roto?",
+    "¿La peleabas o te ibas?",
+    "¿Flasheabas ahí o te la bancabas?",
+    "¿Así juegan los masters de LAS?",
+    "¿Divear a 1 de vida o baitear?",
+    "¿Me regalé o fue puro spacing?",
+    "¿Culpa mía o del jungla?",
+    "5 contra mí y no me matan.",
 ]
 
 BASE_CTAS_CURADOS = [
-    # Elo / ego
-    "¿Adivinás el elo de este top?",
-    "En diamante esto no pasa",
+    # Debate bando A vs. B
+    "¿Acá me regalé o el jungla durmió?",
+    "¿Skill issue o champ roto?",
+    "¿La peleabas o te ibas?",
+    "¿Flasheabas ahí o te la bancabas?",
     "¿Gap de top o pura suerte?",
-    "Decime qué elo es este jungla",
-    # Error puntual del rival
+    "¿Está roto o fue puro spacing?",
+    # Elo / ego
+    "¿Qué elo le das a esto?",
+    "¿Adivinás el elo de este top?",
+    "¿Qué elo es este jungla?",
+    # Error puntual del rival / culpas
     "¿Qué estaba haciendo el jungla?",
     "¿Por qué no flasheó ahí?",
     "¿En qué pensaba al divear?",
     "¿A quién le echás la culpa acá?",
-    # Polémica de campeón / balance
-    "Decime que esto está balanceado",
+    # Polémica de balance
     "¿Para cuándo el nerf a esto?",
-    "Riot viendo esto y sin hacer nada",
-    "¿Está roto o fue puro spacing?",
+    "Decime que esto está balanceado",
     # Remate seco / irónico
     "Y encima me pingueaban",
-    "Ni con el gank pudieron",
-    "Todo calculado (no)",
-    "Pobre top, no jugó más",
 ]
 
 
@@ -89,7 +90,6 @@ def _limpiar_frase(texto: str, max_len: int = 36) -> str:
 def _es_cta_encuesta_generica(texto: str) -> bool:
     low = str(texto or "").lower()
     prohibidos = (
-        "lo peleabas o te ibas",
         "1 o 2",
         "a o b",
         "a, b o c",
@@ -98,8 +98,24 @@ def _es_cta_encuesta_generica(texto: str) -> bool:
         "vota abajo",
         "comentá abajo",
         "comenta abajo",
+        "seguime para más",
+        "seguime para mas",
+        "suscribite para más",
+        "suscribite para mas",
     )
     return any(p in low for p in prohibidos)
+
+
+def _es_gancho_plano_o_pasivo(texto: str) -> bool:
+    low = str(texto or "").strip().lower()
+    if not low:
+        return True
+    if any(p in low for p in ("seguime para más", "seguime para mas", "suscribite para", "streams en vivo")):
+        return True
+    # Rechazar descripciones planas tipo "Campeón vs Campeón" (sin tensión ni pregunta)
+    if re.fullmatch(r"[a-záéíóúñ'\s]{2,20}\s+vs\.?\s+[a-záéíóúñ'\s]{2,24}(?:\s+en\s+\w+)?\.?", low):
+        return True
+    return False
 
 
 def _estructura_vacia() -> dict:
@@ -249,22 +265,118 @@ def _mezclar_prioridad(usuario: list[str], investigados: list[str], base: list[s
     return out[:n]
 
 
-def obtener_ejemplos_estilo(n_ganchos: int = 6, n_ctas: int = 8, path: Path | None = None) -> dict:
+def obtener_historial_copy_reciente(base_dir: Path | str | None = None, limite: int = 30) -> dict:
+    """Wrapper reutilizable hacia titulos_ia.obtener_historial_copy_reciente."""
+    try:
+        import titulos_ia as _ti
+        return _ti.obtener_historial_copy_reciente(
+            base_dir=base_dir if base_dir is not None else BASE_DIR,
+            limite=limite,
+        )
+    except Exception:
+        return {"titulos": [], "ganchos": [], "ctas": [], "campeones": [], "patrones": [], "angulos": []}
+
+
+def obtener_pesos_analytics(base_dir: Path | str | None = None) -> dict:
+    """Pesos suaves derivados de los CSV de analytics importados (neutros si no hay datos)."""
+    try:
+        import analytics_csv as _ac
+        return _ac.obtener_pesos_analytics(base_dir=base_dir)
+    except Exception:
+        return {
+            "hay_datos": False, "n": 0, "pesos_angulo": {}, "pesos_gancho": {},
+            "pesos_campeon": {}, "duracion_ideal_max_s": None,
+        }
+
+
+def seleccionar_gancho(
+    candidatos: list[str] | None = None,
+    historial: dict | None = None,
+    base_dir: Path | str | None = None,
+    categoria: str = "solokill",
+    campeon: str = "",
+    contexto: str = "",
+    path: Path | None = None,
+    usados: set | list | None = None,
+) -> str:
+    """Selecciona un gancho del banco o de `candidatos` evitando repeticiones y rotando ángulos."""
+    pool_cands = list(candidatos) if candidatos else obtener_pool_ganchos_fallback(path=path)
+    try:
+        import titulos_ia as _ti
+        return _ti.seleccionar_gancho(
+            candidatos=pool_cands,
+            historial=historial,
+            base_dir=base_dir if base_dir is not None else BASE_DIR,
+            categoria=categoria,
+            campeon=campeon,
+            contexto=contexto,
+            usados=usados,
+            pesos_analytics=obtener_pesos_analytics(base_dir),
+        )
+    except Exception:
+        return pool_cands[0] if pool_cands else "Esto se descontroló en segundos."
+
+
+def obtener_ejemplos_estilo(
+    n_ganchos: int = 6,
+    n_ctas: int = 8,
+    path: Path | None = None,
+    base_dir: Path | str | None = None,
+    evitar_recientes: bool = True,
+) -> dict:
     """Devuelve {'ganchos': [...], 'ctas': [...]} seleccionados dinámicamente para inyectar en prompts."""
     data = cargar_banco_estilo(path)
+    recientes_low: set[str] = set()
+    if evitar_recientes:
+        try:
+            hist = obtener_historial_copy_reciente(base_dir=base_dir, limite=15)
+            recientes_low = {
+                str(x).strip().lower()
+                for x in (list(hist.get("ganchos") or []) + list(hist.get("titulos") or []) + list(hist.get("ctas") or []))
+                if str(x).strip()
+            }
+        except Exception:
+            recientes_low = set()
+
+    def _filtrar_pool(lista: list[str]) -> list[str]:
+        if not recientes_low:
+            return lista
+        filtrada = [x for x in (lista or []) if str(x).strip().lower() not in recientes_low]
+        return filtrada if filtrada else list(lista or [])
+
     ganchos = _mezclar_prioridad(
-        data["ejemplos_usuario"]["ganchos"],
-        data["investigados"]["ganchos"],
-        data["base"]["ganchos"],
+        _filtrar_pool(data["ejemplos_usuario"]["ganchos"]),
+        _filtrar_pool(data["investigados"]["ganchos"]),
+        _filtrar_pool(data["base"]["ganchos"]),
         n_ganchos,
     )
     ctas = _mezclar_prioridad(
-        data["ejemplos_usuario"]["ctas"],
-        data["investigados"]["ctas"],
-        data["base"]["ctas"],
+        _filtrar_pool(data["ejemplos_usuario"]["ctas"]),
+        _filtrar_pool(data["investigados"]["ctas"]),
+        _filtrar_pool(data["base"]["ctas"]),
         n_ctas,
     )
     return {"ganchos": ganchos, "ctas": ctas}
+
+
+def obtener_pool_ganchos_fallback(path: Path | None = None) -> list[str]:
+    """Pool de ganchos de debate/tensión para fallback local (sin frases pasivas ni 'Campeón vs Campeón')."""
+    data = cargar_banco_estilo(path)
+    pool = (
+        list(data["ejemplos_usuario"]["ganchos"])
+        + list(data["investigados"]["ganchos"])
+        + list(data["base"]["ganchos"])
+    )
+    out: list[str] = []
+    vistos: set[str] = set()
+    for g in pool:
+        g2 = _limpiar_frase(g, max_len=34)
+        if not g2 or _es_gancho_plano_o_pasivo(g2):
+            continue
+        if g2.lower() not in vistos:
+            vistos.add(g2.lower())
+            out.append(g2)
+    return out
 
 
 def obtener_pool_ctas_fallback(path: Path | None = None) -> list[str]:
@@ -520,6 +632,17 @@ def construir_bloque_estilo_prompt(
     if refs:
         partes.append("Títulos de referencia que le gustan al creador: " + " | ".join(refs))
 
+    try:
+        import titulos_ia as _ti
+        hist = obtener_historial_copy_reciente(limite=12)
+        evitar = (list(hist.get("titulos") or [])[-5:] + list(hist.get("ganchos") or [])[-5:])
+        if evitar:
+            partes.append("NO repetir ni calcar estructura de estos últimos clips: " + " | ".join(dict.fromkeys(evitar)))
+            sig_ang = _ti.elegir_siguiente_angulo(hist)
+            partes.append(f"Rotación de ángulo recomendada ahora: {sig_ang} (alternar entre desventaja, apuesta, error_polemica, reaccion).")
+    except Exception:
+        pass
+
     return "\n".join(partes).strip()
 
 
@@ -618,15 +741,18 @@ def _destilar_patrones_con_ia(muestras: list[dict], config: dict | None = None) 
         + "\n".join(resumen)
         + "\n\nAnalizá qué hace que estos títulos enganchen y generen debate en comentarios, y generá:\n"
         "1. `ganchos`: 36 ejemplos de ganchos cortos (<=34 caracteres, SIN emojis, en español rioplatense/LAS) "
-        "adaptados al estilo literal y directo de toplane (sin copiar nombres de otros streamers ni usar clichés "
-        "de IA como 'épico', 'bestial', 'increíble').\n"
+        "priorizando preguntas cortas de debate o bando A vs. B que generen comentarios "
+        "(ej: '¿Acá me regalé o el jungla durmió?', '¿Qué elo le das a esto?', '¿Skill issue o champ roto?', "
+        "'¿La peleabas o te ibas?', '¿Flasheabas ahí o te la bancabas?'). "
+        "PROHIBIDO frases pasivas genéricas ('Seguime para más contenido') y descripciones planas ('Campeón vs Campeón') "
+        "o clichés de IA ('épico', 'bestial', 'increíble').\n"
         "2. `ctas`: 36 ejemplos de CTAs de cierre cortos (<=34 caracteres, SIN emojis) que disparen comentarios "
-        "reales en LoL, repartidos equitativamente entre estos 4 tipos:\n"
-        "   - Elo / ego (ej: '¿Adivinás el elo de este top?')\n"
-        "   - Error puntual del rival (ej: '¿Por qué no flasheó ahí?')\n"
-        "   - Balance / campeón roto (ej: 'Decime que esto está balanceado')\n"
-        "   - Remate seco / irónico (ej: 'Y encima me pingueaban', 'Ni con el gank pudieron')\n"
-        "PROHIBIDO formato encuesta ('¿1 o 2?', '¿A o B?', 'Nota del 1 al 10', 'Votá abajo', '¿Lo peleabas o te ibas?').\n\n"
+        "reales en LoL, priorizando preguntas de debate o bando A vs. B:\n"
+        "   - Debate bando A vs. B (ej: '¿Acá me regalé o el jungla durmió?', '¿La peleabas o te ibas?', '¿Flasheabas ahí o te la bancabas?')\n"
+        "   - Elo / ego (ej: '¿Qué elo le das a esto?', '¿Adivinás el elo de este top?')\n"
+        "   - Balance / skill (ej: '¿Skill issue o champ roto?', '¿Para cuándo el nerf a esto?')\n"
+        "   - Error puntual del rival (ej: '¿Por qué no flasheó ahí?', '¿A quién le echás la culpa acá?')\n"
+        "PROHIBIDO formato encuesta robótica ('1 o 2', 'A o B', 'Nota del 1 al 10', 'Votá abajo') y frases pasivas ('Seguime para más contenido').\n\n"
         'Devolvé ÚNICAMENTE este JSON válido: {"ganchos": ["..."], "ctas": ["..."]}'
     )
 

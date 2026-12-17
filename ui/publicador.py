@@ -12,6 +12,11 @@ from pathlib import Path
 
 import flet as ft
 
+try:
+    import banco_estilo as _banco_estilo
+except Exception:
+    _banco_estilo = None
+
 from ui.tema import (
     AMBER,
     BORDER,
@@ -200,6 +205,16 @@ def construir_vista_publicador(ctx: dict) -> dict:
         value=str(config.get("puntaje_minimo_auto", 0)),
         width=140,
     )
+    pub_max_yt_dia = campo(
+        "Tope diario YT (0=sin tope)",
+        value=str(config.get("max_publicaciones_dia", 2)),
+        width=185,
+    )
+    pub_max_tt_dia = campo(
+        "Tope diario TikTok (0=sin tope)",
+        value=str(config.get("max_publicaciones_tiktok_dia", config.get("max_publicaciones_dia", 2))),
+        width=205,
+    )
     pub_estado = ft.Text("", size=12, color=GREEN)
 
     pub_progress_ring = ft.ProgressRing(width=16, height=16, stroke_width=2, visible=False)
@@ -263,6 +278,23 @@ def construir_vista_publicador(ctx: dict) -> dict:
             ),
         },
     )
+    pub_comentario_yt = campo(
+        "1er comentario (YouTube auto / TikTok copiar)",
+        hint_text="Pregunta corta de debate (ej. ¿Skill issue o champ roto?)",
+        expand=True,
+    )
+    pub_comentar_yt = ft.Checkbox(
+        label="Auto-comentar en YT",
+        value=True,
+        active_color=GOLD,
+        check_color="#0A1018",
+    )
+    _clipboard_pub = ft.Clipboard()
+    try:
+        page.services.append(_clipboard_pub)
+    except Exception:
+        pass
+    _sug_comentario_idx = {"i": 0}
 
     pub_campeon = campo(
         "Campeón / Contexto del clip",
@@ -473,6 +505,104 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
     pub_titulo.on_change = lambda e: (actualizar_contador_pub(e), _marcar_sin_guardar_pub(e))
     pub_texto_portada.on_change = lambda e: (setattr(pub_portada_aviso, "visible", True), page.update())
+    pub_comentario_yt.on_change = _marcar_sin_guardar_pub
+    pub_comentar_yt.on_change = _marcar_sin_guardar_pub
+
+    def _pool_comentarios_debate() -> list[str]:
+        pool: list[str] = []
+        vistos: set[str] = set()
+        if _banco_estilo is not None and hasattr(_banco_estilo, "obtener_pool_ctas_fallback"):
+            try:
+                for c in (_banco_estilo.obtener_pool_ctas_fallback() or []):
+                    s = str(c or "").strip()
+                    if s and s.lower() not in vistos:
+                        vistos.add(s.lower())
+                        pool.append(s)
+            except Exception:
+                pass
+        if titulos_ia is not None and hasattr(titulos_ia, "_BANCO_CTA_POR_EVENTO"):
+            try:
+                for vals in titulos_ia._BANCO_CTA_POR_EVENTO.values():
+                    for c in vals:
+                        s = str(c or "").strip()
+                        if s and s.lower() not in vistos:
+                            vistos.add(s.lower())
+                            pool.append(s)
+            except Exception:
+                pass
+        if not pool:
+            pool = [
+                "¿Acá me regalé o el jungla durmió?",
+                "¿Qué elo le das a esto?",
+                "¿Skill issue o champ roto?",
+                "¿La peleabas o te ibas?",
+                "¿Flasheabas ahí o te la bancabas?",
+            ]
+        return pool
+
+    def _sugerir_comentario_clip(e=None) -> None:
+        pool = _pool_comentarios_debate()
+        actual = (pub_comentario_yt.value or "").strip().lower()
+        elegido = ""
+        for paso in range(len(pool)):
+            idx = (_sug_comentario_idx["i"] + paso) % len(pool)
+            cand = pool[idx]
+            if cand.lower() != actual or len(pool) == 1:
+                elegido = cand
+                _sug_comentario_idx["i"] = (idx + 1) % len(pool)
+                break
+        if not elegido and pool:
+            elegido = pool[0]
+        pub_comentario_yt.value = elegido
+        _marcar_sin_guardar_pub()
+
+    async def _copiar_comentario_tiktok(e=None) -> None:
+        texto = (pub_comentario_yt.value or "").strip()
+        if not texto:
+            mostrar_toast("Escribí o sugerí un comentario primero.", tipo="aviso", page=page)
+            return
+        copiado = False
+        try:
+            await _clipboard_pub.set(texto)
+            copiado = True
+        except Exception:
+            pass
+        if not copiado:
+            try:
+                page.set_clipboard(texto)
+                copiado = True
+            except Exception:
+                pass
+        if not copiado and os.name == "nt":
+            try:
+                subprocess.run(
+                    ["clip"],
+                    input=texto,
+                    text=True,
+                    encoding="utf-8",
+                    check=False,
+                    creationflags=SIN_VENTANA,
+                )
+                copiado = True
+            except Exception:
+                pass
+        if copiado:
+            mostrar_toast("Comentario copiado para TikTok", page=page)
+        else:
+            mostrar_toast("No se pudo copiar al portapapeles.", tipo="error", page=page)
+
+    btn_sugerir_comentario = boton(
+        "Sugerir",
+        icono=ft.Icons.AUTO_AWESOME,
+        on_click=_sugerir_comentario_clip,
+        height=38,
+    )
+    btn_copiar_comentario = boton(
+        "Copiar comentario",
+        icono=ft.Icons.CONTENT_COPY,
+        on_click=_copiar_comentario_tiktok,
+        height=38,
+    )
 
     def _estado_badge(clave: str, clips_reg: dict):
         entrada = clips_reg.get(clave, {}) if isinstance(clips_reg, dict) else {}
@@ -920,6 +1050,34 @@ def construir_vista_publicador(ctx: dict) -> dict:
         pub_descripcion.value = str(desc_val or "")
         pub_caption.value = str(caption_val or "")
 
+        com_yt_val = str(
+            d.get("comentario_youtube")
+            or d.get("primer_comentario")
+            or (meta.get("comentario_youtube") if isinstance(meta, dict) else "")
+            or ""
+        ).strip()
+        if "comentar_youtube" in d and d.get("comentar_youtube") is not None:
+            comentar_yt_val = bool(d.get("comentar_youtube"))
+        elif isinstance(meta, dict) and "comentar_youtube" in meta:
+            comentar_yt_val = bool(meta.get("comentar_youtube"))
+        else:
+            comentar_yt_val = True
+
+        if not com_yt_val:
+            if publicador is not None and hasattr(publicador, "_elegir_texto_comentario_youtube"):
+                try:
+                    meta_sug = dict(meta) if isinstance(meta, dict) else {}
+                    meta_sug["comentar_youtube"] = True
+                    com_yt_val = str(publicador._elegir_texto_comentario_youtube(meta_sug, cfg_actual) or "").strip()
+                except Exception:
+                    com_yt_val = ""
+            if not com_yt_val:
+                pool_sug = _pool_comentarios_debate()
+                com_yt_val = pool_sug[0] if pool_sug else ""
+
+        pub_comentario_yt.value = com_yt_val
+        pub_comentar_yt.value = comentar_yt_val
+
         # Campeón / Contexto del clip: priorizar metadata["contexto"] editado en Galería
         contexto_editado = str(d.get("contexto") or "").strip()
         campeon_val = campeon_meta
@@ -1107,6 +1265,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
         gancho_val = (pub_texto_portada.value or "").strip()
         desc_val = (pub_descripcion.value or "").strip()
         caption_val = (pub_caption.value or "").strip()
+        comentario_yt_val = (pub_comentario_yt.value or "").strip()
+        comentar_yt_val = bool(pub_comentar_yt.value)
         contexto_val = (pub_campeon.value or "").strip()
         estilo_val = pub_estilo.value or config.get("estilo_copy", "mixto")
         data["titulo_youtube"] = titulo_val
@@ -1121,6 +1281,9 @@ def construir_vista_publicador(ctx: dict) -> dict:
         data["descripcion_yt"] = desc_val
         data["description_youtube"] = desc_val
         data["caption_tiktok"] = caption_val
+        data["comentario_youtube"] = comentario_yt_val
+        data["primer_comentario"] = comentario_yt_val
+        data["comentar_youtube"] = comentar_yt_val
         data["contexto"] = contexto_val
         data["contexto_manual"] = contexto_val
         if not str(data.get("campeon") or "").strip() and contexto_val:
@@ -1819,6 +1982,17 @@ def construir_vista_publicador(ctx: dict) -> dict:
             config["puntaje_minimo_auto"] = float(pub_puntaje_minimo_auto.value)
         except (TypeError, ValueError):
             config["puntaje_minimo_auto"] = 0
+        try:
+            config["max_publicaciones_dia"] = max(0, int(pub_max_yt_dia.value if pub_max_yt_dia.value not in (None, "") else 2))
+        except (TypeError, ValueError):
+            config["max_publicaciones_dia"] = 2
+        try:
+            config["max_publicaciones_tiktok_dia"] = max(
+                0,
+                int(pub_max_tt_dia.value if pub_max_tt_dia.value not in (None, "") else config["max_publicaciones_dia"]),
+            )
+        except (TypeError, ValueError):
+            config["max_publicaciones_tiktok_dia"] = config["max_publicaciones_dia"]
         guardar_config(config)
         mostrar_toast("Configuración guardada")
         for p in (SCRIPT_DIR.parent / "App" / "config.json", SCRIPT_DIR / "config.json"):
@@ -1830,6 +2004,10 @@ def construir_vista_publicador(ctx: dict) -> dict:
                     pass
         pub_estado.value = "Configuración guardada"
         log("Configuración de publicador guardada")
+        try:
+            refrescar_estado_plataformas()
+        except Exception:
+            pass
         page.update()
 
     def lanzar_publicador() -> None:
@@ -2103,6 +2281,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
             [
                 ft.Text("Programación y estilo de copy", size=12, weight=ft.FontWeight.BOLD, color=GOLD),
                 ft.Row([pub_intervalo, pub_plataformas], spacing=10),
+                ft.Row([pub_max_yt_dia, pub_max_tt_dia], spacing=10),
                 ft.Row([pub_estilo, pub_visibilidad], spacing=10),
                 ft.Row([pub_cta], spacing=10),
                 ft.Row([pub_link], spacing=10),
@@ -2289,6 +2468,16 @@ def construir_vista_publicador(ctx: dict) -> dict:
                                 pub_texto_portada,
                                 pub_campeon,
                                 ft.Row([pub_descripcion, pub_caption], spacing=10, expand=True),
+                                ft.Row(
+                                    [
+                                        pub_comentario_yt,
+                                        btn_sugerir_comentario,
+                                        btn_copiar_comentario,
+                                        pub_comentar_yt,
+                                    ],
+                                    spacing=8,
+                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                ),
                                 pub_opciones_row,
                                 pub_portada_aviso,
                             ],
@@ -2378,14 +2567,24 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 tt_ok = any(pf.rglob("Cookies")) or any(pf.rglob("cookies*")) or any(pf.rglob("Login Data"))
         except Exception:
             pass
-        prog, hoy, proxima, proxima_clip = 0, 0, None, ""
+        prog, hoy_yt, hoy_tt, proxima, proxima_clip = 0, 0, 0, None, ""
+        fecha_ref = None
+        if publicador is not None and hasattr(publicador, "_fecha_hoy"):
+            try:
+                fecha_ref = publicador._fecha_hoy()
+            except Exception:
+                fecha_ref = None
         try:
-            from datetime import datetime as _dt, timezone as _tz
             rp = _registro_path()
             if rp.exists():
                 d = json.loads(rp.read_text(encoding="utf-8"))
                 if isinstance(d, dict):
-                    hoy = int((d.get("youtube_hoy") or {}).get("cantidad", 0) or 0)
+                    yt_info = d.get("youtube_hoy") or {}
+                    if isinstance(yt_info, dict) and (not fecha_ref or yt_info.get("fecha") == fecha_ref):
+                        hoy_yt = int(yt_info.get("cantidad", 0) or 0)
+                    tt_info = d.get("tiktok_hoy") or {}
+                    if isinstance(tt_info, dict) and (not fecha_ref or tt_info.get("fecha") == fecha_ref):
+                        hoy_tt = int(tt_info.get("cantidad", 0) or 0)
                     if publicador is not None and hasattr(publicador, "resumen_publicaciones"):
                         if publicador.reconciliar_programados(d) and not estado_pub.get("running"):
                             _guardar_registro_gui(d)
@@ -2396,12 +2595,30 @@ def construir_vista_publicador(ctx: dict) -> dict:
                             proxima_clip = str(futuros[0]["clave"])
         except Exception:
             pass
-        return yt_ok, tt_ok, prog, hoy, proxima, proxima_clip
+        try:
+            max_yt = int(config.get("max_publicaciones_dia", 2) if config.get("max_publicaciones_dia") is not None else 2)
+        except (TypeError, ValueError):
+            max_yt = 2
+        try:
+            raw_tt = config.get("max_publicaciones_tiktok_dia")
+            if raw_tt is not None:
+                max_tt = int(raw_tt)
+            elif publicador is not None and hasattr(publicador, "_max_publicaciones_tiktok_dia"):
+                max_tt = int(publicador._max_publicaciones_tiktok_dia())
+            else:
+                max_tt = max_yt
+        except (TypeError, ValueError):
+            max_tt = 2
+        return yt_ok, tt_ok, prog, hoy_yt, max_yt, hoy_tt, max_tt, proxima, proxima_clip
 
     pub_status_host = ft.Row(spacing=10, run_spacing=8, wrap=True)
 
     def refrescar_estado_plataformas() -> None:
-        yt_ok, tt_ok, prog, hoy, proxima, proxima_clip = _estado_plataformas()
+        yt_ok, tt_ok, prog, hoy_yt, max_yt, hoy_tt, max_tt, proxima, proxima_clip = _estado_plataformas()
+        cupo_yt_txt = f"{hoy_yt}/{max_yt}" if max_yt > 0 else f"{hoy_yt}/∞"
+        cupo_tt_txt = f"{hoy_tt}/{max_tt}" if max_tt > 0 else f"{hoy_tt}/∞"
+        yt_tope_alcanzado = max_yt > 0 and hoy_yt >= max_yt
+        tt_tope_alcanzado = max_tt > 0 and hoy_tt >= max_tt
 
         def _card(nombre, icono, ok):
             acento = GREEN if ok else MUTED
@@ -2464,8 +2681,27 @@ def construir_vista_publicador(ctx: dict) -> dict:
                     ft.Container(width=1, height=16, bgcolor=BORDER),
                     ft.Row(
                         [
-                            ft.Text("Subidos hoy:", size=11.5, color=MUTED),
-                            ft.Text(str(hoy), size=12.5, weight=ft.FontWeight.BOLD, color=GREEN if hoy > 0 else TEXT),
+                            ft.Text("Hoy YT:", size=11.5, color=MUTED),
+                            ft.Text(
+                                cupo_yt_txt,
+                                size=12.5,
+                                weight=ft.FontWeight.BOLD,
+                                color=AMBER if yt_tope_alcanzado else (GREEN if hoy_yt > 0 else TEXT),
+                            ),
+                        ],
+                        spacing=4,
+                        tight=True,
+                    ),
+                    ft.Container(width=1, height=16, bgcolor=BORDER),
+                    ft.Row(
+                        [
+                            ft.Text("Hoy TikTok:", size=11.5, color=MUTED),
+                            ft.Text(
+                                cupo_tt_txt,
+                                size=12.5,
+                                weight=ft.FontWeight.BOLD,
+                                color=AMBER if tt_tope_alcanzado else (GREEN if hoy_tt > 0 else TEXT),
+                            ),
                         ],
                         spacing=4,
                         tight=True,

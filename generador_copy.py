@@ -631,6 +631,89 @@ def jugada_en_palabras(categoria, gancho="", campeon=None):
     return elegida
 
 
+def obtener_historial_copy_reciente(base_dir=None, limite: int = 30) -> dict:
+    """Lee historial reciente de copy desde publicaciones.json y metricas_clips.jsonl."""
+    eff_base = Path(base_dir) if base_dir is not None else _base_dir()
+    if _titulos_ia is not None and hasattr(_titulos_ia, "obtener_historial_copy_reciente"):
+        return _titulos_ia.obtener_historial_copy_reciente(base_dir=eff_base, limite=limite)
+    return {"titulos": [], "ganchos": [], "ctas": [], "campeones": [], "patrones": [], "angulos": []}
+
+
+def seleccionar_gancho(
+    candidatos=None,
+    historial=None,
+    base_dir=None,
+    categoria: str = "solokill",
+    campeon: str = "",
+    contexto: str = "",
+    usados=None,
+) -> str:
+    eff_base = Path(base_dir) if base_dir is not None else _base_dir()
+    if _titulos_ia is not None and hasattr(_titulos_ia, "seleccionar_gancho"):
+        return _titulos_ia.seleccionar_gancho(
+            candidatos=candidatos,
+            historial=historial,
+            base_dir=eff_base,
+            categoria=categoria,
+            campeon=campeon,
+            contexto=contexto,
+            usados=usados,
+        )
+    if candidatos:
+        for c in candidatos:
+            if str(c or "").strip():
+                return str(c).strip()
+    return "Esto se descontroló en segundos."
+
+
+def construir_titulo_youtube(
+    campeon: str = "",
+    jugada: str = "",
+    gancho: str = "",
+    max_len: int = 70,
+    historial=None,
+    base_dir=None,
+    alternativas=None,
+) -> str:
+    eff_base = Path(base_dir) if base_dir is not None else _base_dir()
+    if _titulos_ia is not None and hasattr(_titulos_ia, "construir_titulo_youtube"):
+        return _titulos_ia.construir_titulo_youtube(
+            campeon=campeon,
+            jugada=jugada,
+            gancho=gancho,
+            max_len=max_len,
+            historial=historial,
+            base_dir=eff_base,
+            alternativas=alternativas,
+        )
+    return generar_titulo_yt_unificado(campeon, jugada, gancho, max_len=max_len)
+
+
+def _es_hashtag_valido_gc(tag, incluir_shorts: bool = True) -> bool:
+    if _titulos_ia is not None and hasattr(_titulos_ia, "es_hashtag_valido"):
+        return _titulos_ia.es_hashtag_valido(tag, incluir_shorts=incluir_shorts)
+    raw = str(tag or "").strip().lstrip("#")
+    cuerpo = re.sub(r"[^A-Za-z0-9Á-ÿ_]", "", raw)
+    if len(cuerpo) < 2 or re.fullmatch(r"[\d_]+", cuerpo):
+        return False
+    if sum(1 for c in cuerpo if c.isalpha()) < 2 and not re.fullmatch(r"[1-5]v[1-5]", cuerpo.lower()):
+        return False
+    low = f"#{cuerpo.lower()}"
+    if low in ("#bengaming", "#null", "#none", "#undefined", "#nan"):
+        return False
+    if not incluir_shorts and low in ("#shorts", "#parati", "#fyp", "#foryou", "#foryoupage", "#viral", "#trending"):
+        return False
+    return True
+
+
+def _normalizar_hashtag_gc(tag) -> str:
+    if _titulos_ia is not None and hasattr(_titulos_ia, "normalizar_hashtag"):
+        return _titulos_ia.normalizar_hashtag(tag)
+    raw = str(tag or "").strip().lstrip("#")
+    cuerpo = re.sub(r"[^A-Za-z0-9Á-ÿ_]", "", raw)
+    return f"#{cuerpo}" if cuerpo else ""
+
+
 def generar_titulo_yt_unificado(campeon, jugada, gancho="", max_len=70):
     if _titulos_ia is not None:
         try:
@@ -679,26 +762,68 @@ def generar_caption_tiktok_unificado(gancho, campeon, categoria, cta_overlay, ju
         extras_h = [str(x).strip() for x in hashtags if str(x).strip()]
     else:
         extras_h = []
-    if extras_h:
-        tags.extend(extras_h)
+    extras_limpios = [
+        _normalizar_hashtag_gc(x)
+        for x in extras_h
+        if _es_hashtag_valido_gc(x, incluir_shorts=False)
+    ]
+    if extras_limpios:
+        tags.extend(extras_limpios)
     else:
         tags.extend(["#leagueoflegends", "#lol", "#lollatam"])
     seen = set(); out = []
     for t in tags:
-        t_str = str(t).strip()
-        if not t_str:
+        t_str = _normalizar_hashtag_gc(t)
+        if not t_str or not _es_hashtag_valido_gc(t_str, incluir_shorts=False):
             continue
-        if not t_str.startswith("#"):
-            t_str = "#" + t_str
         low = t_str.lower()
-        if low in ("#shorts", "#parati", "#fyp", "#foryou", "#foryoupage"):
-            continue
         if low in seen:
             continue
         seen.add(low); out.append(t_str)
     tags = out[:5]
     linea3 = f"{cta_overlay} " + " ".join(tags)
     return f"{gancho}\n{line2}\n{linea3}"
+
+
+def _deduplicar_descripcion_yt_local(texto: str) -> str:
+    if _titulos_ia is not None and hasattr(_titulos_ia, "deduplicar_descripcion_youtube"):
+        return _titulos_ia.deduplicar_descripcion_youtube(texto)
+    vistos: set[str] = set()
+    idx_seg: int | None = None
+    idx_str: int | None = None
+    out: list[str] = []
+    for ln in str(texto or "").splitlines():
+        s = ln.strip()
+        if not s:
+            if out and out[-1] != "":
+                out.append("")
+            continue
+        k = (
+            s.lower()
+            .replace("á", "a").replace("é", "e").replace("í", "i").replace("ó", "o").replace("ú", "u")
+        )
+        k = re.sub(r"\s+", " ", k).strip(" .!?,;:-")
+        if not k or k in vistos:
+            continue
+        if k.startswith("seguime para") or k.startswith("sigueme para") or "seguime para mas" in k:
+            if idx_seg is not None:
+                if len(s) > len(out[idx_seg]):
+                    out[idx_seg] = s
+                    vistos.add(k)
+                continue
+            idx_seg = len(out)
+        elif k.startswith("streams en vivo") or k.startswith("stream en vivo"):
+            if idx_str is not None:
+                if ("http" in s.lower() and "http" not in out[idx_str].lower()) or len(s) > len(out[idx_str]):
+                    out[idx_str] = s
+                    vistos.add(k)
+                continue
+            idx_str = len(out)
+        out.append(s)
+        vistos.add(k)
+    while out and out[-1] == "":
+        out.pop()
+    return "\n".join(out).strip()
 
 
 def generar_descripcion_yt_unificada(cta_overlay, campeon, jugada, link, campeon_fuente=None, hashtags=None):
@@ -711,14 +836,24 @@ def generar_descripcion_yt_unificada(cta_overlay, campeon, jugada, link, campeon
         lines.append(f"Streams en vivo: {link}")
     if hashtags is None:
         hashtags = _armar_hashtags({}, campeon, jugada, incluir_shorts=False, campeon_fuente=campeon_fuente)
-    if not hashtags:
-        hashtags = ["#leagueoflegends"]
-    hashtags = [h for h in hashtags if str(h).lower() not in ("#gaming", "#shorts")]
-    if str(campeon).lower() != "twitch" or campeon_fuente not in ("riot", "hud", "logger", "vision"):
-        hashtags = [h for h in hashtags if str(h).lower() != "#twitch"]
-    hashtags = hashtags[:5]
+    limpios_yt = []
+    vistos_yt = set()
+    for h in (hashtags or []):
+        nh = _normalizar_hashtag_gc(h)
+        if not nh or not _es_hashtag_valido_gc(nh, incluir_shorts=True):
+            continue
+        low = nh.lower()
+        if low in ("#gaming", "#shorts") or low in vistos_yt:
+            continue
+        if low == "#twitch" and (str(campeon).lower() != "twitch" or campeon_fuente not in ("riot", "hud", "logger", "vision")):
+            continue
+        vistos_yt.add(low)
+        limpios_yt.append(nh)
+    if not limpios_yt:
+        limpios_yt = ["#leagueoflegends"]
+    hashtags = limpios_yt[:5]
     lines.append(" ".join(hashtags))
-    return "\n".join(lines)
+    return _deduplicar_descripcion_yt_local("\n".join(x for x in lines if x))
 
 
 _PROVIDER_INFO = {
@@ -907,17 +1042,24 @@ def _proveedores_con_clave(cfg) -> list:
     return lista
 
 
-def _cta_desde_banco_o_jugada(jugada: str, idx: int = 0) -> str:
-    """Elige un CTA natural desde banco_estilo.json o cae al CTA por jugada."""
+def _cta_desde_banco_o_jugada(jugada: str, idx: int = 0, historial: dict | None = None) -> str:
+    """Elige un CTA natural desde banco_estilo.json evitando CTAs recientes o cae al CTA por jugada."""
+    ctas_recientes = {str(x).strip().lower() for x in ((historial or {}).get("ctas") or [])[-8:] if str(x).strip()}
     if _banco_estilo is not None and hasattr(_banco_estilo, "obtener_pool_ctas_fallback"):
         try:
             pool = [str(x).strip() for x in (_banco_estilo.obtener_pool_ctas_fallback() or []) if str(x).strip()]
-            if pool:
-                return pool[idx % len(pool)]
+            frescos = [c for c in pool if c.lower() not in ctas_recientes]
+            elegibles = frescos if frescos else pool
+            if elegibles:
+                return elegibles[idx % len(elegibles)]
         except Exception:
             pass
     if _titulos_ia is not None and hasattr(_titulos_ia, "cta_por_evento"):
         try:
+            for _ in range(4):
+                cand = _titulos_ia.cta_por_evento(jugada, rotar=True)
+                if cand.lower() not in ctas_recientes:
+                    return cand
             return _titulos_ia.cta_por_evento(jugada, rotar=True)
         except Exception:
             pass
@@ -929,12 +1071,8 @@ def _combinar_cta_config(cta_debate: str, cta_config: str) -> str:
     a = str(cta_debate or "").strip()
     b = str(cta_config or "").strip()
     if a and b:
-        if b.lower() in a.lower():
-            return a
-        if a.lower() in b.lower():
-            return b
-        return f"{a}\n{b}"
-    return a or b
+        return _deduplicar_descripcion_yt_local(f"{a}\n{b}")
+    return _deduplicar_descripcion_yt_local(a or b)
 
 
 def _limpiar_titulo_ia_yt(titulo_raw: str, campeon: str, jugada: str, max_len: int = 70) -> str:
@@ -953,7 +1091,7 @@ def _limpiar_titulo_ia_yt(titulo_raw: str, campeon: str, jugada: str, max_len: i
     return t
 
 
-def _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases) -> tuple:
+def _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases, historial=None) -> tuple:
     """Intenta IA en cascada. Devuelve (lista_parseada, nombre_proveedor) o (None, None)."""
     global ultimo_error_ia
     ultimo_error_ia = ""
@@ -964,6 +1102,8 @@ def _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases) -> tuple:
         "Devolvé SOLO un JSON válido: un array de exactamente 3 objetos con claves: "
         "enfoque, titulo_yt, gancho_tiktok, descripcion_corta, cta_debate.\n"
         "- Los 3 enfoques exactos: \"Curiosidad / Pregunta\", \"Tryhard / Jugada\", \"Humor / Reacción\".\n"
+        "- Variá los ángulos reales entre: desventaja (1v2/gank/1 de vida), apuesta (¿la peleabas o te ibas?), "
+        "error/polémica (¿skill issue o champ roto? / regalo), y reacción (se descontroló en segundos).\n"
         "- titulo_yt: título corto y picante para YouTube Shorts (máx 58 chars, sin hashtags ni emojis). "
         "Si mencionás tu campeón, solo una vez.\n"
         "- gancho_tiktok: 1 línea ultra corta y directa para TikTok DISTINTA a titulo_yt (máx 45 chars, sin '| LoL', sin hashtags).\n"
@@ -977,6 +1117,15 @@ def _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases) -> tuple:
         "\"Jugada destacada con\", \"ejecución limpia y sin errores\", \"así se gana la partida\".\n"
         "- No incluyas hashtags ni URLs en ningún campo."
     )
+    if isinstance(historial, dict):
+        evitar_rec = (list(historial.get("titulos") or [])[-6:] + list(historial.get("ganchos") or [])[-6:])
+        if evitar_rec:
+            prompt += (
+                "\n- PROHIBIDO repetir o usar la misma plantilla gramatical que estos últimos clips publicados: "
+                + " | ".join(dict.fromkeys(evitar_rec))
+            )
+            if _titulos_ia is not None and hasattr(_titulos_ia, "elegir_siguiente_angulo"):
+                prompt += f"\n- Ángulo prioritario para rotar ahora: {_titulos_ia.elegir_siguiente_angulo(historial)}."
     perfil_voz = {}
     if _banco_estilo is not None:
         try:
@@ -1043,31 +1192,32 @@ def _armar_hashtags(cfg, campeon, jugada="", incluir_shorts=True, campeon_fuente
     if not isinstance(hashtags_base, list) or not hashtags_base:
         hashtags_base = list(_DEFAULTS["hashtags_base"])
     _fuente_ok = campeon_fuente in ("riot", "logger", "vision", "hud")
-    # Campeón primero (sin #Twitch salvo fuente Riot/HUD).
+    # Campeón primero (sin #Twitch salvo fuente Riot/HUD/logger/vision).
     tags = []
     seen_lower = set()
     if campeon and campeon.lower() not in ("", "mi campeón"):
         if campeon.lower() == "twitch" and not _fuente_ok:
             campeon = ""
         else:
-            champ_tag = "#" + re.sub(r"[^A-Za-z0-9Á-ÿ]", "", campeon)
-            if champ_tag and champ_tag.lower() not in seen_lower:
+            champ_tag = _normalizar_hashtag_gc(re.sub(r"[^A-Za-z0-9Á-ÿ]", "", campeon))
+            if champ_tag and _es_hashtag_valido_gc(champ_tag, incluir_shorts=incluir_shorts) and champ_tag.lower() not in seen_lower:
                 tags.append(champ_tag)
                 seen_lower.add(champ_tag.lower())
-    # hashtags_base después, sin duplicados; sin #Gaming, #Shorts, #Twitch (salvo fuente).
-    for h in hashtags_base:
-        h = str(h).strip()
-        if not h:
-            continue
-        hl = h.lower()
-        if hl in ("#gaming", "#shorts"):
-            continue
-        if hl == "#twitch" and not (_fuente_ok and str(campeon).lower() == "twitch"):
-            continue
-        if hl in seen_lower:
-            continue
-        seen_lower.add(hl)
-        tags.append(h)
+    # hashtags_base después, sin duplicados, sin basura (#67, 1 char); sin #Gaming, #Shorts, #Twitch (salvo fuente).
+    for h_raw in hashtags_base:
+        for h_part in str(h_raw or "").replace(",", " ").split():
+            h = _normalizar_hashtag_gc(h_part)
+            if not h or not _es_hashtag_valido_gc(h, incluir_shorts=incluir_shorts):
+                continue
+            hl = h.lower()
+            if hl in ("#gaming", "#shorts"):
+                continue
+            if hl == "#twitch" and not (_fuente_ok and str(campeon).lower() == "twitch"):
+                continue
+            if hl in seen_lower:
+                continue
+            seen_lower.add(hl)
+            tags.append(h)
     # hashtag del evento si aplica
     jl = (jugada or "").lower()
     event_tag = None
@@ -1080,27 +1230,86 @@ def _armar_hashtags(cfg, campeon, jugada="", incluir_shorts=True, campeon_fuente
     if event_tag and event_tag.lower() not in seen_lower:
         tags.append(event_tag)
         seen_lower.add(event_tag.lower())
-    # dedup case-insensitive
-    seen = set()
-    out = []
-    for t in tags:
-        key = t.lower()
-        if key in seen:
+    if not tags:
+        for fb_t in ("#LeagueOfLegends", "#LoL", "#LoLLATAM"):
+            if fb_t.lower() not in seen_lower:
+                tags.append(fb_t)
+                seen_lower.add(fb_t.lower())
+    return tags[:5]
+
+
+_VARIANTES_TITULO_POR_ANGULO = {
+    "apuesta": (
+        "¿La peleabas ahí o te ibas con {base}?",
+        "¿Flasheabas o te la bancabas en ese {jugada}?",
+        "Todo o nada en ese {jugada} con {base}",
+    ),
+    "desventaja": (
+        "Al límite en {jugada} con {base} y se da vuelta",
+        "1 de vida en ese {jugada} con {base}",
+        "Me caen con todo y {base} lo da vuelta",
+    ),
+    "error_polemica": (
+        "¿Skill issue o {base} está roto en ese {jugada}?",
+        "¿Acá me regalé o salió redondo con {base}?",
+        "¿Qué elo le das a este {jugada} con {base}?",
+    ),
+    "reaccion": (
+        "Esto se descontroló en segundos con {base}",
+        "Ni yo entendí cómo salió ese {jugada} con {base}",
+        "Lo borré en medio segundo: {jugada} con {base}",
+    ),
+}
+
+_VARIANTES_HOOK_POR_ANGULO = {
+    "apuesta": (
+        "¿La peleabas ahí o te ibas?",
+        "¿Flasheabas o te la bancabas con {base}?",
+    ),
+    "desventaja": (
+        "Al límite de vida y {base} lo da vuelta.",
+        "Contra todos y {base} no cae.",
+    ),
+    "error_polemica": (
+        "¿Skill issue o {base} está roto?",
+        "¿Me regalé o salió perfecto?",
+    ),
+    "reaccion": (
+        "Esto se descontroló en segundos con {base}.",
+        "Ni yo entendí cómo zafé con {base}.",
+    ),
+}
+
+
+def _elegir_variante_no_repetida(plantillas: tuple[str, ...], base: str, jugada: str, historial: dict | None, usados: set[str]) -> str:
+    j_limpia = re.sub(r"_+", " ", (jugada or "").strip()) or "duelo"
+    for tpl in plantillas:
+        cand = tpl.format(base=base, jugada=j_limpia).strip()
+        cand = re.sub(r"\s+", " ", cand)
+        if cand.lower() in usados:
             continue
-        seen.add(key)
-        out.append(t)
-    return out[:5]
+        if _titulos_ia is not None and hasattr(_titulos_ia, "es_copy_repetido_o_similar"):
+            if (historial or {}).get("titulos") or (historial or {}).get("ganchos"):
+                if _titulos_ia.es_copy_repetido_o_similar(cand, historial):
+                    continue
+        return cand
+    cand_fb = plantillas[0].format(base=base, jugada=j_limpia).strip()
+    return re.sub(r"\s+", " ", cand_fb)
 
 
-def _titulo_local(enfoque, campeon, manual, jugada) -> str:
-    base = manual if (manual and manual.lower() != (campeon or "").lower()) else (campeon if campeon else "mi campeón")
-    j = (jugada or "").strip()
-    if enfoque.startswith("Curiosidad"):
-        t = f"¿Viste este {j or 'outplay'} con {base}?".strip()
-    elif enfoque.startswith("Tryhard"):
-        t = f"{j or 'Jugada clave'} con {base}".strip()
-    else:
-        t = f"El rival no lo vio venir: {j or 'jugada'} con {base}".strip()
+def _titulo_local(enfoque, campeon, manual, jugada, angulo: str = "", historial: dict | None = None, usados: set[str] | None = None) -> str:
+    base = campeon if campeon else (manual if manual else "mi campeón")
+    j = re.sub(r"_+", " ", (jugada or "").strip())
+    usados_eff = usados if usados is not None else set()
+    if not angulo:
+        if enfoque.startswith("Curiosidad"):
+            angulo = "apuesta"
+        elif enfoque.startswith("Tryhard"):
+            angulo = "desventaja"
+        else:
+            angulo = "reaccion"
+    variantes = _VARIANTES_TITULO_POR_ANGULO.get(angulo, _VARIANTES_TITULO_POR_ANGULO["reaccion"])
+    t = _elegir_variante_no_repetida(variantes, base, j or "jugada", historial, usados_eff)
     if len(t) > 65:
         t = t[:65].rstrip()
     low = t.lower()
@@ -1110,34 +1319,55 @@ def _titulo_local(enfoque, campeon, manual, jugada) -> str:
     return t
 
 
-def _hook_local(enfoque, campeon, manual, jugada) -> str:
-    base = manual if (manual and manual.lower() != (campeon or "").lower()) else (campeon if campeon else "mi campeón")
-    j = (jugada or "").strip()
-    if enfoque.startswith("Curiosidad"):
-        return f"{j or 'Una jugada'} con {base} que deja pensando."
-    if enfoque.startswith("Tryhard"):
-        return f"Ejecución precisa: {j or 'jugada clave'} con {base}."
-    return f"El rival no se esperaba este {j or 'outplay'} con {base}."
+def _hook_local(enfoque, campeon, manual, jugada, angulo: str = "", historial: dict | None = None, usados: set[str] | None = None) -> str:
+    base = campeon if campeon else (manual if manual else "mi campeón")
+    j = re.sub(r"_+", " ", (jugada or "").strip())
+    usados_eff = usados if usados is not None else set()
+    if not angulo:
+        if enfoque.startswith("Curiosidad"):
+            angulo = "apuesta"
+        elif enfoque.startswith("Tryhard"):
+            angulo = "desventaja"
+        else:
+            angulo = "reaccion"
+    variantes = _VARIANTES_HOOK_POR_ANGULO.get(angulo, _VARIANTES_HOOK_POR_ANGULO["reaccion"])
+    return _elegir_variante_no_repetida(variantes, base, j or "outplay", historial, usados_eff)
 
 
-def _generar_opciones_locales(contexto, estilo, cfg, campeon, manual, jugada, racha, frases) -> list:
+def _angulos_rotados_para_opciones(historial: dict | None) -> list[str]:
+    orden_base = ["desventaja", "apuesta", "error_polemica", "reaccion"]
+    primero = "apuesta"
+    if _titulos_ia is not None and hasattr(_titulos_ia, "elegir_siguiente_angulo"):
+        primero = _titulos_ia.elegir_siguiente_angulo(historial)
+    idx0 = orden_base.index(primero) if primero in orden_base else 0
+    return [orden_base[(idx0 + k) % len(orden_base)] for k in range(3)]
+
+
+def _generar_opciones_locales(contexto, estilo, cfg, campeon, manual, jugada, racha, frases, historial=None) -> list:
     tags_cfg = cfg.get("hashtags_base") if isinstance(cfg, dict) else None
     tags_yt = _armar_hashtags(cfg, campeon, jugada, incluir_shorts=True)
     cta_cfg = str(cfg.get("cta_principal") or _DEFAULTS["cta_principal"]).strip()
     link = str(cfg.get("link_principal") or _DEFAULTS["link_principal"]).strip()
     frase = _frase_fuerte(frases)
     categoria = _normalizar_categoria_evento(None, " ".join([jugada, manual, " ".join(frases)]))
+    angulos_op = _angulos_rotados_para_opciones(historial)
+    usados_tit: set[str] = set()
+    usados_hook: set[str] = set()
 
     opciones = []
     for idx, enfoque in enumerate(_ENFOQUES):
-        titulo_base = _titulo_local(enfoque, campeon, manual, jugada)
+        ang = angulos_op[idx % len(angulos_op)]
+        titulo_base = _titulo_local(enfoque, campeon, manual, jugada, angulo=ang, historial=historial, usados=usados_tit)
+        usados_tit.add(titulo_base.lower())
         titulo = _limpiar_titulo_ia_yt(
             generar_titulo_yt_unificado(campeon, jugada, titulo_base),
             campeon,
             jugada,
         )
-        gancho_tk = _hook_local(enfoque, campeon, manual, jugada)
-        cta_debate = _cta_desde_banco_o_jugada(jugada, idx=idx)
+        usados_tit.add(titulo.lower())
+        gancho_tk = _hook_local(enfoque, campeon, manual, jugada, angulo=ang, historial=historial, usados=usados_hook)
+        usados_hook.add(gancho_tk.lower())
+        cta_debate = _cta_desde_banco_o_jugada(jugada, idx=idx, historial=historial)
         cta_yt = _combinar_cta_config(cta_debate, cta_cfg)
         desc_corta = frase if (frase and frase.lower() not in titulo.lower()) else ""
 
@@ -1157,6 +1387,7 @@ def _generar_opciones_locales(contexto, estilo, cfg, campeon, manual, jugada, ra
                 link_canal=link,
                 campeon=campeon,
                 hashtags=tags_cfg or tags_yt,
+                historial=historial,
             )
         else:
             desc = generar_descripcion_yt_unificada(cta_yt, campeon, jugada, link, campeon_fuente=None, hashtags=tags_yt)
@@ -1167,6 +1398,7 @@ def _generar_opciones_locales(contexto, estilo, cfg, campeon, manual, jugada, ra
 
         opciones.append({
             "enfoque": enfoque,
+            "angulo": ang,
             "titulo_yt": titulo,
             "descripcion_yt": desc,
             "caption_tiktok": caption,
@@ -1177,15 +1409,20 @@ def _generar_opciones_locales(contexto, estilo, cfg, campeon, manual, jugada, ra
     return opciones
 
 
-def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="") -> list:
+def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="", historial=None) -> list:
     tags_cfg = cfg.get("hashtags_base") if isinstance(cfg, dict) else None
     tags_yt = _armar_hashtags(cfg, campeon, jugada, incluir_shorts=True)
     cta_cfg = str(cfg.get("cta_principal") or _DEFAULTS["cta_principal"]).strip()
     link = str(cfg.get("link_principal") or _DEFAULTS["link_principal"]).strip()
     categoria = _normalizar_categoria_evento(None, " ".join([jugada, manual]))
+    angulos_op = _angulos_rotados_para_opciones(historial)
+    usados_tit: set[str] = set()
+    usados_hook: set[str] = set()
+    hay_hist = bool(isinstance(historial, dict) and (historial.get("titulos") or historial.get("ganchos")))
 
     opciones = []
     for i, enfoque in enumerate(_ENFOQUES):
+        ang_fallback = angulos_op[i % len(angulos_op)]
         item = parsed[i] if (isinstance(parsed, list) and i < len(parsed) and isinstance(parsed[i], dict)) else {}
         if isinstance(parsed, list):
             for it in parsed:
@@ -1194,20 +1431,37 @@ def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="") -> lis
                     break
 
         titulo_raw = str(item.get("titulo_yt") or "").strip()
-        if not titulo_raw or any(b in titulo_raw.lower() for b in _PROHIBIDOS):
+        es_rep_tit = bool(
+            hay_hist
+            and titulo_raw
+            and _titulos_ia is not None
+            and hasattr(_titulos_ia, "es_copy_repetido_o_similar")
+            and _titulos_ia.es_copy_repetido_o_similar(titulo_raw, historial)
+        )
+        if not titulo_raw or any(b in titulo_raw.lower() for b in _PROHIBIDOS) or es_rep_tit or titulo_raw.lower() in usados_tit:
+            tb = _titulo_local(enfoque, campeon, manual, jugada, angulo=ang_fallback, historial=historial, usados=usados_tit)
             titulo = _limpiar_titulo_ia_yt(
-                generar_titulo_yt_unificado(campeon, jugada, _titulo_local(enfoque, campeon, manual, jugada)),
+                generar_titulo_yt_unificado(campeon, jugada, tb),
                 campeon,
                 jugada,
             )
         else:
             titulo = _limpiar_titulo_ia_yt(titulo_raw, campeon, jugada)
+        usados_tit.add(titulo.lower())
 
         gancho_tk = str(item.get("gancho_tiktok") or "").strip()
-        if not gancho_tk or any(b in gancho_tk.lower() for b in _PROHIBIDOS):
-            gancho_tk = _hook_local(enfoque, campeon, manual, jugada)
+        es_rep_hook = bool(
+            hay_hist
+            and gancho_tk
+            and _titulos_ia is not None
+            and hasattr(_titulos_ia, "es_copy_repetido_o_similar")
+            and _titulos_ia.es_copy_repetido_o_similar(gancho_tk, historial)
+        )
+        if not gancho_tk or any(b in gancho_tk.lower() for b in _PROHIBIDOS) or es_rep_hook or gancho_tk.lower() in usados_hook:
+            gancho_tk = _hook_local(enfoque, campeon, manual, jugada, angulo=ang_fallback, historial=historial, usados=usados_hook)
         else:
             gancho_tk = _limpiar_titulo_ia_yt(gancho_tk, campeon, jugada, max_len=60)
+        usados_hook.add(gancho_tk.lower())
 
         desc_corta = str(item.get("descripcion_corta") or "").strip()
         if any(b in desc_corta.lower() for b in _PROHIBIDOS):
@@ -1215,7 +1469,7 @@ def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="") -> lis
 
         cta_debate = str(item.get("cta_debate") or "").strip()
         if not cta_debate or any(b in cta_debate.lower() for b in ("1 o 2", "a o b", "lo peleabas o te ibas")):
-            cta_debate = _cta_desde_banco_o_jugada(jugada, idx=i)
+            cta_debate = _cta_desde_banco_o_jugada(jugada, idx=i, historial=historial)
         cta_yt = _combinar_cta_config(cta_debate, cta_cfg)
 
         if _titulos_ia is not None and hasattr(_titulos_ia, "construir_descripcion_youtube"):
@@ -1234,6 +1488,7 @@ def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="") -> lis
                 link_canal=link,
                 campeon=campeon,
                 hashtags=tags_cfg or tags_yt,
+                historial=historial,
             )
         else:
             desc = generar_descripcion_yt_unificada(cta_yt, campeon, jugada, link, campeon_fuente=None, hashtags=tags_yt)
@@ -1242,8 +1497,14 @@ def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="") -> lis
         if len(caption) > 2200:
             caption = caption[:2197].rstrip() + "..."
 
+        ang_detectado = (
+            _titulos_ia.clasificar_angulo_copy(titulo)
+            if (_titulos_ia is not None and hasattr(_titulos_ia, "clasificar_angulo_copy"))
+            else ang_fallback
+        )
         opciones.append({
             "enfoque": enfoque,
+            "angulo": ang_detectado,
             "titulo_yt": titulo,
             "descripcion_yt": desc,
             "caption_tiktok": caption,
@@ -1251,10 +1512,15 @@ def _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada="") -> lis
             "descripcion_corta": desc_corta,
             "cta_sugerido": cta_debate,
         })
+    if hay_hist and _titulos_ia is not None and hasattr(_titulos_ia, "puntuar_candidato_copy"):
+        ang_obj = _titulos_ia.elegir_siguiente_angulo(historial)
+        opciones.sort(
+            key=lambda o: -_titulos_ia.puntuar_candidato_copy(o.get("titulo_yt", ""), historial, angulo_objetivo=ang_obj)
+        )
     return opciones
 
 
-def generar_opciones_copy(contexto, estilo="mixto", config=None, contexto_manual="") -> list:
+def generar_opciones_copy(contexto, estilo="mixto", config=None, contexto_manual="", base_dir=None, historial=None) -> list:
     # Releer config desde disco cada invocación (sin caché en memoria)
     _cfg_disco = config_copy()
     if isinstance(config, dict):
@@ -1300,21 +1566,23 @@ def generar_opciones_copy(contexto, estilo="mixto", config=None, contexto_manual
         if j != "Jugada destacada":
             jugada = j
 
+    hist_copy = historial if isinstance(historial, dict) else obtener_historial_copy_reciente(base_dir=base_dir)
+
     # IA en cascada
-    parsed, proveedor = _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases)
+    parsed, proveedor = _intentar_ia(cfg, estilo, campeon, manual, jugada, racha, frases, historial=hist_copy)
     if isinstance(parsed, list) and len(parsed) >= 3:
-        opciones = _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada)
+        opciones = _construir_opciones_desde_ia(parsed, campeon, manual, cfg, jugada, historial=hist_copy)
         fuente_ia = True
         proveedor_usado = proveedor or "Gemini"
         error_ia = ""
     else:
-        opciones = _generar_opciones_locales(ctx, estilo, cfg, campeon, manual, jugada, racha, frases)
+        opciones = _generar_opciones_locales(ctx, estilo, cfg, campeon, manual, jugada, racha, frases, historial=hist_copy)
         fuente_ia = False
         proveedor_usado = "Local"
         error_ia = ultimo_error_ia or ""
 
     if not isinstance(opciones, list) or len(opciones) != 3:
-        opciones = _generar_opciones_locales(ctx, estilo, cfg, campeon, manual, jugada, racha, frases)
+        opciones = _generar_opciones_locales(ctx, estilo, cfg, campeon, manual, jugada, racha, frases, historial=hist_copy)
         fuente_ia = False
         proveedor_usado = "Local"
         error_ia = ultimo_error_ia or ""
@@ -1326,8 +1594,8 @@ def generar_opciones_copy(contexto, estilo="mixto", config=None, contexto_manual
     return opciones
 
 
-def generar_copy_clip(contexto, estilo="mixto", config=None) -> dict:
-    """Genera copy natural para un clip según el estilo (compatibilidad)."""
+def generar_copy_clip(contexto, estilo="mixto", config=None, base_dir=None, historial=None) -> dict:
+    """Genera copy natural para un clip según el estilo con anti-repetición y rotación de ángulos."""
     cfg = config if isinstance(config, dict) else config_copy()
     estilo = str(estilo or cfg.get("estilo_copy", "mixto")).lower()
     if estilo not in ("mixto", "tryhard", "humor"):
@@ -1363,37 +1631,54 @@ def generar_copy_clip(contexto, estilo="mixto", config=None) -> dict:
     categoria = _normalizar_categoria_evento(ctx.get("categoria_evento") or ctx.get("categoria") or ctx.get("categoria_evento"), " ".join([jugada, manual, " ".join(frases)]))
     ctx["categoria_evento"] = categoria
 
-    # gancho
+    hist_copy = historial if isinstance(historial, dict) else obtener_historial_copy_reciente(base_dir=base_dir)
+    hay_hist = bool(hist_copy.get("titulos") or hist_copy.get("ganchos"))
+
+    # gancho (descartar si repite literal o plantilla reciente, salvo que no haya colisión)
     gancho = str(ctx.get("gancho_overlay") or ctx.get("hook_texto") or ctx.get("gancho") or "").strip()
-    if not gancho:
-        # fallback por categoría
-        banco = _titulos_ia.BANCO_FALLBACK.get(categoria, _titulos_ia.BANCO_FALLBACK["solokill"]) if _titulos_ia is not None else []
-        if banco:
-            gancho = str(banco[0]).strip().rstrip(".") + "."
-        else:
-            gancho = "Esto se descontroló en segundos."
+    gancho_repetido = bool(
+        hay_hist
+        and gancho
+        and _titulos_ia is not None
+        and hasattr(_titulos_ia, "es_copy_repetido_o_similar")
+        and _titulos_ia.es_copy_repetido_o_similar(gancho, hist_copy)
+    )
+    if not gancho or gancho_repetido:
+        gancho = seleccionar_gancho(
+            candidatos=None,
+            historial=hist_copy,
+            base_dir=base_dir,
+            categoria=categoria,
+            campeon=campeon,
+            contexto=" ".join([jugada, manual, frase]).strip(),
+        )
     # validar hook minimal
     try:
         if _titulos_ia is not None and not _titulos_ia.validar_texto_overlay(gancho, comparar_fallback=False):
-            banco = _titulos_ia.BANCO_FALLBACK.get(categoria, _titulos_ia.BANCO_FALLBACK["solokill"])
-            gancho = str(banco[0]).strip()
+            gancho = seleccionar_gancho(
+                candidatos=list(_titulos_ia.BANCO_FALLBACK.get(categoria, _titulos_ia.BANCO_FALLBACK["solokill"])),
+                historial=hist_copy,
+                base_dir=base_dir,
+                categoria=categoria,
+                campeon=campeon,
+            )
     except Exception:
         pass
 
     cta_overlay = str(ctx.get("cta_overlay") or ctx.get("cta_texto") or "").strip()
     if not cta_overlay:
-        if _titulos_ia is not None:
-            try:
-                cta_overlay = _titulos_ia.cta_por_evento(categoria)
-            except Exception:
-                cta_overlay = _cta_overlay_para_jugada(jugada)
-        else:
-            cta_overlay = _cta_overlay_para_jugada(jugada)
+        cta_overlay = _cta_desde_banco_o_jugada(categoria or jugada, idx=len(hist_copy.get("ctas") or []), historial=hist_copy)
 
     # jugada en palabras
     jp = jugada_en_palabras(categoria, gancho, campeon)
 
-    titulo_yt = generar_titulo_yt_unificado(campeon, jugada, gancho)
+    titulo_yt = construir_titulo_youtube(
+        campeon=campeon,
+        jugada=jugada,
+        gancho=gancho,
+        historial=hist_copy,
+        base_dir=base_dir,
+    )
 
     descripcion_yt = generar_descripcion_yt_unificada(
         cta_overlay, campeon, jugada, link,
@@ -1401,7 +1686,19 @@ def generar_copy_clip(contexto, estilo="mixto", config=None) -> dict:
         hashtags=tags,
     )
 
-    caption_tiktok = generar_caption_tiktok_unificado(gancho, campeon, categoria, cta_overlay, jp)
+    caption_tiktok = generar_caption_tiktok_unificado(
+        gancho,
+        campeon,
+        categoria,
+        cta_overlay,
+        jp,
+        hashtags=cfg.get("hashtags_base") if isinstance(cfg, dict) else None,
+    )
+    angulo_elegido = (
+        _titulos_ia.clasificar_angulo_copy(gancho)
+        if (_titulos_ia is not None and hasattr(_titulos_ia, "clasificar_angulo_copy"))
+        else "reaccion"
+    )
 
     # legacy
     titulo = titulo_yt
@@ -1413,6 +1710,7 @@ def generar_copy_clip(contexto, estilo="mixto", config=None) -> dict:
         "descripcion_yt": descripcion_yt,
         "caption_tiktok": caption_tiktok,
         "estilo_copy": estilo,
+        "angulo": angulo_elegido,
         "titulo": titulo,
         "descripcion": descripcion,
         "razon": razon,
@@ -1484,7 +1782,8 @@ def reconstruir_cta_hashtags(titulo, campeon_contexto, config=None, incluir_shor
         )
     else:
         partes_yt = [x for x in (cta_yt, f"Streams en vivo: {link}" if link else "") if x]
-        desc = ("\n".join(partes_yt) + (f"\n\n{hashtag_str}" if hashtag_str else "")).strip()
+        cuerpo_yt = _deduplicar_descripcion_yt_local("\n".join(partes_yt))
+        desc = (cuerpo_yt + (f"\n\n{hashtag_str}" if hashtag_str else "")).strip()
         tags_tk = _armar_hashtags(cfg, campeon, "", incluir_shorts=False)
         cta_tk = _cta_tiktok_gc(cta_debate or cta_cfg, link)
         partes_tk = [x for x in (hook, cta_tk, " ".join(tags_tk)) if x]

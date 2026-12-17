@@ -95,6 +95,8 @@ TOKEN_YOUTUBE = BASE_DIR / "token_youtube.json"
 PERFIL_TIKTOK = BASE_DIR / "perfil_tiktok"
 
 YT_MAX_DIARIO = int(os.environ.get("YT_MAX_DIARIO", "2"))
+TT_MAX_DIARIO = int(os.environ.get("TT_MAX_DIARIO", "2"))
+_TT_MAX_DIARIO_IMPORT = TT_MAX_DIARIO
 SUBTITULOS_QUEMADOS = os.environ.get("SUBTITULOS_QUEMADOS", "0") == "1"
 HASHTAGS_YOUTUBE = os.environ.get(
     "HASHTAGS_YOUTUBE",
@@ -132,16 +134,16 @@ def registrar_metricas_clip(evento, metricas_path=None):
         pass
 
 
-def registrar_metricas_generado(**kwargs):
+def registrar_metricas_generado(metricas_path=None, **kwargs):
     ev = {"tipo": "generado"}
     ev.update(kwargs)
-    registrar_metricas_clip(ev)
+    registrar_metricas_clip(ev, metricas_path=metricas_path)
 
 
-def registrar_metricas_publicado(**kwargs):
+def registrar_metricas_publicado(metricas_path=None, **kwargs):
     ev = {"tipo": "publicado"}
     ev.update(kwargs)
-    registrar_metricas_clip(ev)
+    registrar_metricas_clip(ev, metricas_path=metricas_path)
 
 def _fecha_hoy() -> str:
     return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
@@ -194,20 +196,65 @@ def _cta_tiktok_limpio(cta, link) -> str:
     return cta.strip()
 
 
-def _primeras_n_hashtags(texto, n=5) -> list:
+def obtener_historial_copy_reciente(base_dir=None, limite: int = 30) -> dict:
+    """Obtiene títulos, ganchos, CTAs y campeones recientes desde publicaciones.json y metricas_clips.jsonl."""
+    eff_base = Path(base_dir) if base_dir is not None else Path(globals().get("BASE_DIR", _ENV_DIR))
+    if titulos_ia is not None and hasattr(titulos_ia, "obtener_historial_copy_reciente"):
+        return titulos_ia.obtener_historial_copy_reciente(base_dir=eff_base, limite=limite)
+    return {"titulos": [], "ganchos": [], "ctas": [], "campeones": [], "patrones": [], "angulos": []}
+
+
+def _es_hashtag_valido_pub(tag, incluir_shorts: bool = True) -> bool:
+    if titulos_ia is not None and hasattr(titulos_ia, "es_hashtag_valido"):
+        return titulos_ia.es_hashtag_valido(tag, incluir_shorts=incluir_shorts)
+    raw = str(tag or "").strip().lstrip("#")
+    cuerpo = re.sub(r"[^A-Za-z0-9Á-ÿ_]", "", raw)
+    if len(cuerpo) < 2 or re.fullmatch(r"[\d_]+", cuerpo):
+        return False
+    if sum(1 for c in cuerpo if c.isalpha()) < 2 and not re.fullmatch(r"[1-5]v[1-5]", cuerpo.lower()):
+        return False
+    low = f"#{cuerpo.lower()}"
+    if low in ("#bengaming", "#null", "#none", "#undefined", "#nan"):
+        return False
+    if not incluir_shorts and low in ("#shorts", "#parati", "#fyp", "#foryou", "#foryoupage", "#viral", "#trending"):
+        return False
+    return True
+
+
+def _filtrar_hashtags_pub(hashtags, incluir_shorts: bool = True, max_tags: int | None = None) -> list[str]:
+    if titulos_ia is not None and hasattr(titulos_ia, "filtrar_hashtags"):
+        return titulos_ia.filtrar_hashtags(hashtags, incluir_shorts=incluir_shorts, max_tags=max_tags)
+    if isinstance(hashtags, str):
+        crudos = hashtags.replace(",", " ").split()
+    elif isinstance(hashtags, (list, tuple, set)):
+        crudos = [p for item in hashtags for p in str(item or "").replace(",", " ").split()]
+    else:
+        crudos = []
     vistos = set()
     out = []
-    for t in str(texto or "").split():
-        if not t.startswith("#"):
+    for item in crudos:
+        cuerpo = re.sub(r"[^A-Za-z0-9Á-ÿ_]", "", str(item or "").strip().lstrip("#"))
+        norm = f"#{cuerpo}" if cuerpo else ""
+        if not norm or not _es_hashtag_valido_pub(norm, incluir_shorts=incluir_shorts):
             continue
-        key = t.lower()
-        if key in vistos:
+        low = norm.lower()
+        if low in vistos:
             continue
-        vistos.add(key)
-        out.append(t)
-        if len(out) >= n:
+        vistos.add(low)
+        out.append(norm)
+        if max_tags is not None and len(out) >= max_tags:
             break
     return out
+
+
+def _limpiar_hashtags_texto_pub(texto: str, incluir_shorts: bool = True) -> str:
+    if titulos_ia is not None and hasattr(titulos_ia, "limpiar_hashtags_en_texto"):
+        return titulos_ia.limpiar_hashtags_en_texto(texto, incluir_shorts=incluir_shorts)
+    return str(texto or "")
+
+
+def _primeras_n_hashtags(texto, n=5, incluir_shorts: bool = True) -> list:
+    return _filtrar_hashtags_pub(texto, incluir_shorts=incluir_shorts, max_tags=n)
 
 
 # ------------------------------------------------------------------ Lectura de metadatos
@@ -293,6 +340,8 @@ def leer_metadata(carpeta_clip) -> dict:
     json_contexto = ""
     json_cta = ""
     json_campeon = ""
+    json_comentario_youtube = ""
+    json_comentar_youtube = None
     meta_path = carpeta / "metadata.txt"
     if meta_path.exists():
         try:
@@ -322,6 +371,11 @@ def leer_metadata(carpeta_clip) -> dict:
                     json_contexto = json_contexto or (data.get("contexto") or data.get("contexto_manual") or "")
                     json_cta = json_cta or (data.get("cta") or data.get("cta_overlay") or "")
                     json_campeon = json_campeon or (data.get("campeon") or data.get("champion") or "")
+                    json_comentario_youtube = json_comentario_youtube or str(
+                        data.get("comentario_youtube") or data.get("primer_comentario") or ""
+                    )
+                    if "comentar_youtube" in data and data.get("comentar_youtube") is not None:
+                        json_comentar_youtube = bool(data.get("comentar_youtube"))
                     copy_titulo_yt = (data.get("titulo_yt") or data.get("title_yt") or copy_titulo_yt or "")
                     copy_descripcion_yt = (data.get("descripcion_yt") or data.get("description_yt") or copy_descripcion_yt or "")
                     copy_caption_tiktok = (data.get("caption_tiktok") or data.get("caption") or copy_caption_tiktok or "")
@@ -350,6 +404,13 @@ def leer_metadata(carpeta_clip) -> dict:
                 json_contexto = (jdata.get("contexto") or jdata.get("contexto_manual") or json_contexto or "")
                 json_cta = (jdata.get("cta") or jdata.get("cta_overlay") or json_cta or "")
                 json_campeon = (jdata.get("campeon") or jdata.get("champion") or json_campeon or "")
+                _com_yt_j = jdata.get("comentario_youtube")
+                if _com_yt_j is None:
+                    _com_yt_j = jdata.get("primer_comentario")
+                if _com_yt_j is not None:
+                    json_comentario_youtube = str(_com_yt_j)
+                if "comentar_youtube" in jdata and jdata.get("comentar_youtube") is not None:
+                    json_comentar_youtube = bool(jdata.get("comentar_youtube"))
                 copy_titulo_yt = (jdata.get("titulo_yt") or jdata.get("title_yt") or copy_titulo_yt or "")
                 copy_descripcion_yt = (jdata.get("descripcion_yt") or jdata.get("description_yt") or jdata.get("descripcion_youtube") or copy_descripcion_yt or "")
                 copy_caption_tiktok = (jdata.get("caption_tiktok") or jdata.get("caption") or copy_caption_tiktok or "")
@@ -364,7 +425,10 @@ def leer_metadata(carpeta_clip) -> dict:
                 "titulo": titulo, "descripcion": descripcion, "base_name": base_name})
             cfg = generador_copy.config_copy()
             estilo = copy_estilo or cfg.get("estilo_copy", "mixto")
-            res = generador_copy.generar_copy_clip(ctx, estilo=estilo, config=cfg)
+            try:
+                res = generador_copy.generar_copy_clip(ctx, estilo=estilo, config=cfg, base_dir=BASE_DIR)
+            except TypeError:
+                res = generador_copy.generar_copy_clip(ctx, estilo=estilo, config=cfg)
             copy_titulo_yt = copy_titulo_yt or (res.get("titulo_yt") or "")
             copy_descripcion_yt = copy_descripcion_yt or (res.get("descripcion_yt") or "")
             copy_caption_tiktok = copy_caption_tiktok or (res.get("caption_tiktok") or "")
@@ -406,11 +470,17 @@ def leer_metadata(carpeta_clip) -> dict:
     cta_cfg = str(json_cta or cfg_pub.get("cta_principal") or cfg_pub.get("cta_overlay") or "").strip()
     link_cfg = str(cfg_pub.get("link_principal") or "").strip()
 
-    # Descripción para YouTube (texto limpio sin emojis)
+    hashtags_filtrados = _filtrar_hashtags_pub(hashtags, incluir_shorts=True)
+    if hashtags_filtrados:
+        hashtags = " ".join(hashtags_filtrados)
+    else:
+        hashtags = " ".join(_filtrar_hashtags_pub(HASHTAGS_DEFAULT, incluir_shorts=True)) or HASHTAGS_DEFAULT
+
+    # Descripción para YouTube (texto limpio sin emojis, hashtags basura ni líneas duplicadas)
     if copy_descripcion_yt:
-        yt_desc = copy_descripcion_yt.strip()
+        yt_desc = _limpiar_hashtags_texto_pub(copy_descripcion_yt.strip(), incluir_shorts=True)
         if titulos_ia is not None:
-            yt_desc = "\n".join(titulos_ia._limpiar_emojis_overlay(ln) for ln in yt_desc.splitlines()).strip()
+            yt_desc = titulos_ia.deduplicar_descripcion_youtube(yt_desc)
     elif titulos_ia is not None:
         yt_desc = titulos_ia.construir_descripcion_youtube(
             descripcion=descripcion,
@@ -431,13 +501,20 @@ def leer_metadata(carpeta_clip) -> dict:
             partes_yt.append(cta_cfg)
         if link_cfg and link_cfg.lower() not in cta_cfg.lower():
             partes_yt.append(f"Streams en vivo: {link_cfg}")
-        tags_yt = " ".join(_primeras_n_hashtags(HASHTAGS_YOUTUBE, 5))
+        tags_yt = " ".join(_primeras_n_hashtags(hashtags or HASHTAGS_YOUTUBE, 5, incluir_shorts=True))
         yt_desc = ("\n".join(partes_yt) + "\n\n" + tags_yt).strip()
 
-    # TikTok: bloques limpios separados por \n (sin CTAs duplicados ni #Shorts/#parati) <= 2200 chars
+    yt_desc = _limpiar_hashtags_texto_pub(yt_desc, incluir_shorts=True)
+    if titulos_ia is not None and hasattr(titulos_ia, "deduplicar_descripcion_youtube"):
+        yt_desc = titulos_ia.deduplicar_descripcion_youtube(yt_desc)
+    elif generador_copy is not None and hasattr(generador_copy, "_deduplicar_descripcion_yt_local"):
+        yt_desc = generador_copy._deduplicar_descripcion_yt_local(yt_desc)
+
+    # TikTok: bloques limpios separados por \n (sin CTAs duplicados, hashtags basura ni #Shorts/#parati) <= 2200 chars
     if copy_caption_tiktok:
         tiktok_text = _limpiar_url_caption(copy_caption_tiktok.strip())
         tiktok_text = re.sub(r"(?i)#shorts\b", "", tiktok_text).strip()
+        tiktok_text = _limpiar_hashtags_texto_pub(tiktok_text, incluir_shorts=False)
         tiktok_text = re.sub(r"[ \t]{2,}", " ", tiktok_text)
         if len(tiktok_text) > 2200:
             tiktok_text = tiktok_text[:2197].rstrip() + "..."
@@ -449,18 +526,11 @@ def leer_metadata(carpeta_clip) -> dict:
             link_canal=link_cfg,
             campeon=json_campeon,
             hashtags=hashtags,
+            base_dir=BASE_DIR,
         )
     else:
         base_title = (json_gancho or saved_yt_title or yt_title or titulo or "").strip()
-        tags = (hashtags or HASHTAGS_DEFAULT).strip()
-        tag_candidates = [t for t in tags.split() if t.lower() not in ("#shorts", "#parati", "#fyp")]
-        _vistos = set()
-        tag_list = []
-        for t in tag_candidates:
-            if t.lower() in _vistos:
-                continue
-            _vistos.add(t.lower())
-            tag_list.append(t)
+        tag_list = _filtrar_hashtags_pub(hashtags or HASHTAGS_DEFAULT, incluir_shorts=False, max_tags=5)
         tag_str = " ".join(tag_list[:5])
         cta_clean = _cta_tiktok_limpio(cta_cfg, link_cfg)
         parts = [base_title, cta_clean, tag_str]
@@ -477,6 +547,9 @@ def leer_metadata(carpeta_clip) -> dict:
         "contexto": json_contexto.strip(),
         "cta": cta_cfg,
         "campeon": json_campeon.strip(),
+        "comentario_youtube": json_comentario_youtube.strip(),
+        "primer_comentario": json_comentario_youtube.strip(),
+        "comentar_youtube": True if json_comentar_youtube is None else bool(json_comentar_youtube),
         "hashtags": (hashtags or HASHTAGS_DEFAULT).strip(),
         "youtube_titulo": yt_title,
         "youtube_title": yt_title,
@@ -549,7 +622,11 @@ def _cargar_registro() -> dict:
                 return data
         except (OSError, ValueError, json.JSONDecodeError):
             pass
-    return {"clips": {}, "youtube_hoy": {"fecha": _fecha_hoy(), "cantidad": 0}}
+    return {
+        "clips": {},
+        "youtube_hoy": {"fecha": _fecha_hoy(), "cantidad": 0},
+        "tiktok_hoy": {"fecha": _fecha_hoy(), "cantidad": 0},
+    }
 
 
 def _guardar_registro(registro: dict) -> None:
@@ -618,6 +695,62 @@ def cuota_disponible(registro: dict, max_diario: int | None = None) -> bool:
 
 def _incrementar_youtube(registro: dict) -> None:
     info = _youtube_contador(registro)
+    info["cantidad"] = int(info.get("cantidad", 0)) + 1
+
+
+def _tiktok_contador(registro: dict) -> dict:
+    hoy = _fecha_hoy()
+    info = registro.get("tiktok_hoy")
+    if not isinstance(info, dict) or info.get("fecha") != hoy:
+        info = {"fecha": hoy, "cantidad": 0}
+        registro["tiktok_hoy"] = info
+    return info
+
+
+def _max_publicaciones_tiktok_dia() -> int:
+    cfg = _config_publicador()
+    if isinstance(cfg, dict) and cfg.get("max_publicaciones_tiktok_dia") is not None:
+        try:
+            return int(cfg.get("max_publicaciones_tiktok_dia"))
+        except (TypeError, ValueError):
+            pass
+    tt_mod_val = globals().get("TT_MAX_DIARIO", 2)
+    if tt_mod_val != _TT_MAX_DIARIO_IMPORT:
+        try:
+            return int(tt_mod_val)
+        except (TypeError, ValueError):
+            pass
+    env_tt = os.environ.get("TT_MAX_DIARIO")
+    if env_tt is not None and str(env_tt).strip() != "":
+        try:
+            return int(str(env_tt).strip())
+        except (TypeError, ValueError):
+            pass
+    if isinstance(cfg, dict) and "max_publicaciones_dia" in cfg and cfg.get("max_publicaciones_dia") is not None:
+        try:
+            return int(cfg.get("max_publicaciones_dia"))
+        except (TypeError, ValueError):
+            pass
+    try:
+        return int(tt_mod_val)
+    except (TypeError, ValueError):
+        return 2
+
+
+def tiktok_disponible(registro: dict, max_diario: int | None = None) -> bool:
+    limite = _max_publicaciones_tiktok_dia() if max_diario is None else int(max_diario)
+    if limite <= 0:
+        return True
+    info = _tiktok_contador(registro)
+    return int(info.get("cantidad", 0)) < limite
+
+
+def contar_publicaciones_tiktok_hoy(registro: dict) -> int:
+    return int(_tiktok_contador(registro).get("cantidad", 0))
+
+
+def _incrementar_tiktok(registro: dict) -> None:
+    info = _tiktok_contador(registro)
     info["cantidad"] = int(info.get("cantidad", 0)) + 1
 
 
@@ -1495,7 +1628,10 @@ def auto_rellenar_cola_desde_listos(base_dir, config=None):
             if not estilo:
                 estilo = "mixto"
 
-            opciones = gc.generar_opciones_copy(ctx, estilo=estilo, config=copy_cfg)
+            try:
+                opciones = gc.generar_opciones_copy(ctx, estilo=estilo, config=copy_cfg, base_dir=base)
+            except TypeError:
+                opciones = gc.generar_opciones_copy(ctx, estilo=estilo, config=copy_cfg)
             if isinstance(opciones, list) and opciones:
                 op = opciones[0] if isinstance(opciones[0], dict) else {}
                 titulo_yt = str(op.get("titulo_yt") or op.get("title_yt") or op.get("titulo") or "").strip()
@@ -2211,6 +2347,38 @@ def _aplicar_portada_youtube(page, ruta_portada, log_fn=None):
 
 
 # ------------------------------------------------------------------ YouTube Shorts
+def _token_tiene_todos_los_scopes(token_path: Path, creds=None, requeridos=None) -> bool:
+    """Verifica que el token guardado y las credenciales contengan todos los scopes requeridos."""
+    req = set(requeridos or SCOPES_YOUTUBE)
+    if not req:
+        return True
+    try:
+        if token_path.exists():
+            raw = json.loads(token_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                scopes_json: set[str] = set()
+                if isinstance(raw.get("scopes"), list):
+                    scopes_json.update(str(s).strip() for s in raw["scopes"] if str(s).strip())
+                elif isinstance(raw.get("scope"), str):
+                    scopes_json.update(s.strip() for s in raw["scope"].split() if s.strip())
+                if scopes_json and not req.issubset(scopes_json):
+                    return False
+    except Exception:
+        return False
+    if creds is not None:
+        try:
+            if hasattr(creds, "has_scopes"):
+                if not creds.has_scopes(list(req)):
+                    return False
+            else:
+                c_scopes = getattr(creds, "scopes", None)
+                if c_scopes is not None and not req.issubset(set(c_scopes)):
+                    return False
+        except Exception:
+            return False
+    return True
+
+
 def _autenticar_youtube():
     from google.oauth2.credentials import Credentials
     from google_auth_oauthlib.flow import InstalledAppFlow
@@ -2219,10 +2387,22 @@ def _autenticar_youtube():
 
     creds = None
     if TOKEN_YOUTUBE.exists():
-        try:
-            creds = Credentials.from_authorized_user_file(str(TOKEN_YOUTUBE), SCOPES_YOUTUBE)
-        except Exception:
+        if not _token_tiene_todos_los_scopes(TOKEN_YOUTUBE, creds=None, requeridos=SCOPES_YOUTUBE):
+            print(
+                "⚠️ [YouTube] token_youtube.json no incluye todos los scopes requeridos "
+                "(falta youtube.force-ssl para comentar). Se solicitará reautenticación OAuth."
+            )
             creds = None
+        else:
+            try:
+                creds = Credentials.from_authorized_user_file(str(TOKEN_YOUTUBE), SCOPES_YOUTUBE)
+                if not _token_tiene_todos_los_scopes(TOKEN_YOUTUBE, creds=creds, requeridos=SCOPES_YOUTUBE):
+                    print(
+                        "⚠️ [YouTube] Credenciales sin scope youtube.force-ssl. Se solicitará reautenticación OAuth."
+                    )
+                    creds = None
+            except Exception:
+                creds = None
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
             try:
@@ -2353,6 +2533,13 @@ def _elegir_texto_comentario_youtube(metadata: dict | None = None, config: dict 
     """Elige una pregunta corta para publicar como primer comentario en YouTube Shorts."""
     import random as _rnd
     meta = metadata if isinstance(metadata, dict) else {}
+    if meta.get("comentar_youtube") is False:
+        return ""
+
+    manual = str(meta.get("comentario_youtube") or meta.get("primer_comentario") or "").strip()
+    if manual:
+        return manual[:200]
+
     candidato = str(meta.get("cta") or meta.get("cta_overlay") or "").strip()
     low = candidato.lower()
     if candidato and not any(bad in low for bad in ("seguime", "twitch.tv", "http://", "https://", "streams en vivo")):
@@ -2372,11 +2559,11 @@ def _elegir_texto_comentario_youtube(metadata: dict | None = None, config: dict 
 
     # Fallback local variado
     fallback = [
-        "¿Adivinás el elo de esta partida?",
+        "¿Acá me regalé o el jungla durmió?",
+        "¿Qué elo le das a esto?",
+        "¿Skill issue o champ roto?",
         "¿La peleabas o te ibas?",
-        "¿Gap de top o pura suerte?",
-        "¿Por qué no flasheó ahí?",
-        "Decime que esto está balanceado",
+        "¿Flasheabas ahí o te la bancabas?",
     ]
     return _rnd.choice(fallback)
 
@@ -2466,7 +2653,7 @@ def subir_youtube(carpeta_clip, metadata=None, cada_horas: int = 0, indice: int 
                 "selfDeclaredMadeForKids": False,
             },
         }
-        tags = [t.lstrip("#") for t in hashtags.split() if t.startswith("#")]
+        tags = [t.lstrip("#") for t in _filtrar_hashtags_pub(hashtags, incluir_shorts=True) if t.startswith("#")]
         if tags:
             body["snippet"]["tags"] = tags[:30]
 
@@ -2533,14 +2720,26 @@ def subir_youtube(carpeta_clip, metadata=None, cada_horas: int = 0, indice: int 
                         pass
 
         # Primer comentario automático para disparar interacción (si está activado en config.json)
-        if video_id and bool(_config_publicador().get("auto_comentar_youtube", True)):
-            texto_com = _elegir_texto_comentario_youtube(metadata=metadata, config=_config_publicador())
+        comentario_publicado = False
+        comentario_texto = ""
+        comentario_pendiente = ""
+        cfg_pub_yt = _config_publicador()
+        if video_id and bool(cfg_pub_yt.get("auto_comentar_youtube", True)):
+            texto_com = _elegir_texto_comentario_youtube(metadata=metadata, config=cfg_pub_yt)
             if texto_com:
-                publicar_comentario_youtube(youtube, video_id, texto_com)
+                if programar:
+                    comentario_pendiente = texto_com
+                    comentario_publicado = False
+                    print(
+                        f"   [YouTube] Short programado: primer comentario guardado como pendiente ('{texto_com}')."
+                    )
+                else:
+                    comentario_publicado = publicar_comentario_youtube(youtube, video_id, texto_com)
+                    comentario_texto = texto_com
 
         estado = "programado" if programar else "publicado"
         programado_str = body["status"].get("publishAt") if programar else None
-        return {
+        res_yt = {
             "estado": estado,
             "video_id": video_id,
             "youtube_id": video_id,
@@ -2548,7 +2747,13 @@ def subir_youtube(carpeta_clip, metadata=None, cada_horas: int = 0, indice: int 
             "fecha": _ahora_iso(),
             "programado_para": programado_str,
             "plataforma": "youtube",
+            "comentario_publicado": comentario_publicado,
         }
+        if comentario_texto:
+            res_yt["comentario_texto"] = comentario_texto
+        if comentario_pendiente:
+            res_yt["comentario_pendiente"] = comentario_pendiente
+        return res_yt
     finally:
         try:
             fd_m = getattr(media, "_fd", None)
@@ -2627,11 +2832,59 @@ def reconciliar_programados(registro: dict, ahora=None) -> int:
     return cambios
 
 
+def publicar_comentarios_pendientes_youtube(registro: dict | None = None, youtube=None) -> int:
+    """Publica comentarios pendientes de Shorts programados que ya pasaron a estado 'publicado'."""
+    guardar_al_final = registro is None
+    reg = _cargar_registro() if registro is None else registro
+    if not isinstance(reg, dict):
+        return 0
+
+    pendientes: list[tuple[dict, str, str]] = []
+    for entrada in (reg.get("clips") or {}).values():
+        if not isinstance(entrada, dict):
+            continue
+        yt = entrada.get("youtube")
+        if not isinstance(yt, dict):
+            continue
+        if yt.get("estado") != "publicado":
+            continue
+        if bool(yt.get("comentario_publicado", False)):
+            continue
+        vid = _id_youtube_entrada(yt)
+        texto_pend = str(yt.get("comentario_pendiente") or "").strip()
+        if vid and texto_pend:
+            pendientes.append((yt, str(vid), texto_pend))
+
+    if not pendientes:
+        return 0
+
+    if youtube is None:
+        youtube = _autenticar_youtube()
+
+    publicados = 0
+    for yt, vid, texto_pend in pendientes:
+        if publicar_comentario_youtube(youtube, vid, texto_pend):
+            yt["comentario_publicado"] = True
+            yt["comentario_texto"] = texto_pend
+            yt.pop("comentario_pendiente", None)
+            publicados += 1
+
+    if guardar_al_final and publicados > 0:
+        _guardar_registro(reg)
+    return publicados
+
+
 def reconciliar_y_guardar() -> int:
-    """Carga publicaciones.json, reconcilia programados vencidos y guarda si hubo cambios."""
+    """Carga publicaciones.json, reconcilia programados vencidos, dispara comentarios pendientes y guarda si hubo cambios."""
     reg = _cargar_registro()
     n = reconciliar_programados(reg)
-    if n:
+    n_com = 0
+    try:
+        if TOKEN_YOUTUBE.exists():
+            n_com = publicar_comentarios_pendientes_youtube(registro=reg)
+    except Exception as e_com_pend:
+        print(f"⚠️ [YouTube] Aviso publicando comentarios pendientes: {e_com_pend}")
+    if n or n_com:
         _guardar_registro(reg)
     return n
 
@@ -4510,9 +4763,16 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                                     registro["clips"][clave]["youtube"] = res
                                     _incrementar_youtube(registro)
                                     try:
-                                        registrar_metricas_publicado(tipo="publicado", plataforma="youtube",
-                                                                      clip_archivo=str(clip), hora_publicacion=_ahora_iso(),
-                                                                      titulo_yt=meta.get("youtube_titulo", ""))
+                                        registrar_metricas_publicado(
+                                            tipo="publicado",
+                                            plataforma="youtube",
+                                            clip_archivo=str(clip),
+                                            hora_publicacion=_ahora_iso(),
+                                            titulo_yt=meta.get("youtube_titulo", ""),
+                                            gancho_overlay=meta.get("gancho", ""),
+                                            cta_overlay=meta.get("cta", ""),
+                                            campeon=meta.get("campeon", ""),
+                                        )
                                     except Exception:
                                         pass
                                     # Persistir último slot por plataforma
@@ -4565,6 +4825,8 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                                 omitir_tt = True
                         if omitir_tt:
                             pass
+                        elif not forzar and not tiktok_disponible(registro):
+                            print(f"   TikTok: cuota diaria alcanzada ({_max_publicaciones_tiktok_dia()}). Queda pendiente para mañana.")
                         else:
                             tt_programar, tt_slot = _extraer_item_plan(tt_plan, tt_slot_idx)
                             if dry_run:
@@ -4607,17 +4869,26 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                                     else:
                                         tt_slot_idx += 1
                                         registro["clips"][clave]["tiktok"] = res
+                                        _incrementar_tiktok(registro)
                                         if tt_programar and tt_slot is not None and isinstance(res, dict) and res.get("estado") == "programado":
                                             _guardar_ultimo_slot(registro, "tiktok", tt_slot.astimezone() if getattr(tt_slot, "tzinfo", None) is not None else tt_slot)
                                         elif not (tt_programar and tt_slot is not None):
                                             _guardar_ultimo_slot(registro, "tiktok", datetime.now().astimezone())
                                         _guardar_registro(registro)
-                                    try:
-                                        registrar_metricas_publicado(tipo="publicado", plataforma="tiktok",
-                                                                      clip_archivo=str(clip), hora_publicacion=_ahora_iso(),
-                                                                      titulo_yt=meta.get("youtube_titulo", ""))
-                                    except Exception:
-                                        pass
+                                        try:
+                                            registrar_metricas_publicado(
+                                                tipo="publicado",
+                                                plataforma="tiktok",
+                                                clip_archivo=str(clip),
+                                                hora_publicacion=_ahora_iso(),
+                                                titulo_yt=meta.get("youtube_titulo", ""),
+                                                gancho_overlay=meta.get("gancho", ""),
+                                                cta_overlay=meta.get("cta", ""),
+                                                campeon=meta.get("campeon", ""),
+                                                caption_tiktok=meta.get("tiktok_texto", ""),
+                                            )
+                                        except Exception:
+                                            pass
                                     print(f"   TikTok: {res['estado'] if isinstance(res, dict) else 'error'}")
                                 except Exception as e:
                                     registro["clips"][clave]["tiktok"] = {

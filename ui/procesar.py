@@ -291,6 +291,107 @@ def ruta_flag_pausa_ui(base_dir: Path) -> Path:
     return Path(base_dir) / "cache" / ".pausa_motor.flag"
 
 
+def formatear_tamano_archivo(num_bytes: int) -> str:
+    """Formatea un tamaño en bytes a GB o MB legibles."""
+    b = max(0, int(num_bytes or 0))
+    if b >= 1024 ** 3:
+        return f"{b / (1024 ** 3):.2f} GB"
+    return f"{b / (1024 ** 2):.2f} MB"
+
+
+def validar_ruta_vod_eliminable(ruta: str | Path, vods_dir: Path) -> Path | None:
+    """Valida que `ruta` resuelva a un archivo existente estrictamente dentro de `vods_dir`.
+
+    Rechaza rutas fuera de VODs/, symlinks que escapen de VODs/, directorios y la carpeta VODs en sí.
+    """
+    if not ruta:
+        return None
+    raw = str(ruta).strip()
+    if not raw or raw.lower().startswith(("http://", "https://")):
+        return None
+    try:
+        vods_root = Path(vods_dir).resolve()
+        target = Path(raw).resolve()
+    except OSError:
+        return None
+    if target == vods_root:
+        return None
+    try:
+        target.relative_to(vods_root)
+    except ValueError:
+        return None
+    if not target.exists() or not target.is_file():
+        return None
+    return target
+
+
+def eliminar_vod_seguro(
+    ruta: str | Path,
+    vods_dir: Path,
+    reintentos: int = 5,
+    espera_s: float = 0.25,
+) -> dict:
+    """Elimina un VOD dentro de `vods_dir` con reintentos (locks de Windows) y limpia subcarpeta VOD_* vacía."""
+    target = validar_ruta_vod_eliminable(ruta, vods_dir)
+    if target is None:
+        return {
+            "ok": False,
+            "ruta": None,
+            "bytes_liberados": 0,
+            "carpeta_eliminada": None,
+            "error": "El archivo seleccionado no es un VOD válido dentro de la carpeta VODs.",
+        }
+    vods_root = Path(vods_dir).resolve()
+    try:
+        tam_bytes = target.stat().st_size
+    except OSError:
+        tam_bytes = 0
+
+    ultimo_err: Exception | None = None
+    intentos = max(1, int(reintentos or 1))
+    for i in range(intentos):
+        try:
+            target.unlink()
+            ultimo_err = None
+            break
+        except (PermissionError, OSError) as ex:
+            ultimo_err = ex
+            if i + 1 < intentos and espera_s > 0:
+                time.sleep(espera_s)
+
+    if ultimo_err is not None or target.exists():
+        return {
+            "ok": False,
+            "ruta": target,
+            "bytes_liberados": 0,
+            "carpeta_eliminada": None,
+            "error": f"No se pudo eliminar '{target.name}': {ultimo_err or 'archivo en uso'}",
+        }
+
+    carpeta_eliminada: Path | None = None
+    padre = target.parent
+    try:
+        if (
+            padre != vods_root
+            and padre.name.upper().startswith("VOD_")
+            and padre.resolve().parent == vods_root
+            and padre.exists()
+            and not any(padre.iterdir())
+        ):
+            padre.rmdir()
+            carpeta_eliminada = padre
+    except OSError:
+        carpeta_eliminada = None
+
+    return {
+        "ok": True,
+        "ruta": target,
+        "bytes_liberados": tam_bytes,
+        "carpeta_eliminada": carpeta_eliminada,
+        "error": "",
+    }
+
+
 def cerrar_stepper_al_finalizar(
     estados: list[str], rc: int | None, cancelado: bool = False
 ) -> list[str]:
@@ -1143,6 +1244,106 @@ def construir_vista_procesar(ctx: dict) -> dict:
         except Exception:
             pass
 
+    def _on_eliminar_vod_click(e=None) -> None:
+        if estado.get("procesando", False):
+            mostrar_toast(
+                "No podés eliminar un VOD mientras el motor está procesando.",
+                tipo="error",
+                page=page,
+            )
+            return
+
+        sel_raw = (vod_dropdown.value or "").strip() or (vod_input.value or "").strip()
+        if not sel_raw:
+            mostrar_toast("Seleccioná un VOD para eliminar.", tipo="aviso", page=page)
+            return
+
+        vods_dir = Path(BASE_DIR) / "VODs"
+        target = validar_ruta_vod_eliminable(sel_raw, vods_dir)
+        if target is None:
+            mostrar_toast(
+                "Solo se pueden eliminar archivos existentes dentro de la carpeta VODs.",
+                tipo="error",
+                page=page,
+            )
+            return
+
+        try:
+            tam_txt = formatear_tamano_archivo(target.stat().st_size)
+        except OSError:
+            tam_txt = "0.00 MB"
+
+        def _confirmar_eliminar(ev=None) -> None:
+            cerrar_dialogo(dlg_elim, page)
+            btn_eliminar_vod.disabled = True
+            try:
+                page.update()
+            except Exception:
+                pass
+
+            def _worker_eliminar() -> None:
+                res = eliminar_vod_seguro(target, vods_dir)
+
+                def _finalizar_ui() -> None:
+                    btn_eliminar_vod.disabled = False
+                    if res.get("ok"):
+                        vod_dropdown.value = None
+                        try:
+                            actual_inp = (vod_input.value or "").strip()
+                            if actual_inp and Path(actual_inp).resolve() == target:
+                                vod_input.value = ""
+                        except Exception:
+                            if (vod_input.value or "").strip() == sel_raw:
+                                vod_input.value = ""
+                        refrescar_vod_dropdown()
+                        liberado = formatear_tamano_archivo(res.get("bytes_liberados", 0))
+                        extra = ""
+                        if res.get("carpeta_eliminada") is not None:
+                            extra = f" y carpeta {res['carpeta_eliminada'].name}"
+                        log_fn(f"[VOD] Eliminado {target.name}{extra} ({liberado} liberados).")
+                        mostrar_toast(
+                            f"VOD eliminado: {liberado} liberados.",
+                            page=page,
+                        )
+                    else:
+                        mostrar_toast(
+                            str(res.get("error") or "No se pudo eliminar el VOD."),
+                            tipo="error",
+                            page=page,
+                        )
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
+
+                dispatch_ui_fn(_finalizar_ui)
+
+            threading.Thread(target=_worker_eliminar, daemon=True).start()
+
+        dlg_elim = ft.AlertDialog(
+            modal=True,
+            title=ft.Text("Eliminar VOD"),
+            content=ft.Text(
+                f"¿Eliminar definitivamente {target.name} ({tam_txt})? Esta acción no se puede deshacer.",
+                size=12.5,
+            ),
+            actions=[
+                ft.TextButton(content="Cancelar", on_click=lambda ev: cerrar_dialogo(dlg_elim, page)),
+                boton("Eliminar", icono=ft.Icons.DELETE_OUTLINE, primario=True, on_click=_confirmar_eliminar),
+            ],
+        )
+        abrir_dialogo(dlg_elim, page)
+
+    btn_eliminar_vod = ft.IconButton(
+        icon=ft.Icons.DELETE_OUTLINE,
+        icon_size=18,
+        icon_color=RED,
+        tooltip="Eliminar VOD seleccionado",
+        width=40,
+        height=40,
+        on_click=_on_eliminar_vod_click,
+    )
+
     btn_procesar = boton(
         "Recortar clips",
         icono=ft.Icons.MOVIE_CREATION,
@@ -1862,7 +2063,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
     tarjeta_vod = tarjeta(
         titulo_seccion("Recortar VOD", ft.Icons.MOVIE_CREATION),
         ft.Row([vod_input, btn_elegir], spacing=8),
-        vod_dropdown,
+        ft.Row([vod_dropdown, btn_eliminar_vod], spacing=8),
         btn_procesar,
     )
 
@@ -1976,6 +2177,8 @@ __all__ = [
     "construir_vista_procesar",
     "detectar_clips_nuevos_corrida",
     "detener_arbol_procesos",
+    "eliminar_vod_seguro",
+    "formatear_tamano_archivo",
     "iterar_lineas_stream_bytes",
     "limpiar_parciales_corrida",
     "mover_clips_a_descartados",
@@ -1986,4 +2189,5 @@ __all__ = [
     "siguiente_estado_stepper",
     "suspender_arbol_procesos",
     "tomar_foto_salida",
+    "validar_ruta_vod_eliminable",
 ]

@@ -48,6 +48,11 @@ import transcripcion
 import detector_jugadas
 import render_graficos
 
+try:
+    import detector_ritmo
+except Exception:  # módulo opcional: sin él no se ajusta el ritmo, el resto sigue igual
+    detector_ritmo = None
+
 for _m in (config_utils, ia_clientes, transcripcion, detector_jugadas, render_graficos):
     globals().update({k: getattr(_m, k) for k in dir(_m) if not k.startswith("__")})
 
@@ -770,6 +775,8 @@ def guardar_metadatos(carpeta_clip: Path, titulo: str, razon: str, corte: dict |
             'momentos_rel': momentos_rel,
             'hashtags': HASHTAGS,
         }
+        if isinstance(corte.get('sugerencia_ritmo'), dict):
+            payload['sugerencia_ritmo'] = corte['sugerencia_ritmo']
         if gancho_ov:
             payload['gancho'] = gancho_ov
             payload['gancho_overlay'] = gancho_ov
@@ -1553,6 +1560,8 @@ def procesar_vod(entry: dict) -> list:
     print("@@PROGRESS etapa=cortes estado=fin", flush=True)
     os.makedirs(CLIPS_DIR, exist_ok=True)
     generados = []
+    _bloques_ritmo = None
+    _bloques_ritmo_listos = False
     total = len(plan_partidas)
     print("@@PROGRESS etapa=render estado=inicio", flush=True)
     for paso_actual, (corte, subcarpeta_partida, idx_en_partida) in enumerate(plan_partidas, start=1):
@@ -1615,6 +1624,29 @@ def procesar_vod(entry: dict) -> list:
                 corte_final['inicio'] = max(0.0, corte_final['fin'] - tope_corte)
         except (TypeError, ValueError):
             pass
+        # Bloque 3: arranque muerto / cola muerta. Con margen manual solo se guarda la sugerencia
+        # en metadata.json (sin tocar bordes). Va antes del render, así subtítulos, momentos_rel,
+        # radar y el único pase de inyectar_overlays_clip ya usan el rango definitivo.
+        if detector_ritmo is not None and not usar_corte_completo:
+            try:
+                if not _bloques_ritmo_listos:
+                    _bloques_ritmo_listos = True
+                    if srt_path is not None and Path(srt_path).exists():
+                        _bloques_ritmo = _parsear_srt(Path(srt_path).read_text(encoding='utf-8-sig'))
+                detector_ritmo.aplicar_ritmo_a_corte(
+                    corte_final,
+                    bloques=_bloques_ritmo,
+                    aplicar=not modo_margen_manual_activo(_cfg_tope),
+                    duracion_vod=duracion_total,
+                )
+                _sug_r = corte_final.get('sugerencia_ritmo') or {}
+                if _sug_r.get('aplicado'):
+                    print(f"🎚️ Ritmo ajustado: {corte_final['inicio']:.1f}s - {corte_final['fin']:.1f}s "
+                          f"({_sug_r.get('motivo_inicio') if _sug_r.get('ajustar_inicio') else ''}"
+                          f"{' | ' if _sug_r.get('ajustar_inicio') and _sug_r.get('ajustar_fin') else ''}"
+                          f"{_sug_r.get('motivo_fin') if _sug_r.get('ajustar_fin') else ''})")
+            except Exception as e_rit:
+                print(f"⚠️ Aviso evaluando ritmo del clip: {e_rit}")
         t_ren0 = time.perf_counter()
         try:
             try:
@@ -1625,10 +1657,6 @@ def procesar_vod(entry: dict) -> list:
             except TypeError:
                 output_path = generar_clip_ffmpeg(video_path, corte_final, idx_en_partida, video_path.stem)
             generados.append(output_path)
-            try:
-                registrar_metricas_clip({"tipo": "generado"}, metricas_path=METRICAS_CLIPS_PATH)
-            except Exception:
-                pass
             info_sub = 'sin .srt'
             if srt_path is not None and srt_path.exists():
                 if not '_bloques_srt_cache' in locals():
@@ -1702,6 +1730,61 @@ def procesar_vod(entry: dict) -> list:
                 print(f"⚠️ Aviso aplicando overlay PNG en '{titulo_clip}': {e_ov}")
 
             ruta_metadata = guardar_metadatos(output_path.parent, titulo_clip, razon_clip, corte=corte_final)
+            try:
+                _ev_obj_m = corte_final.get('evento') if isinstance(corte_final.get('evento'), dict) else {}
+                _evento_texto_m = str(
+                    corte_final.get('tipo_evento')
+                    or _ev_obj_m.get('resumen')
+                    or _ev_obj_m.get('etiqueta')
+                    or titulo_clip
+                    or ''
+                ).strip()
+                _campeon_m = str(corte_final.get('champion') or corte_final.get('campeon') or '').strip()
+                _cat_ev_m = str(corte_final.get('categoria_evento') or '').strip()
+                _ti_mod_m = globals().get('titulos_ia')
+                if not _cat_ev_m and _ti_mod_m is not None and hasattr(_ti_mod_m, 'categoria_evento'):
+                    try:
+                        _cat_ev_m = str(_ti_mod_m.categoria_evento(_evento_texto_m or titulo_clip) or '').strip()
+                    except Exception:
+                        _cat_ev_m = ''
+                _dur_s_m = round(max(0.0, float(corte_final.get('fin', 0.0)) - float(corte_final.get('inicio', 0.0))), 2)
+                _pre_roll_m = float(
+                    corte_final.get('pre_roll')
+                    if corte_final.get('pre_roll') is not None
+                    else (_cfg_tope.get('pre_roll', 1.5) if isinstance(_cfg_tope, dict) else 1.5)
+                )
+                _post_roll_m = float(
+                    corte_final.get('post_roll')
+                    if corte_final.get('post_roll') is not None
+                    else (_cfg_tope.get('post_roll', 1.0) if isinstance(_cfg_tope, dict) else 1.0)
+                )
+                _score_vis_raw = corte_final.get('score_vision')
+                _score_vis_m = float(_score_vis_raw) if _score_vis_raw is not None else None
+                _titulo_yt_m = str(corte_final.get('titulo_yt') or titulo_clip or '').strip()
+                _meta_json_m = output_path.parent / 'metadata.json'
+                if _meta_json_m.exists():
+                    try:
+                        _mj_d = json.loads(_meta_json_m.read_text(encoding='utf-8'))
+                        if isinstance(_mj_d, dict) and _mj_d.get('titulo_yt'):
+                            _titulo_yt_m = str(_mj_d['titulo_yt']).strip()
+                    except Exception:
+                        pass
+                registrar_metricas_generado(
+                    metricas_path=METRICAS_CLIPS_PATH,
+                    clip_archivo=str(output_path),
+                    campeon=_campeon_m,
+                    categoria_evento=_cat_ev_m,
+                    evento_texto=_evento_texto_m,
+                    duracion_s=_dur_s_m,
+                    pre_roll=_pre_roll_m,
+                    post_roll=_post_roll_m,
+                    score_vision=_score_vis_m,
+                    gancho_overlay=str(corte_final.get('gancho_overlay') or '').strip(),
+                    cta_overlay=str(corte_final.get('cta_overlay') or '').strip(),
+                    titulo_yt=_titulo_yt_m,
+                )
+            except Exception:
+                pass
             print(f"✅ Clip generado: {output_path.name} ({formato_tiempo(corte_final['inicio'])} - {formato_tiempo(corte_final['fin'])}) | Subtítulos: {info_sub} | {ruta_metadata.name}")
         except Exception as e:
             print(f"❌ Falló el clip #{paso_actual} ('{corte.get('titulo')}'): {e}")
