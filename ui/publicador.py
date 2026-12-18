@@ -38,6 +38,90 @@ from ui.tema import (
     titulo_seccion,
 )
 
+_ESTADOS_COMPLETADOS_UI = ("publicado", "programado", "published", "scheduled")
+
+
+def normalizar_plataformas_objetivo_ui(plataformas_objetivo=None) -> set[str]:
+    """Devuelve el conjunto de plataformas objetivo activas ('youtube', 'tiktok' o ambas)."""
+    if isinstance(plataformas_objetivo, (list, tuple, set)):
+        req = set()
+        for it in plataformas_objetivo:
+            s = str(it or "").lower().strip()
+            if "youtube" in s or s == "yt":
+                req.add("youtube")
+            if "tiktok" in s or s == "tt":
+                req.add("tiktok")
+        return req or {"youtube", "tiktok"}
+    txt = str(plataformas_objetivo or "").lower().strip()
+    if "youtube" in txt and "tiktok" not in txt:
+        return {"youtube"}
+    if "tiktok" in txt and "youtube" not in txt:
+        return {"tiktok"}
+    if txt in ("yt", "solo_youtube", "solo-youtube"):
+        return {"youtube"}
+    if txt in ("tt", "solo_tiktok", "solo-tiktok"):
+        return {"tiktok"}
+    return {"youtube", "tiktok"}
+
+
+def clip_completado_en_plataformas(clave: str, clips_reg: dict, plataformas_objetivo=None) -> bool:
+    """True únicamente cuando TODAS las plataformas objetivo están publicadas o programadas."""
+    entrada = clips_reg.get(clave, {}) if isinstance(clips_reg, dict) else {}
+    if not isinstance(entrada, dict):
+        return False
+    req = normalizar_plataformas_objetivo_ui(plataformas_objetivo)
+    for plat in req:
+        info = entrada.get(plat)
+        est = str(info.get("estado") or "").lower().strip() if isinstance(info, dict) else ""
+        if est not in _ESTADOS_COMPLETADOS_UI:
+            return False
+    return True
+
+
+def calcular_estado_badge_cola(clave: str, clips_reg: dict, plataformas_objetivo=None) -> tuple[str, str]:
+    """Calcula (texto_badge, color) para un clip de la cola según el registro y las plataformas activas."""
+    entrada = clips_reg.get(clave, {}) if isinstance(clips_reg, dict) else {}
+    if not isinstance(entrada, dict):
+        entrada = {}
+    req = normalizar_plataformas_objetivo_ui(plataformas_objetivo)
+    yt = entrada.get("youtube") if isinstance(entrada.get("youtube"), dict) else None
+    tt = entrada.get("tiktok") if isinstance(entrada.get("tiktok"), dict) else None
+    est_yt = str(yt.get("estado") or "").lower().strip() if yt else ""
+    est_tt = str(tt.get("estado") or "").lower().strip() if tt else ""
+    estados_map = {"youtube": est_yt, "tiktok": est_tt}
+    estados_req = [estados_map[p] for p in ("youtube", "tiktok") if p in req and estados_map[p]]
+
+    if any(s == "error" for s in estados_req):
+        return "Error", RED
+    if any(s == "en_progreso" for s in estados_req):
+        return "En progreso", GOLD
+
+    if clip_completado_en_plataformas(clave, clips_reg, req):
+        for plat_key, plat_lbl, info in (("youtube", "YT", yt), ("tiktok", "TT", tt)):
+            if plat_key not in req or not isinstance(info, dict):
+                continue
+            if str(info.get("estado") or "").lower().strip() in ("programado", "scheduled"):
+                prog_date = info.get("programado_para")
+                if prog_date:
+                    try:
+                        from datetime import datetime as _dt
+                        dt = _dt.fromisoformat(str(prog_date).replace("Z", "+00:00"))
+                        local = dt.astimezone()
+                        return f"Programado {plat_lbl} ({local.strftime('%d/%m %H:%M')})", CYAN
+                    except Exception:
+                        pass
+                return f"Programado {plat_lbl}", CYAN
+        return "Publicado", GREEN
+
+    yt_done = est_yt in _ESTADOS_COMPLETADOS_UI
+    tt_done = est_tt in _ESTADOS_COMPLETADOS_UI
+    if tt_done and "youtube" in req and not yt_done:
+        return "Parcial (falta YT)", AMBER
+    if yt_done and "tiktok" in req and not tt_done:
+        return "Parcial (falta TT)", AMBER
+
+    return "Pendiente", MUTED
+
 
 def construir_vista_publicador(ctx: dict) -> dict:
     """Construye la vista Publicador y devuelve sus controles/callbacks compartidos."""
@@ -604,34 +688,13 @@ def construir_vista_publicador(ctx: dict) -> dict:
         height=38,
     )
 
-    def _estado_badge(clave: str, clips_reg: dict):
-        entrada = clips_reg.get(clave, {}) if isinstance(clips_reg, dict) else {}
-        yt = entrada.get("youtube") if isinstance(entrada, dict) else None
-        tt = entrada.get("tiktok") if isinstance(entrada, dict) else None
-        estados = []
-        for e in (yt, tt):
-            if isinstance(e, dict):
-                estados.append(e.get("estado"))
-        if any(s == "error" for s in estados):
-            return "Error", RED
-        if any(s == "en_progreso" for s in estados):
-            return "En progreso", GOLD
-        prog_date = None
-        for e in (yt, tt):
-            if isinstance(e, dict) and e.get("estado") == "programado":
-                prog_date = e.get("programado_para")
-                break
-        if prog_date:
-            try:
-                from datetime import datetime as _dt
-                dt = _dt.fromisoformat(str(prog_date).replace("Z", "+00:00"))
-                local = dt.astimezone()
-                return f"Programado YT ({local.strftime('%d/%m %H:%M')})", CYAN
-            except Exception:
-                return "Programado YT", CYAN
-        if any(s == "publicado" for s in estados):
-            return "Publicado", GREEN
-        return "Pendiente", MUTED
+    def _plataformas_objetivo_ui() -> set[str]:
+        val = getattr(pub_plataformas, "value", None) or config.get("plataformas_publicacion") or "ambas"
+        return normalizar_plataformas_objetivo_ui(val)
+
+    def _estado_badge(clave: str, clips_reg: dict, plataformas_objetivo=None):
+        eff = _plataformas_objetivo_ui() if plataformas_objetivo is None else plataformas_objetivo
+        return calcular_estado_badge_cola(clave, clips_reg, eff)
 
     def _error_de_clip(clave: str) -> str:
         """Mensaje exacto del error registrado en publicaciones.json para la clave."""
@@ -666,6 +729,10 @@ def construir_vista_publicador(ctx: dict) -> dict:
             motivo = _error_de_clip(clave)
             if motivo:
                 cont.tooltip = motivo
+        elif texto == "Parcial (falta YT)":
+            cont.tooltip = "Ya subido/programado en TikTok. Pendiente de subir a YouTube."
+        elif texto == "Parcial (falta TT)":
+            cont.tooltip = "Ya subido/programado en YouTube. Pendiente de subir a TikTok."
         return cont
 
     def _guardar_registro_gui(reg: dict) -> None:
@@ -827,12 +894,13 @@ def construir_vista_publicador(ctx: dict) -> dict:
             )
             page.update()
             return
+        plat_obj = _plataformas_objetivo_ui()
         for clip in encontrados:
             clave = (publicador._clave_clip(clip) if publicador is not None
                      else (clip.stem if clip.is_file() else clip.name))
-            badge_texto, badge_color = _estado_badge(clave, clips_reg)
-            if badge_texto.startswith("Programado") or badge_texto == "Publicado":
-                continue  # ya subido/programado: se ve en sus secciones propias
+            badge_texto, badge_color = _estado_badge(clave, clips_reg, plat_obj)
+            if clip_completado_en_plataformas(clave, clips_reg, plat_obj):
+                continue  # ya subido/programado en todas las redes objetivo: se ve en sus secciones propias
             item = ft.Container(
                 bgcolor=SURFACE_ALT,
                 border=ft.Border.all(1, BORDER),
@@ -1591,6 +1659,11 @@ def construir_vista_publicador(ctx: dict) -> dict:
                         campeon=champ_op,
                         hashtags=tags,
                     )
+                    if publicador is not None and hasattr(publicador, "asegurar_hashtags_usuario"):
+                        op["descripcion_yt"] = publicador.asegurar_hashtags_usuario(
+                            op["descripcion_yt"], tags, champ_op, incluir_shorts=True)
+                        op["caption_tiktok"] = publicador.asegurar_hashtags_usuario(
+                            op["caption_tiktok"], tags, champ_op, incluir_shorts=False)[:2200]
             pub_opciones_actuales.clear()
             pub_opciones_actuales.extend(opciones)
             # mostrar chips
@@ -1748,6 +1821,12 @@ def construir_vista_publicador(ctx: dict) -> dict:
                     bloques_tt.append(cta)
                 bloques_tt.append(" ".join(tags_tt))
                 pub_caption.value = "\n".join(b for b in bloques_tt if b).strip()[:2200]
+            # Nunca perder los hashtags_base escritos por el usuario (sin tope), filtrando basura tipo #67
+            if publicador is not None and hasattr(publicador, "asegurar_hashtags_usuario"):
+                pub_descripcion.value = publicador.asegurar_hashtags_usuario(
+                    pub_descripcion.value, tags_extra, campeon, incluir_shorts=True)
+                pub_caption.value = publicador.asegurar_hashtags_usuario(
+                    pub_caption.value, tags_extra, campeon, incluir_shorts=False)[:2200]
             # Guardar
             guardar_texto_cola(silencioso=True)
             log("CTA, título y hashtags actualizados.")
@@ -2005,6 +2084,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
         pub_estado.value = "Configuración guardada"
         log("Configuración de publicador guardada")
         try:
+            cargar_cola()
             refrescar_estado_plataformas()
         except Exception:
             pass
@@ -2790,7 +2870,15 @@ def construir_vista_publicador(ctx: dict) -> dict:
         "cargar_registro_gui": _cargar_registro_gui,
         "abrir_url": _abrir_url,
         "estado_pub": estado_pub,
+        "estado_badge": _estado_badge,
+        "lista_cola": lista_cola,
+        "pub_plataformas": pub_plataformas,
     }
 
 
-__all__ = ["construir_vista_publicador"]
+__all__ = [
+    "construir_vista_publicador",
+    "normalizar_plataformas_objetivo_ui",
+    "clip_completado_en_plataformas",
+    "calcular_estado_badge_cola",
+]

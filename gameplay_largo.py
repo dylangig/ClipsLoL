@@ -1,0 +1,671 @@
+"""
+gameplay_largo.py — Fases 1 y 2 de Videos Largos (detección, plan de cortes y render FFmpeg).
+
+Detecta las partidas registradas por lol_logger.py dentro de un VOD, calcula y
+persiste el plan de cortes conservando acción (eventos clave) y voz (SRT), y
+renderiza la partida recortada mediante FFmpeg con -filter_complex_script.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Any
+
+PRE_EVENTO_DEFAULT_S = 6.0
+POST_EVENTO_DEFAULT_S = 4.0
+MARGEN_VOZ_DEFAULT_S = 0.5
+MIN_CORTE_DEFAULT_S = 10.0
+MIN_HUECO_FUSION_DEFAULT_S = 4.0
+
+_EVENTOS_SISTEMA_IGNORADOS = frozenset({"minionsspawning"})
+_EPS = 1e-6
+
+
+def _nombre_base(nombre: Any) -> str:
+    """Normaliza 'Nombre#TAG' -> 'nombre' en minúsculas."""
+    return str(nombre or "").split("#")[0].strip().lower()
+
+
+def _limpiar_nombre_campeon(raw: Any) -> str:
+    txt = str(raw or "").strip()
+    prefijo = "game_character_displayname_"
+    if txt.lower().startswith(prefijo):
+        txt = txt[len(prefijo):]
+    return txt
+
+
+def _normalizar_resultado(valor: Any) -> str:
+    low = str(valor or "").strip().lower()
+    if low in ("win", "victory", "victoria"):
+        return "Win"
+    if low in ("lose", "loss", "defeat", "derrota"):
+        return "Lose"
+    return "Desconocido"
+
+
+def _fusionar_intervalos(intervalos: list[tuple[float, float]], brecha_max_s: float = 0.0) -> list[tuple[float, float]]:
+    """Ordena y fusiona intervalos que se solapan o cuya separación es menor estricta a brecha_max_s (o <= 0 si se tocan)."""
+    limpios = [(float(a), float(b)) for a, b in intervalos if float(b) - float(a) > _EPS]
+    if not limpios:
+        return []
+    limpios.sort(key=lambda x: (x[0], x[1]))
+    salida: list[tuple[float, float]] = [limpios[0]]
+    for ini, fin in limpios[1:]:
+        prev_ini, prev_fin = salida[-1]
+        gap = ini - prev_fin
+        if gap <= _EPS or (brecha_max_s > 0.0 and gap < brecha_max_s - _EPS):
+            salida[-1] = (prev_ini, max(prev_fin, fin))
+        else:
+            salida.append((ini, fin))
+    return salida
+
+
+def _restar_intervalos(
+    base: list[tuple[float, float]],
+    sustraer: list[tuple[float, float]],
+) -> list[tuple[float, float]]:
+    """Calcula base \\ sustraer sobre intervalos cerrados."""
+    if not base:
+        return []
+    protegidos = _fusionar_intervalos(sustraer, brecha_max_s=0.0)
+    if not protegidos:
+        return _fusionar_intervalos(base, brecha_max_s=0.0)
+
+    resultado: list[tuple[float, float]] = []
+    for b_ini, b_fin in _fusionar_intervalos(base, brecha_max_s=0.0):
+        cursor = b_ini
+        for p_ini, p_fin in protegidos:
+            if p_fin <= cursor + _EPS:
+                continue
+            if p_ini >= b_fin - _EPS:
+                break
+            if p_ini > cursor + _EPS:
+                resultado.append((cursor, min(b_fin, p_ini)))
+            cursor = max(cursor, p_fin)
+            if cursor >= b_fin - _EPS:
+                break
+        if b_fin - cursor > _EPS:
+            resultado.append((cursor, b_fin))
+    return resultado
+
+
+def _parsear_partida_jsonl(ruta_archivo: str) -> dict[str, Any] | None:
+    """Lee un archivo partida_*.jsonl tolerando líneas vacías o truncadas."""
+    p = Path(ruta_archivo)
+    if not p.is_file():
+        return None
+    try:
+        contenido = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+
+    tiene_meta = False
+    inicio_epoch: float | None = None
+    fin_epoch_explicito: float | None = None
+    jugador_raw = ""
+    jugadores: list[dict[str, Any]] = []
+    eventos: list[dict[str, Any]] = []
+    vistos_ids: set[Any] = set()
+    resultado_raw = ""
+
+    for linea in contenido.splitlines():
+        ls = linea.strip()
+        if not ls:
+            continue
+        try:
+            obj = json.loads(ls)
+        except (ValueError, json.JSONDecodeError):
+            continue
+        if not isinstance(obj, dict):
+            continue
+
+        tipo = obj.get("tipo")
+        if tipo == "meta":
+            tiene_meta = True
+            if obj.get("inicio_epoch") is not None:
+                try:
+                    inicio_epoch = float(obj["inicio_epoch"])
+                except (TypeError, ValueError):
+                    pass
+            if obj.get("jugador"):
+                jugador_raw = str(obj["jugador"]).strip()
+            if isinstance(obj.get("jugadores"), list) and obj["jugadores"]:
+                jugadores = obj["jugadores"]
+        elif tipo == "evento":
+            ev = obj.get("ev")
+            if not isinstance(ev, dict):
+                continue
+            eid = ev.get("EventID")
+            if eid is not None:
+                if eid in vistos_ids:
+                    continue
+                vistos_ids.add(eid)
+            eventos.append(obj)
+            if ev.get("EventName") == "GameEnd" and ev.get("Result") and not resultado_raw:
+                resultado_raw = str(ev["Result"])
+        elif tipo == "fin":
+            if obj.get("resultado"):
+                resultado_raw = str(obj["resultado"])
+            for k_fin in ("fin_epoch", "epoch"):
+                if obj.get(k_fin) is not None:
+                    try:
+                        fin_epoch_explicito = float(obj[k_fin])
+                        break
+                    except (TypeError, ValueError):
+                        pass
+
+    if not tiene_meta and not eventos:
+        return None
+
+    # Inferir inicio_epoch si faltaba en meta
+    if inicio_epoch is None:
+        for item in eventos:
+            try:
+                ep = float(item["epoch"])
+                gt = float(item.get("game_time") if item.get("game_time") is not None else item["ev"].get("EventTime", 0.0))
+                inicio_epoch = ep - max(0.0, gt)
+                break
+            except (KeyError, TypeError, ValueError):
+                continue
+    if inicio_epoch is None:
+        return None
+
+    # Calcular fin_epoch a partir de eventos o cierre explícito
+    max_epoch = inicio_epoch
+    for item in eventos:
+        ep_val: float | None = None
+        if item.get("epoch") is not None:
+            try:
+                ep_val = float(item["epoch"])
+            except (TypeError, ValueError):
+                ep_val = None
+        if ep_val is None:
+            gt_raw = item.get("game_time")
+            if gt_raw is None and isinstance(item.get("ev"), dict):
+                gt_raw = item["ev"].get("EventTime")
+            if gt_raw is not None:
+                try:
+                    ep_val = inicio_epoch + max(0.0, float(gt_raw))
+                except (TypeError, ValueError):
+                    ep_val = None
+        if ep_val is not None and ep_val > max_epoch:
+            max_epoch = ep_val
+
+    if fin_epoch_explicito is not None and fin_epoch_explicito > max_epoch:
+        max_epoch = fin_epoch_explicito
+
+    # Resolver campeón propio, equipo y rivales
+    yo_base = _nombre_base(jugador_raw)
+    yo_aliases: set[str] = {yo_base} if yo_base else set()
+    campeon_yo = ""
+    equipo_yo = ""
+
+    for j in jugadores:
+        if not isinstance(j, dict):
+            continue
+        nombres_j = {_nombre_base(n) for n in (j.get("nombres") or [])}
+        for extra_k in ("riotId", "riotIdGameName", "summonerName"):
+            if j.get(extra_k):
+                nombres_j.add(_nombre_base(j.get(extra_k)))
+        nombres_j.discard("")
+        if yo_base and yo_base in nombres_j:
+            campeon_yo = _limpiar_nombre_campeon(j.get("campeon") or j.get("championName") or j.get("rawChampionName"))
+            equipo_yo = str(j.get("equipo") or j.get("team") or "").strip()
+            yo_aliases |= nombres_j
+            break
+
+    rivales: list[str] = []
+    if equipo_yo:
+        for j in jugadores:
+            if not isinstance(j, dict):
+                continue
+            eq = str(j.get("equipo") or j.get("team") or "").strip()
+            if eq and eq != equipo_yo:
+                champ_r = _limpiar_nombre_campeon(j.get("campeon") or j.get("championName") or j.get("rawChampionName"))
+                if champ_r:
+                    rivales.append(champ_r)
+
+    # Reconstruir KDA desde eventos ChampionKill
+    kills = 0
+    deaths = 0
+    assists = 0
+    if yo_aliases:
+        for item in eventos:
+            ev = item.get("ev")
+            if not isinstance(ev, dict) or ev.get("EventName") != "ChampionKill":
+                continue
+            killer = _nombre_base(ev.get("KillerName"))
+            victim = _nombre_base(ev.get("VictimName"))
+            assisters = {_nombre_base(a) for a in (ev.get("Assisters") or [])} - {""}
+            if killer in yo_aliases:
+                kills += 1
+            if victim in yo_aliases:
+                deaths += 1
+            elif assisters & yo_aliases and killer not in yo_aliases:
+                assists += 1
+
+    return {
+        "archivo": str(ruta_archivo),
+        "inicio_epoch": inicio_epoch,
+        "fin_epoch": max_epoch,
+        "campeon": campeon_yo,
+        "rivales": rivales,
+        "resultado": _normalizar_resultado(resultado_raw),
+        "kda": {"kills": kills, "deaths": deaths, "assists": assists},
+    }
+
+
+def detectar_partidas_vod(
+    vod_inicio_epoch: float,
+    vod_duracion_s: float,
+    archivos_jsonl: list[str],
+) -> list[dict]:
+    """Detecta y ordena cronológicamente las partidas de ``archivos_jsonl`` que caen dentro del VOD."""
+    dur = float(vod_duracion_s)
+    if dur <= 0.0 or not archivos_jsonl:
+        return []
+    vod_ini = float(vod_inicio_epoch)
+    vod_fin = vod_ini + dur
+
+    candidatas: list[dict[str, Any]] = []
+    for ruta in archivos_jsonl:
+        parsed = _parsear_partida_jsonl(ruta)
+        if parsed is None:
+            continue
+        p_ini = parsed["inicio_epoch"]
+        p_fin = parsed["fin_epoch"]
+        if p_fin > p_ini:
+            solapa = p_fin > vod_ini and p_ini < vod_fin
+        else:
+            solapa = vod_ini <= p_ini <= vod_fin
+        if not solapa:
+            continue
+
+        ini_vod_s = max(0.0, min(dur, p_ini - vod_ini))
+        fin_vod_s = max(ini_vod_s, min(dur, p_fin - vod_ini))
+        candidatas.append(
+            {
+                "_orden_epoch": p_ini,
+                "archivo": parsed["archivo"],
+                "campeon": parsed["campeon"],
+                "rivales": parsed["rivales"],
+                "resultado": parsed["resultado"],
+                "kda": parsed["kda"],
+                "inicio_vod_s": round(ini_vod_s, 3),
+                "fin_vod_s": round(fin_vod_s, 3),
+            }
+        )
+
+    candidatas.sort(key=lambda d: (d["_orden_epoch"], d["archivo"]))
+    salida: list[dict] = []
+    for idx, item in enumerate(candidatas, start=1):
+        item.pop("_orden_epoch", None)
+        salida.append({"indice": idx, **item})
+    return salida
+
+
+def _extraer_rango_evento_vod(ev: dict, pre_s: float, post_s: float) -> tuple[float, float] | None:
+    """Convierte un evento en su ventana [t - pre_s, t + post_s]."""
+    if not isinstance(ev, dict):
+        return None
+    nombre_ev = str(
+        ev.get("EventName")
+        or (ev.get("ev", {}).get("EventName") if isinstance(ev.get("ev"), dict) else "")
+        or ev.get("tipo")
+        or ev.get("evento")
+        or ""
+    ).strip()
+    if nombre_ev.lower() in _EVENTOS_SISTEMA_IGNORADOS:
+        return None
+
+    for k_t in ("vod_s", "vod_sec", "t_vod", "tiempo_vod_s", "segundo", "t", "timestamp"):
+        if ev.get(k_t) is not None:
+            try:
+                t = float(ev[k_t])
+                return (t - pre_s, t + post_s)
+            except (TypeError, ValueError):
+                return None
+
+    if ev.get("inicio") is not None or ev.get("inicio_s") is not None:
+        raw_ini = ev.get("inicio") if ev.get("inicio") is not None else ev.get("inicio_s")
+        raw_fin = ev.get("fin") if ev.get("fin") is not None else ev.get("fin_s", raw_ini)
+        try:
+            t_ini = float(raw_ini)
+            t_fin = float(raw_fin)
+            return (t_ini - pre_s, max(t_ini, t_fin) + post_s)
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _extraer_rango_voz_srt(seg: dict, margen_s: float) -> tuple[float, float] | None:
+    """Convierte un segmento SRT con voz en su ventana [ini - margen_s, fin + margen_s]."""
+    if not isinstance(seg, dict):
+        return None
+    if "texto" in seg or "text" in seg:
+        texto = str(seg.get("texto") if "texto" in seg else seg.get("text") or "").strip()
+        if not texto:
+            return None
+
+    raw_ini = None
+    for k in ("inicio", "inicio_s", "start", "start_s", "desde"):
+        if seg.get(k) is not None:
+            raw_ini = seg[k]
+            break
+    raw_fin = None
+    for k in ("fin", "fin_s", "end", "end_s", "hasta"):
+        if seg.get(k) is not None:
+            raw_fin = seg[k]
+            break
+    if raw_ini is None or raw_fin is None:
+        return None
+    try:
+        ini = float(raw_ini)
+        fin = float(raw_fin)
+    except (TypeError, ValueError):
+        return None
+    if fin < ini:
+        ini, fin = fin, ini
+    return (ini - margen_s, fin + margen_s)
+
+
+def _acotar_intervalos(
+    intervalos: list[tuple[float, float]],
+    lim_ini: float,
+    lim_fin: float,
+) -> list[tuple[float, float]]:
+    out: list[tuple[float, float]] = []
+    for a, b in intervalos:
+        ca = max(lim_ini, min(lim_fin, float(a)))
+        cb = max(lim_ini, min(lim_fin, float(b)))
+        if cb - ca > _EPS:
+            out.append((ca, cb))
+    return out
+
+
+def generar_plan_cortes(
+    inicio_vod_s: float,
+    fin_vod_s: float,
+    eventos_vod_s: list[dict],
+    segmentos_srt: list[dict] | None = None,
+    config: dict | None = None,
+    muertes_vod_s: list[tuple[float, float]] | None = None,
+) -> dict:
+    """Calcula tramos a conservar y tramos a cortar dentro de ``[inicio_vod_s, fin_vod_s]``."""
+    ini_base = float(inicio_vod_s)
+    fin_base = float(fin_vod_s)
+    if fin_base <= ini_base + _EPS:
+        return {
+            "duracion_original_s": 0.0,
+            "duracion_estimada_s": 0.0,
+            "tramos_conservar": [],
+            "tramos_cortar": [],
+        }
+
+    cfg = config if isinstance(config, dict) else {}
+    pre_evento_s = float(cfg.get("pre_evento_s", PRE_EVENTO_DEFAULT_S))
+    post_evento_s = float(cfg.get("post_evento_s", POST_EVENTO_DEFAULT_S))
+    margen_voz_s = float(cfg.get("margen_voz_s", MARGEN_VOZ_DEFAULT_S))
+    min_corte_s = float(cfg.get("min_corte_s", MIN_CORTE_DEFAULT_S))
+    min_hueco_fusion_s = float(cfg.get("min_hueco_fusion_s", MIN_HUECO_FUSION_DEFAULT_S))
+
+    muertes_raw = muertes_vod_s if muertes_vod_s is not None else cfg.get("muertes_vod_s")
+    tramos_muerte_in: list[tuple[float, float]] = []
+    if isinstance(muertes_raw, (list, tuple)):
+        for item in muertes_raw:
+            if isinstance(item, (list, tuple)) and len(item) >= 2:
+                try:
+                    tramos_muerte_in.append((float(item[0]), float(item[1])))
+                except (TypeError, ValueError):
+                    continue
+            elif isinstance(item, dict):
+                r_i = item.get("inicio") if item.get("inicio") is not None else item.get("inicio_s")
+                r_f = item.get("fin") if item.get("fin") is not None else item.get("fin_s")
+                if r_i is not None and r_f is not None:
+                    try:
+                        tramos_muerte_in.append((float(r_i), float(r_f)))
+                    except (TypeError, ValueError):
+                        continue
+
+    # 1) Construir ventanas protegidas de eventos (-6s a +4s) y de voz (±0.5s)
+    ventanas_eventos_raw: list[tuple[float, float]] = []
+    for ev in eventos_vod_s or []:
+        rng = _extraer_rango_evento_vod(ev, pre_evento_s, post_evento_s)
+        if rng is not None:
+            ventanas_eventos_raw.append(rng)
+    ventanas_eventos = _fusionar_intervalos(_acotar_intervalos(ventanas_eventos_raw, ini_base, fin_base))
+
+    ventanas_voz_raw: list[tuple[float, float]] = []
+    for seg in segmentos_srt or []:
+        rng_v = _extraer_rango_voz_srt(seg, margen_voz_s)
+        if rng_v is not None:
+            ventanas_voz_raw.append(rng_v)
+    ventanas_voz = _fusionar_intervalos(_acotar_intervalos(ventanas_voz_raw, ini_base, fin_base))
+
+    # Fusionar micro-huecos (< min_hueco_fusion_s) entre ventanas activas (eventos + voz)
+    ventanas_activas = _fusionar_intervalos(
+        ventanas_eventos + ventanas_voz,
+        brecha_max_s=min_hueco_fusion_s,
+    )
+
+    # 2) Huecos sin eventos ni voz mayores a min_corte_s -> candidatos a cortar por inactividad
+    huecos_sin_actividad = _restar_intervalos([(ini_base, fin_base)], ventanas_activas)
+    cortes_inactividad = [
+        (h_ini, h_fin)
+        for h_ini, h_fin in huecos_sin_actividad
+        if (h_fin - h_ini) > min_corte_s + _EPS
+    ]
+
+    # 3) Tramos de muerte -> cortar salvo donde haya voz
+    muertes_acotadas = _fusionar_intervalos(_acotar_intervalos(tramos_muerte_in, ini_base, fin_base))
+    cortes_muerte = _restar_intervalos(muertes_acotadas, ventanas_voz)
+
+    # 4) Unificar cortes etiquetando motivo y descartar micro-cortes (< min_hueco_fusion_s)
+    todos_cortes_union = _fusionar_intervalos(cortes_inactividad + cortes_muerte, brecha_max_s=0.0)
+    cortes_finales: list[tuple[float, float, str]] = []
+    for c_ini, c_fin in todos_cortes_union:
+        if (c_fin - c_ini) < min_hueco_fusion_s - _EPS:
+            continue
+        toca_muerte = any(min(c_fin, m_fin) - max(c_ini, m_ini) > _EPS for m_ini, m_fin in cortes_muerte)
+        fuera_de_muerte = bool(_restar_intervalos([(c_ini, c_fin)], cortes_muerte))
+        if toca_muerte and fuera_de_muerte:
+            motivo = "muerte+inactividad"
+        elif toca_muerte:
+            motivo = "muerte"
+        else:
+            motivo = "inactividad"
+        cortes_finales.append((c_ini, c_fin, motivo))
+
+    # 5) Complemento exacto -> tramos_conservar
+    intervalos_cortar = [(c_ini, c_fin) for c_ini, c_fin, _ in cortes_finales]
+    intervalos_conservar = _restar_intervalos([(ini_base, fin_base)], intervalos_cortar)
+
+    tramos_conservar = [
+        {
+            "inicio": round(t_ini, 3),
+            "fin": round(t_fin, 3),
+            "duracion_s": round(t_fin - t_ini, 3),
+        }
+        for t_ini, t_fin in intervalos_conservar
+        if (t_fin - t_ini) > _EPS
+    ]
+    tramos_cortar = [
+        {
+            "inicio": round(c_ini, 3),
+            "fin": round(c_fin, 3),
+            "duracion_s": round(c_fin - c_ini, 3),
+            "motivo": motivo,
+        }
+        for c_ini, c_fin, motivo in cortes_finales
+        if (c_fin - c_ini) > _EPS
+    ]
+
+    dur_original = round(fin_base - ini_base, 3)
+    dur_estimada = round(sum(t["duracion_s"] for t in tramos_conservar), 3)
+
+    return {
+        "duracion_original_s": dur_original,
+        "duracion_estimada_s": dur_estimada,
+        "tramos_conservar": tramos_conservar,
+        "tramos_cortar": tramos_cortar,
+    }
+
+
+def guardar_plan_cortes(ruta_json: str, partida: dict, plan: dict) -> str:
+    """Guarda en JSON UTF-8 los metadatos de la partida y su plan de cortes."""
+    destino = Path(ruta_json)
+    destino.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "version": 1,
+        "partida": dict(partida) if isinstance(partida, dict) else {},
+        "plan": dict(plan) if isinstance(plan, dict) else {},
+    }
+    destino.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    return str(destino)
+
+
+def cargar_plan_cortes(ruta_json: str) -> dict:
+    """Lee desde disco un plan de cortes en JSON UTF-8."""
+    origen = Path(ruta_json)
+    datos = json.loads(origen.read_text(encoding="utf-8"))
+    if not isinstance(datos, dict):
+        raise ValueError(f"El plan de cortes en '{ruta_json}' no es un objeto JSON válido.")
+    return datos
+
+
+def _fmt_seg_ffmpeg(valor: float) -> str:
+    txt = f"{float(valor):.3f}".rstrip("0").rstrip(".")
+    return "0" if txt in ("", "-0") else txt
+
+
+def _extraer_tramos_activos(tramos_conservar: list[dict | tuple]) -> list[tuple[float, float]]:
+    if not tramos_conservar:
+        return []
+    activos: list[tuple[float, float]] = []
+    for item in tramos_conservar:
+        if isinstance(item, dict):
+            if not item.get("activo", True):
+                continue
+            raw_ini = None
+            for k in ("inicio", "inicio_s", "start", "start_s"):
+                if item.get(k) is not None:
+                    raw_ini = item[k]
+                    break
+            raw_fin = None
+            for k in ("fin", "fin_s", "end", "end_s"):
+                if item.get(k) is not None:
+                    raw_fin = item[k]
+                    break
+            if raw_ini is None or raw_fin is None:
+                raise ValueError(f"Tramo sin inicio/fin válido: {item!r}")
+            ini, fin = float(raw_ini), float(raw_fin)
+        elif isinstance(item, (tuple, list)) and len(item) >= 2:
+            ini, fin = float(item[0]), float(item[1])
+        else:
+            raise ValueError(f"Formato de tramo no soportado: {item!r}")
+
+        if fin - ini > _EPS:
+            activos.append((ini, fin))
+    return activos
+
+
+def generar_filter_complex_cortes(tramos_conservar: list[dict | tuple]) -> str:
+    """Construye el grafo filter_complex (trim/atrim + concat) para los tramos activos."""
+    activos = _extraer_tramos_activos(tramos_conservar)
+    if not activos:
+        raise ValueError("Se requiere al menos 1 tramo activo con duración > 0 para generar filter_complex.")
+
+    lineas: list[str] = []
+    entradas_concat: list[str] = []
+    for idx, (ini, fin) in enumerate(activos):
+        s_ini = _fmt_seg_ffmpeg(ini)
+        s_fin = _fmt_seg_ffmpeg(fin)
+        lineas.append(f"[0:v]trim=start={s_ini}:end={s_fin},setpts=PTS-STARTPTS[v{idx}];")
+        lineas.append(f"[0:a]atrim=start={s_ini}:end={s_fin},asetpts=PTS-STARTPTS[a{idx}];")
+        entradas_concat.append(f"[v{idx}][a{idx}]")
+
+    n = len(activos)
+    lineas.append(f"{''.join(entradas_concat)}concat=n={n}:v=1:a=1[outv][outa]")
+    return "\n".join(lineas)
+
+
+def renderizar_partida_larga(
+    vod_path: str,
+    tramos_conservar: list,
+    salida_mp4: str,
+    ffmpeg_bin: str = "ffmpeg",
+    preset: str = "veryfast",
+    crf: int = 21,
+) -> str:
+    """Renderiza una partida recortada invocando FFmpeg con ``-filter_complex_script``."""
+    grafo = generar_filter_complex_cortes(tramos_conservar)
+    salida_p = Path(salida_mp4)
+    salida_p.parent.mkdir(parents=True, exist_ok=True)
+
+    fd, tmp_script = tempfile.mkstemp(prefix="clipslol_fc_", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(grafo)
+
+        cmd = [
+            str(ffmpeg_bin),
+            "-y",
+            "-i",
+            str(vod_path),
+            "-filter_complex_script",
+            tmp_script,
+            "-map",
+            "[outv]",
+            "-map",
+            "[outa]",
+            "-c:v",
+            "libx264",
+            "-preset",
+            str(preset),
+            "-crf",
+            str(int(crf)),
+            "-c:a",
+            "aac",
+            "-movflags",
+            "+faststart",
+            str(salida_p),
+        ]
+
+        kwargs_run: dict[str, Any] = {
+            "capture_output": True,
+            "text": True,
+            "encoding": "utf-8",
+            "errors": "replace",
+        }
+        if os.name == "nt":
+            kwargs_run["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+        proc = subprocess.run(cmd, **kwargs_run)
+        if proc.returncode != 0:
+            detalle = (proc.stderr or proc.stdout or "").strip()
+            if len(detalle) > 600:
+                detalle = detalle[-600:]
+            raise RuntimeError(
+                f"FFmpeg falló al renderizar partida larga (código {proc.returncode})"
+                + (f": {detalle}" if detalle else ".")
+            )
+        return str(salida_p)
+    finally:
+        try:
+            Path(tmp_script).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+__all__ = [
+    "detectar_partidas_vod",
+    "generar_plan_cortes",
+    "guardar_plan_cortes",
+    "cargar_plan_cortes",
+    "generar_filter_complex_cortes",
+    "renderizar_partida_larga",
+]

@@ -128,6 +128,7 @@ from ui.config import construir_vista_config
 from ui.procesar import construir_vista_procesar
 from ui.galeria import construir_vista_galeria
 from ui.publicador import construir_vista_publicador
+from ui.videos_largos import construir_vista_videos_largos
 
 try:
     _asegurar_streams_gui()
@@ -2537,7 +2538,7 @@ def main(page: ft.Page) -> None:
             "log_fn": log,
             "dispatch_ui_fn": _dispatch_ui,
             "ir_a_fn": lambda idx: ir_a(idx),
-            "idx_config": 5,
+            "idx_config": 6,
             "ControladorDiagramaEncuadre": ControladorDiagramaEncuadre,
             "generar_imagen_ref_lol_base64": _generar_imagen_ref_lol_base64,
             "renderizar_preview_encuadre_base64": _renderizar_preview_encuadre_base64,
@@ -2567,6 +2568,24 @@ def main(page: ft.Page) -> None:
         _dispatch_ui,
     )
 
+    # ---------------------------------------------------------- Vista: Videos Largos
+    _vl_ui = construir_vista_videos_largos(
+        {
+            "page": page,
+            "log_fn": log,
+            "dispatch_ui_fn": _dispatch_ui,
+            "base_dir_fn": _base_dir,
+            "eventos_dir_fn": _eventos_dir,
+            "escanear_vods": escanear_vods,
+            "abrir_en_explorador": abrir_en_explorador,
+            "ubicar_binario_edicion": _ubicar_binario_edicion,
+            "obtener_duracion_video_edicion": _obtener_duracion_video_edicion,
+            "SIN_VENTANA": SIN_VENTANA,
+        }
+    )
+    vista_videos_largos = _vl_ui["vista"]
+    refrescar_vods_largos = _vl_ui["refrescar_vods"]
+
     # ---------------------------------------------------------- Header + Navegación
     logo = ft.Container(
         width=42,
@@ -2579,9 +2598,25 @@ def main(page: ft.Page) -> None:
 
     # Chips de estado (header unificado)
 
-    # Orden de pestañas: Procesar → Galería → Publicador → Biblioteca → Estadísticas → Configuración
-    IDX_PROCESAR, IDX_GALERIA, IDX_PUBLICADOR, IDX_BIBLIOTECA, IDX_ESTADISTICAS, IDX_CONFIG = range(6)
-    vistas = [vista_procesar, vista_galeria, vista_publicador, vista_biblioteca, vista_estadisticas, vista_config]
+    # Orden de pestañas: Procesar → Galería → Publicador → Videos Largos → Biblioteca → Estadísticas → Configuración
+    (
+        IDX_PROCESAR,
+        IDX_GALERIA,
+        IDX_PUBLICADOR,
+        IDX_VIDEOS_LARGOS,
+        IDX_BIBLIOTECA,
+        IDX_ESTADISTICAS,
+        IDX_CONFIG,
+    ) = range(7)
+    vistas = [
+        vista_procesar,
+        vista_galeria,
+        vista_publicador,
+        vista_videos_largos,
+        vista_biblioteca,
+        vista_estadisticas,
+        vista_config,
+    ]
     contenido = ft.Container(content=vista_procesar, expand=True)
     botones_nav: list[ft.Button] = []
 
@@ -2590,6 +2625,11 @@ def main(page: ft.Page) -> None:
         if indice == IDX_PUBLICADOR:
             try:
                 refrescar_estado_plataformas()
+            except Exception:
+                pass
+        elif indice == IDX_VIDEOS_LARGOS:
+            try:
+                refrescar_vods_largos()
             except Exception:
                 pass
         elif indice == IDX_BIBLIOTECA:
@@ -2607,6 +2647,7 @@ def main(page: ft.Page) -> None:
         ("Procesar", ft.Icons.PLAY_CIRCLE_FILL),
         ("Galería", ft.Icons.VIDEO_LIBRARY),
         ("Publicador", ft.Icons.UPLOAD),
+        ("Videos Largos", ft.Icons.MOVIE_FILTER),
         ("Biblioteca", ft.Icons.AUTO_STORIES),
         ("Estadísticas", ft.Icons.BAR_CHART),
         ("Configuración", ft.Icons.SETTINGS),

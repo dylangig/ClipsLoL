@@ -257,6 +257,80 @@ def _primeras_n_hashtags(texto, n=5, incluir_shorts: bool = True) -> list:
     return _filtrar_hashtags_pub(texto, incluir_shorts=incluir_shorts, max_tags=n)
 
 
+_SHORTS_TAGS_PUB = ("#shorts", "#parati", "#fyp", "#foryou", "#foryoupage")
+_RE_TAG_TEXTO = re.compile(r"#[A-Za-z0-9Á-ÿ_]+")
+
+
+def es_tag_usuario_valido(tag) -> bool:
+    """Tag escrito a mano por el usuario: alfanumérico, >=2 chars y con al menos una letra (bloquea #67, signos, vacíos)."""
+    cuerpo = str(tag or "").strip().lstrip("#")
+    if not re.fullmatch(r"[A-Za-z0-9Á-ÿ_]{2,}", cuerpo):
+        return False
+    return any(c.isalpha() for c in cuerpo)
+
+
+def normalizar_hashtags_usuario(hashtags_base) -> list[str]:
+    """Lista de hashtags_base válidos del usuario, sin tope de cantidad y sin duplicados."""
+    if isinstance(hashtags_base, str):
+        crudos = hashtags_base.replace(",", " ").split()
+    elif isinstance(hashtags_base, (list, tuple, set)):
+        crudos = [p for it in hashtags_base for p in str(it or "").replace(",", " ").split()]
+    else:
+        crudos = []
+    out, vistos = [], set()
+    for t in crudos:
+        if not es_tag_usuario_valido(t):
+            continue
+        norm = "#" + t.strip().lstrip("#")
+        if norm.lower() not in vistos:
+            vistos.add(norm.lower())
+            out.append(norm)
+    return out
+
+
+def asegurar_hashtags_usuario(texto, hashtags_base, campeon: str = "", incluir_shorts: bool = True) -> str:
+    """Garantiza que todos los hashtags_base válidos del usuario (y el tag del campeón) estén en el texto.
+
+    Quita tags basura numéricos (#67) y no aplica tope a los tags del usuario.
+    """
+    texto = str(texto or "")
+    # Quitar basura: tags puramente numéricos
+    texto = re.sub(r"(?<![\w#])#\d+\b", "", texto)
+    texto = re.sub(r"[ \t]{2,}", " ", texto)
+    lineas = [ln.rstrip() for ln in texto.splitlines()]
+
+    requeridos = normalizar_hashtags_usuario(hashtags_base)
+    champ = re.sub(r"[^A-Za-z0-9Á-ÿ]", "", str(campeon or "")).lower()
+    if champ and es_tag_usuario_valido(champ):
+        requeridos.append("#" + champ)
+    if not incluir_shorts:
+        requeridos = [t for t in requeridos if t.lower() not in _SHORTS_TAGS_PUB]
+
+    presentes = {t.lower() for t in _RE_TAG_TEXTO.findall("\n".join(lineas))}
+    faltantes, vistos = [], set()
+    for t in requeridos:
+        low = t.lower()
+        if low in presentes or low in vistos:
+            continue
+        vistos.add(low)
+        faltantes.append(t)
+    if not faltantes:
+        return "\n".join(lineas).strip()
+
+    # Agregar a la última línea de hashtags si existe; si no, en una línea nueva
+    idx_tags = None
+    for i in range(len(lineas) - 1, -1, -1):
+        toks = lineas[i].split()
+        if toks and all(tok.startswith("#") for tok in toks):
+            idx_tags = i
+            break
+    if idx_tags is not None:
+        lineas[idx_tags] = (lineas[idx_tags] + " " + " ".join(faltantes)).strip()
+    else:
+        lineas.append(" ".join(faltantes))
+    return "\n".join(lineas).strip()
+
+
 # ------------------------------------------------------------------ Lectura de metadatos
 _SECCIONES = ("TÍTULO:", "DESCRIPCIÓN / RAZÓN:", "HASHTAGS:")
 
@@ -503,6 +577,9 @@ def leer_metadata(carpeta_clip) -> dict:
             partes_yt.append(f"Streams en vivo: {link_cfg}")
         tags_yt = " ".join(_primeras_n_hashtags(hashtags or HASHTAGS_YOUTUBE, 5, incluir_shorts=True))
         yt_desc = ("\n".join(partes_yt) + "\n\n" + tags_yt).strip()
+    if not copy_descripcion_yt:
+        # El tope de 5 aplica solo a tags auto-generados: los hashtags_base del usuario se conservan todos.
+        yt_desc = asegurar_hashtags_usuario(yt_desc, cfg_pub.get("hashtags_base"), json_campeon, incluir_shorts=True)
 
     yt_desc = _limpiar_hashtags_texto_pub(yt_desc, incluir_shorts=True)
     if titulos_ia is not None and hasattr(titulos_ia, "deduplicar_descripcion_youtube"):
@@ -537,6 +614,8 @@ def leer_metadata(carpeta_clip) -> dict:
         tiktok_text = "\n".join(p for p in parts if p).strip()
         if len(tiktok_text) > 2200:
             tiktok_text = tiktok_text[:2197].rstrip() + "..."
+    if not copy_caption_tiktok:
+        tiktok_text = asegurar_hashtags_usuario(tiktok_text, cfg_pub.get("hashtags_base"), json_campeon, incluir_shorts=False)[:2200]
 
     resultado = {
         "carpeta": str(carpeta),
@@ -4616,6 +4695,117 @@ def subir_tiktok(carpeta_clip, metadata=None, page=None, fecha_programada=None,
 
 
 # ------------------------------------------------------------------ Orquestación
+SCORE_NEUTRO_COLA = 7.5
+_ESTADOS_COMPLETADOS_COLA = ("publicado", "programado", "published", "scheduled")
+
+
+def _score_cola_clip(clip, score_neutro: float = SCORE_NEUTRO_COLA) -> float:
+    """Lee el score del clip o devuelve ``score_neutro`` (7.5) si ``score`` es None o falta (ej. montajes)."""
+    try:
+        p = Path(clip)
+        carpeta = p.parent if p.is_file() else p
+        candidatos = [carpeta / "metadata.json"]
+        if p.is_file() and p.stem and p.stem != "metadata":
+            candidatos.append(carpeta / f"{p.stem}.json")
+        for mp in candidatos:
+            if not mp.exists():
+                continue
+            d = json.loads(mp.read_text(encoding="utf-8"))
+            if isinstance(d, dict):
+                for key in ("score", "puntaje", "puntuacion"):
+                    if key in d and d.get(key) is not None:
+                        try:
+                            return float(d.get(key))
+                        except (TypeError, ValueError):
+                            continue
+                break
+    except Exception:
+        pass
+    return float(score_neutro)
+
+
+def _timestamp_primera_publicacion(entrada_clip: dict) -> float | None:
+    """Devuelve el epoch (UTC) más antiguo de una plataforma ya publicada/programada en el clip, o None."""
+    if not isinstance(entrada_clip, dict):
+        return None
+    ts_min = None
+    for plat in ("youtube", "tiktok"):
+        info = entrada_clip.get(plat)
+        if not isinstance(info, dict):
+            continue
+        est = str(info.get("estado") or "").lower().strip()
+        if est not in _ESTADOS_COMPLETADOS_COLA:
+            continue
+        for campo_f in ("fecha", "publicado_en", "programado_para"):
+            raw = info.get(campo_f)
+            if not raw:
+                continue
+            try:
+                dt = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+                if dt.tzinfo is None:
+                    dt = dt.replace(tzinfo=timezone.utc)
+                ts = dt.timestamp()
+                if ts_min is None or ts < ts_min:
+                    ts_min = ts
+                break
+            except Exception:
+                continue
+    return ts_min
+
+
+def ordenar_cola_publicacion(
+    clips: list,
+    registro: dict | None = None,
+    solo_youtube: bool = False,
+    solo_tiktok: bool = False,
+    forzar: bool = False,
+    ahora: datetime | None = None,
+    score_neutro: float = SCORE_NEUTRO_COLA,
+) -> list:
+    """Ordena la cola priorizando clips parcialmente publicados y usando score neutro (7.5) para clips sin score."""
+    clips_reg = (registro.get("clips") or {}) if isinstance(registro, dict) else {}
+    if not isinstance(clips_reg, dict):
+        clips_reg = {}
+    activas = {"youtube"} if solo_youtube else ({"tiktok"} if solo_tiktok else {"youtube", "tiktok"})
+    ahora_dt = ahora if isinstance(ahora, datetime) else datetime.now(timezone.utc)
+    if ahora_dt.tzinfo is None:
+        ahora_dt = ahora_dt.replace(tzinfo=timezone.utc)
+    ahora_ts = ahora_dt.timestamp()
+
+    def _key(c):
+        clave = _clave_clip(c)
+        entrada = clips_reg.get(clave) if isinstance(clips_reg, dict) else None
+        est_yt = _estado_de_plataforma(entrada, "youtube")
+        est_tt = _estado_de_plataforma(entrada, "tiktok")
+        estados = {"youtube": est_yt, "tiktok": est_tt}
+
+        alguno_completado = any(estados[p] in _ESTADOS_COMPLETADOS_COLA for p in ("youtube", "tiktok"))
+        if forzar:
+            falta_activo = True
+        else:
+            falta_activo = any(
+                estados[p] not in _ESTADOS_COMPLETADOS_COLA and estados[p] != "en_progreso"
+                for p in activas
+            )
+
+        sc = _score_cola_clip(c, score_neutro=score_neutro)
+        ts_pub = _timestamp_primera_publicacion(entrada)
+
+        if alguno_completado and falta_activo:
+            espera_mas_1d = ts_pub is not None and (ahora_ts - ts_pub) >= 86400.0
+            if espera_mas_1d:
+                return (0, float(ts_pub), -sc, str(c))
+            ts_orden = float(ts_pub) if ts_pub is not None else float("inf")
+            return (1, -sc, ts_orden, str(c))
+
+        if falta_activo:
+            return (2, -sc, 0.0, str(c))
+
+        return (3, -sc, 0.0, str(c))
+
+    return sorted(list(clips), key=_key)
+
+
 def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
                    solo_tiktok: bool = False, dry_run: bool = False,
                    forzar: bool = False) -> None:
@@ -4650,31 +4840,20 @@ def publicar_clips(ruta=None, cada_horas: int = 0, solo_youtube: bool = False,
             print(f"ℹ️ No se encontraron clips en {ruta}")
             return
 
-        # Priorizar por score (mayor primero)
-        def _score_pub(c):
-            try:
-                carpeta = Path(c).parent if Path(c).is_file() else Path(c)
-                mp = carpeta / "metadata.json"
-                if mp.exists():
-                    d = json.loads(mp.read_text(encoding="utf-8"))
-                    if isinstance(d, dict):
-                        v = d.get("score")
-                        try:
-                            return float(v)
-                        except (TypeError, ValueError):
-                            pass
-            except Exception:
-                pass
-            return 0.0
+        registro = _cargar_registro()
+        ahora_plan = datetime.now(timezone.utc)
         try:
-            clips.sort(key=lambda c: (-_score_pub(c), str(c)))
+            clips = ordenar_cola_publicacion(
+                clips,
+                registro=registro,
+                solo_youtube=solo_youtube,
+                solo_tiktok=solo_tiktok,
+                forzar=forzar,
+                ahora=ahora_plan,
+            )
         except Exception:
             pass
         print(f"📋 {len(clips)} clip(s) a publicar.")
-
-        registro = _cargar_registro()
-
-        ahora_plan = datetime.now(timezone.utc)
         programar_activo = bool(cada_horas and int(cada_horas) > 0)
         yt_plan = None
         tt_plan = None
