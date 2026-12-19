@@ -2692,24 +2692,39 @@ def main(page: ft.Page) -> None:
                         pass
             # Relanzar instancia limpia (limpiando variables de PyInstaller)
             try:
-                cmd_re = [sys.executable] if FROZEN else [sys.executable, str(Path(__file__).resolve())]
                 env_re = os.environ.copy()
                 for _k_pyi in ("_MEIPASS", "_MEIPASS2", "_PYI_APPLICATION_HOME_DIR",
                                "_PYI_ARCHIVE_FILE", "_PYI_PARENT_PROCESS_LEVEL", "_PYI_SPLASH_IPC"):
                     env_re.pop(_k_pyi, None)
-                flags_re = 0
-                if os.name == "nt":
-                    flags_re = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                subprocess.Popen(cmd_re, cwd=str(BASE_DIR), env=env_re, creationflags=flags_re)
+
+                if os.name == "nt" and FROZEN:
+                    pid_actual = os.getpid()
+                    exe_actual = str(Path(sys.executable).resolve())
+                    cmd_re = (
+                        f'timeout /t 1 /nobreak >nul & '
+                        f'taskkill /F /PID {pid_actual} /T >nul 2>&1 & '
+                        f'taskkill /F /IM flet.exe /T >nul 2>&1 & '
+                        f'start "" /D "{BASE_DIR}" "{exe_actual}"'
+                    )
+                    flags_re = SIN_VENTANA | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                    subprocess.Popen(
+                        ["cmd.exe", "/c", cmd_re],
+                        cwd=str(BASE_DIR),
+                        env=env_re,
+                        creationflags=flags_re,
+                        close_fds=True,
+                    )
+                else:
+                    cmd_re = [sys.executable] if FROZEN else [sys.executable, str(Path(__file__).resolve())]
+                    flags_re = 0
+                    if os.name == "nt":
+                        flags_re = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+                    subprocess.Popen(cmd_re, cwd=str(BASE_DIR), env=env_re, creationflags=flags_re)
             except Exception as ex_re:
                 log(f"[ERROR] No se pudo relanzar la app: {ex_re}")
                 mostrar_toast(f"No se pudo reiniciar: {ex_re}", tipo="error", page=page)
                 return
-            threading.Timer(0.8, lambda: os._exit(0)).start()
-            try:
-                page.window.close()
-            except Exception:
-                os._exit(0)
+            threading.Timer(0.2, lambda: os._exit(0)).start()
 
         dlg = ft.AlertDialog(
             modal=True,
