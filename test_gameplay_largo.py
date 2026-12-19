@@ -255,7 +255,7 @@ def test_generar_plan_cortes_eventos_voz_silencios_muertes_y_micro_huecos():
         fin_vod_s=218.0,
         eventos_vod_s=eventos,
         segmentos_srt=srt,
-        config={"muertes_vod_s": muertes},
+        config={"muertes_vod_s": muertes, "pre_evento_s": 6.0},
     )
 
     assert plan["duracion_original_s"] == 118.0

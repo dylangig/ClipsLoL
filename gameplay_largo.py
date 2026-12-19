@@ -15,7 +15,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-PRE_EVENTO_DEFAULT_S = 6.0
+PRE_EVENTO_DEFAULT_S = 11.0
 POST_EVENTO_DEFAULT_S = 4.0
 MARGEN_VOZ_DEFAULT_S = 0.5
 MIN_CORTE_DEFAULT_S = 10.0

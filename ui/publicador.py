@@ -2337,6 +2337,54 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
         threading.Thread(target=leer, daemon=True).start()
 
+    def conectar_youtube() -> None:
+        if estado_pub.get("proceso") is not None:
+            log("[AVISO] Det?n el publicador antes de conectar YouTube.")
+            page.update()
+            return
+        log("Abriendo navegador para iniciar sesi?n en YouTube...")
+        page.update()
+        try:
+            proc = subprocess.Popen(
+                comando_publicador("--login-youtube"),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                bufsize=1,
+                cwd=str(BASE_DIR),
+                creationflags=SIN_VENTANA,
+            )
+        except Exception as ex:
+            log(f"[ERROR] No se pudo abrir YouTube: {ex}")
+            page.update()
+            return
+        log("[YOUTUBE] Conectando...")
+        page.update()
+
+        def leer():
+            try:
+                for linea in proc.stdout:
+                    log(f"[youtube] {linea.rstrip()}")
+            except Exception:
+                pass
+            try:
+                proc.wait()
+            except Exception:
+                pass
+
+            def _fin_leer_yt():
+                if proc.returncode != 0:
+                    log(f"[ERROR] YouTube finaliz? con c?digo {proc.returncode}.")
+                else:
+                    log("[YOUTUBE] Conectado correctamente.")
+                page.update()
+
+            _dispatch_ui(_fin_leer_yt)
+
+        threading.Thread(target=leer, daemon=True).start()
+
     btn_arrancar = boton(
         "Arrancar / Programar Cola",
         icono=ft.Icons.PLAY_ARROW,
@@ -2413,6 +2461,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
         icon_color=MUTED,
         tooltip="Más acciones",
         items=[
+            ft.PopupMenuItem(content="Conectar / reconectar YouTube", icon=ft.Icons.PLAY_CIRCLE_OUTLINE,
+                             on_click=lambda e: conectar_youtube()),
             ft.PopupMenuItem(content="Conectar / reconectar TikTok", icon=ft.Icons.LINK,
                              on_click=lambda e: conectar_tiktok()),
             ft.PopupMenuItem(content="Abrir carpeta de la cola", icon=ft.Icons.FOLDER_OPEN,
