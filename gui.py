@@ -2663,7 +2663,8 @@ def main(page: ft.Page) -> None:
                 style=ft.ButtonStyle(
                     shape=ft.RoundedRectangleBorder(radius=10),
                     elevation=0,
-                    padding=ft.Padding.symmetric(horizontal=9, vertical=6),
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                    text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_500),
                 ),
             )
         )
@@ -2748,29 +2749,80 @@ def main(page: ft.Page) -> None:
         on_click=reiniciar_app,
     )
 
-    header = ft.Container(
-        height=52,
-        bgcolor=SURFACE,
-        border=ft.Border.all(1, BORDER),
-        border_radius=12,
-        padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+    header_brand = ft.Row(
+        [ft.Icon(ft.Icons.SPORTS_ESPORTS, size=22, color=GOLD), ft.Text("ClipsLoL", size=14, weight=ft.FontWeight.BOLD, color=TEXT)],
+        spacing=5,
+        tight=True,
+    )
+    header_chips = ft.Row(
+        [chip_logger, chip_procesando, chip_proxima_pub, btn_reiniciar_app],
+        spacing=4,
+        tight=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    header_nav = ft.Container(
+        expand=True,
+        alignment=ft.Alignment.CENTER,
         content=ft.Row(
-            [
-                ft.Row(
-                    [ft.Icon(ft.Icons.SPORTS_ESPORTS, size=24, color=GOLD), ft.Text("ClipsLoL", size=15, weight=ft.FontWeight.BOLD, color=TEXT)],
-                    spacing=6,
-                    tight=True,
-                ),
-                ft.Container(
-                    expand=True,
-                    content=ft.Row(botones_nav, spacing=4, tight=True, scroll=ft.ScrollMode.AUTO, alignment=ft.MainAxisAlignment.CENTER),
-                ),
-                ft.Row([chip_logger, chip_procesando, chip_proxima_pub, btn_reiniciar_app], spacing=5, tight=True),
-            ],
-            spacing=10,
+            botones_nav,
+            spacing=3,
+            tight=True,
+            alignment=ft.MainAxisAlignment.CENTER,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )
+
+    header = ft.Container(
+        height=50,
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=12,
+        padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+        content=ft.Row(
+            [header_brand, header_nav, header_chips],
+            spacing=8,
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    def _ajustar_header_responsive(_e=None) -> None:
+        try:
+            w = float(getattr(page, "width", None) or getattr(getattr(page, "window", None), "width", None) or 1400)
+        except Exception:
+            w = 1400.0
+        compacto = w < 1260
+        pad_h = 5 if compacto else 8
+        font_sz = 11 if compacto else 12
+        for b in botones_nav:
+            b.style = ft.ButtonStyle(
+                shape=ft.RoundedRectangleBorder(radius=9),
+                elevation=0,
+                padding=ft.Padding.symmetric(horizontal=pad_h, vertical=4),
+                text_style=ft.TextStyle(size=font_sz, weight=ft.FontWeight.W_500),
+            )
+            b.height = 30 if compacto else 32
+        header_brand.visible = w >= 980
+        try:
+            header.update()
+        except Exception:
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    prev_on_resize = getattr(page, "on_resize", None)
+
+    def _on_page_resize(e=None) -> None:
+        if callable(prev_on_resize):
+            try:
+                prev_on_resize(e)
+            except Exception:
+                pass
+        _ajustar_header_responsive(e)
+
+    page.on_resize = _on_page_resize
+    _ajustar_header_responsive()
 
     barra_estado_texto = ft.Text("Procesando...", size=11.5, color=GOLD, expand=True, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS)
     barra_estado_global = ft.Container(

@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.2.3"
+APP_VERSION = "4.2.4"
 GITHUB_REPO = "dylangig/ClipsLoL"
 
 

@@ -6,8 +6,11 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import threading
+import unicodedata
 from datetime import datetime, timezone
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +22,12 @@ from gameplay_largo import (
     generar_plan_cortes,
     guardar_plan_cortes,
     renderizar_partida_larga,
+)
+from generador_miniatura_yt import (
+    cargar_catalogo_items,
+    listar_campeones_ddragon,
+    listar_skins_campeon,
+    renderizar_miniatura_yt,
 )
 from ui.tema import (
     AMBER,
@@ -421,6 +430,623 @@ def _color_motivo_corte(motivo: str) -> str:
     if "muerte" in low:
         return RED
     return CYAN
+
+
+def _normalizar_busqueda(texto: str) -> str:
+    """Quita tildes y pasa a minúsculas para buscar ítems en español sin fricción."""
+    norm = unicodedata.normalize("NFKD", str(texto or "").strip().lower())
+    return "".join(ch for ch in norm if not unicodedata.combining(ch))
+
+
+def _construir_panel_miniatura_partida(
+    *,
+    page: Any,
+    dispatch_ui_fn: Any,
+    log_fn: Any,
+    cache_dir: Path,
+    carpeta_salida_vod: Path,
+    indice: int,
+    campeon: str,
+    camp_slug: str,
+    kda_str: str,
+    permitir_elegir_campeon: bool = False,
+    titulo_panel: str = "Miniatura de YouTube (1280×720)",
+    subtitulo_panel: str = "Elegí texto grande, recuadro inferior (KDA / FULL BUILD / CTA), skin e ítems.",
+    expandido_inicial: bool = False,
+) -> ft.Control:
+    """Panel desplegable para armar y exportar la miniatura 1280x720 de una partida o libre (sin VOD)."""
+    ruta_cfg = carpeta_salida_vod / f"{indice:02d}_{camp_slug}_miniatura.json"
+    ruta_salida_jpg = carpeta_salida_vod / f"{indice:02d}_{camp_slug}_miniatura.jpg"
+
+    cfg_prev: dict[str, Any] = {}
+    if ruta_cfg.is_file():
+        try:
+            loaded = json.loads(ruta_cfg.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cfg_prev = loaded
+        except Exception:
+            cfg_prev = {}
+
+    estado_m: dict[str, Any] = {
+        "timer": None,
+        "seq": 0,
+        "campeon": str(cfg_prev.get("campeon") or campeon),
+        "catalogo_items": {},  # dict[str, str]
+        "item_ids": [str(x) for x in (cfg_prev.get("item_ids") or [])][:4],
+        "assets_cargados": False,
+        "generando": False,
+    }
+
+    dd_campeon = ft.Dropdown(
+        label="Campeón",
+        value=str(estado_m["campeon"]),
+        options=[ft.DropdownOption(key=str(estado_m["campeon"]), text=str(estado_m["campeon"]))],
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=12.5,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        width=180,
+        dense=True,
+        visible=permitir_elegir_campeon,
+    )
+
+    txt_titulo = ft.TextField(
+        label="Texto grande (título / CTA / hook)",
+        hint_text="Ej: BUILD ROTA, SOLO KILL LVL 3, INMATABLE...",
+        value=str(cfg_prev.get("texto", "BUILD ROTA")),
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+        border_color=BORDER,
+        focused_border_color=GOLD,
+        border_radius=8,
+        text_size=12.5,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        dense=True,
+        expand=True,
+    )
+
+    txt_badge = ft.TextField(
+        label="Recuadro inferior (KDA, FULL BUILD, dato o vacío)",
+        hint_text=f"Ej: {kda_str}, FULL BUILD, 1V9, 100% WINRATE...",
+        value=str(cfg_prev.get("badge_texto", kda_str)),
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+        border_color=BORDER,
+        focused_border_color=GOLD,
+        border_radius=8,
+        text_size=12.5,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        dense=True,
+        expand=True,
+    )
+
+    dd_skin = ft.Dropdown(
+        label="Skin",
+        value=str(cfg_prev.get("skin_id", 0)),
+        options=[ft.DropdownOption(key="0", text="Base")],
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=12.5,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        width=210,
+        dense=True,
+    )
+
+    dd_posicion = ft.Dropdown(
+        label="Posición del texto",
+        value=str(cfg_prev.get("posicion_texto", "auto")),
+        options=[
+            ft.DropdownOption(key="auto", text="Auto (recomendado)"),
+            ft.DropdownOption(key="arriba_izq", text="Arriba izquierda"),
+            ft.DropdownOption(key="arriba_der", text="Arriba derecha"),
+            ft.DropdownOption(key="arriba_centro", text="Arriba centro"),
+            ft.DropdownOption(key="centro_izq", text="Centro izquierda"),
+        ],
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=12.5,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        width=185,
+        dense=True,
+    )
+
+    sw_espejar = ft.Switch(
+        label="Voltear fondo",
+        value=bool(cfg_prev.get("espejar_fondo", False)),
+        active_color=GOLD,
+    )
+    sw_eco = ft.Switch(
+        label="Eco (skins oscuras)",
+        value=bool(cfg_prev.get("usar_eco", False)),
+        active_color=GOLD,
+    )
+
+    txt_buscar_item = ft.TextField(
+        label="Buscar ítem en español (0 a 4)",
+        hint_text="Ej: Zhonya, Liandry, Rabadon, Corazón de Hielo...",
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+        border_color=BORDER,
+        focused_border_color=GOLD,
+        border_radius=8,
+        text_size=12,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        dense=True,
+    )
+    row_resultados_items = ft.Row(spacing=6, wrap=True)
+    row_items_elegidos = ft.Row(spacing=6, wrap=True)
+
+    ring_prev = ft.ProgressRing(width=14, height=14, stroke_width=2, color=GOLD, visible=False)
+    lbl_estado_m = ft.Text("Abrí el panel para cargar vista previa y skins.", size=11.5, color=MUTED)
+
+    preview_host = ft.Container(
+        width=368,
+        height=207,
+        bgcolor=CONSOLA_BG,
+        border=ft.Border.all(1, BORDER),
+        border_radius=10,
+        alignment=ft.Alignment.CENTER,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        content=ft.Text("Vista previa 16:9", size=12, color=MUTED),
+    )
+
+    def _leer_cfg_actual() -> dict[str, Any]:
+        try:
+            skin_val = int(str(dd_skin.value or "0"))
+        except ValueError:
+            skin_val = 0
+        champ_val = str((dd_campeon.value if permitir_elegir_campeon else estado_m["campeon"]) or campeon)
+        return {
+            "campeon": champ_val,
+            "texto": str(txt_titulo.value or "").strip(),
+            "badge_texto": str(txt_badge.value or "").strip(),
+            "skin_id": skin_val,
+            "item_ids": list(estado_m["item_ids"])[:4],
+            "posicion_texto": str(dd_posicion.value or "auto"),
+            "espejar_fondo": bool(sw_espejar.value),
+            "usar_eco": bool(sw_eco.value),
+        }
+
+    def _guardar_cfg(cfg: dict[str, Any]) -> None:
+        try:
+            carpeta_salida_vod.mkdir(parents=True, exist_ok=True)
+            ruta_cfg.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+        except OSError:
+            pass
+
+    def _render_preview_async(seq: int, cfg: dict[str, Any]) -> None:
+        fd, tmp_name = tempfile.mkstemp(prefix="clipslol_prev_", suffix=".jpg")
+        os.close(fd)
+        tmp_path = Path(tmp_name)
+        raw_bytes: bytes | None = None
+        err = ""
+        try:
+            renderizar_miniatura_yt(
+                tmp_path,
+                campeon=cfg["campeon"],
+                texto=cfg["texto"],
+                skin_id=cfg["skin_id"],
+                badge_texto=cfg["badge_texto"] or None,
+                item_ids=cfg["item_ids"],
+                posicion_texto=cfg["posicion_texto"],
+                cache_dir=cache_dir,
+                usar_eco=cfg["usar_eco"],
+                espejar_fondo=cfg["espejar_fondo"],
+                guardar_preview_feed=False,
+            )
+            if tmp_path.is_file():
+                raw_bytes = tmp_path.read_bytes()
+        except Exception as ex:
+            err = str(ex)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+        def _aplicar_prev() -> None:
+            if seq != estado_m["seq"]:
+                return
+            ring_prev.visible = False
+            if err:
+                lbl_estado_m.value = f"Error vista previa: {err[:90]}"
+                lbl_estado_m.color = RED
+            elif raw_bytes:
+                preview_host.content = ft.Image(
+                    src=raw_bytes,
+                    width=368,
+                    height=207,
+                    fit=ft.BoxFit.CONTAIN,
+                )
+                lbl_estado_m.value = f"Vista previa lista ({len(raw_bytes) // 1024} KB)"
+                lbl_estado_m.color = MUTED
+            try:
+                page.update()
+            except Exception:
+                pass
+
+        dispatch_ui_fn(_aplicar_prev)
+
+    def _programar_preview(inmediato: bool = False) -> None:
+        prev_timer = estado_m.get("timer")
+        if prev_timer is not None:
+            try:
+                prev_timer.cancel()
+            except Exception:
+                pass
+        estado_m["seq"] += 1
+        seq_actual = estado_m["seq"]
+        cfg_actual = _leer_cfg_actual()
+        ring_prev.visible = True
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        if inmediato:
+            threading.Thread(target=_render_preview_async, args=(seq_actual, cfg_actual), daemon=True).start()
+        else:
+            t = threading.Timer(0.32, _render_preview_async, args=(seq_actual, cfg_actual))
+            t.daemon = True
+            estado_m["timer"] = t
+            t.start()
+
+    def _refrescar_chips_items() -> None:
+        row_items_elegidos.controls.clear()
+        cat = estado_m["catalogo_items"]
+        if not estado_m["item_ids"]:
+            row_items_elegidos.controls.append(
+                ft.Text("Sin ítems (opcional, hasta 4).", size=11, color=MUTED, italic=True)
+            )
+            return
+        for iid in list(estado_m["item_ids"]):
+            nombre_it = cat.get(str(iid), f"#{iid}")
+
+            def _quitar(_e=None, target=str(iid)) -> None:
+                estado_m["item_ids"] = [x for x in estado_m["item_ids"] if str(x) != target]
+                _refrescar_chips_items()
+                _programar_preview()
+
+            row_items_elegidos.controls.append(
+                ft.Container(
+                    bgcolor=SURFACE,
+                    border=ft.Border.all(1, GOLD),
+                    border_radius=14,
+                    padding=ft.Padding.only(left=8, right=4, top=2, bottom=2),
+                    content=ft.Row(
+                        [
+                            ft.Text(nombre_it, size=11, color=TEXT),
+                            ft.IconButton(
+                                icon=ft.Icons.CLOSE,
+                                icon_size=13,
+                                icon_color=MUTED,
+                                padding=0,
+                                width=20,
+                                height=20,
+                                tooltip="Quitar ítem",
+                                on_click=_quitar,
+                            ),
+                        ],
+                        spacing=2,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+
+    def _filtrar_items(_e=None) -> None:
+        row_resultados_items.controls.clear()
+        q = _normalizar_busqueda(txt_buscar_item.value or "")
+        cat = estado_m["catalogo_items"]
+        if len(q) < 2 or not cat:
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+
+        coincidencias: list[tuple[str, str]] = []
+        vistos_nom: set[str] = set()
+        for iid, nom in cat.items():
+            nom_n = _normalizar_busqueda(nom)
+            if q in nom_n and nom_n not in vistos_nom:
+                vistos_nom.add(nom_n)
+                coincidencias.append((str(iid), str(nom)))
+                if len(coincidencias) >= 8:
+                    break
+
+        if not coincidencias:
+            row_resultados_items.controls.append(ft.Text("Sin resultados.", size=11, color=MUTED, italic=True))
+        else:
+            for iid, nom in coincidencias:
+                def _agregar(_e=None, target=iid) -> None:
+                    if len(estado_m["item_ids"]) >= 4:
+                        mostrar_toast("Máximo 4 ítems por miniatura.", tipo="error", page=page)
+                        return
+                    if target not in estado_m["item_ids"]:
+                        estado_m["item_ids"].append(target)
+                        _refrescar_chips_items()
+                        _programar_preview()
+
+                row_resultados_items.controls.append(
+                    ft.OutlinedButton(
+                        content=nom,
+                        style=ft.ButtonStyle(
+                            padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+                            shape=ft.RoundedRectangleBorder(radius=8),
+                        ),
+                        on_click=_agregar,
+                    )
+                )
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _cargar_assets_si_falta() -> None:
+        if estado_m["assets_cargados"]:
+            return
+        estado_m["assets_cargados"] = True
+
+        def _worker() -> None:
+            champs = listar_campeones_ddragon(cache_dir) if permitir_elegir_campeon else []
+            skins = listar_skins_campeon(estado_m["campeon"], cache_dir)
+            cat = cargar_catalogo_items(cache_dir)
+
+            def _ui() -> None:
+                if permitir_elegir_campeon and champs:
+                    prev_c = str(dd_campeon.value or estado_m["campeon"])
+                    dd_campeon.options = [ft.DropdownOption(key=cid, text=cnom) for cid, cnom in champs]
+                    claves_c = {cid for cid, _ in champs}
+                    dd_campeon.value = prev_c if prev_c in claves_c else champs[0][0]
+                    estado_m["campeon"] = str(dd_campeon.value)
+                prev_val = str(dd_skin.value or "0")
+                dd_skin.options = [ft.DropdownOption(key=str(num), text=str(nom)) for num, nom in skins]
+                claves = {str(num) for num, _ in skins}
+                dd_skin.value = prev_val if prev_val in claves else "0"
+                estado_m["catalogo_items"] = cat
+                _refrescar_chips_items()
+                _programar_preview(inmediato=True)
+
+            dispatch_ui_fn(_ui)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _on_campeon_change(_e=None) -> None:
+        nuevo_champ = str(dd_campeon.value or campeon)
+        estado_m["campeon"] = nuevo_champ
+        dd_skin.value = "0"
+        _programar_preview(inmediato=True)
+
+        def _recargar_skins() -> None:
+            skins = listar_skins_campeon(nuevo_champ, cache_dir)
+
+            def _ui_skins() -> None:
+                if estado_m["campeon"] != nuevo_champ:
+                    return
+                dd_skin.options = [ft.DropdownOption(key=str(num), text=str(nom)) for num, nom in skins]
+                dd_skin.value = "0"
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_ui_skins)
+
+        threading.Thread(target=_recargar_skins, daemon=True).start()
+
+    def _set_badge_preset(valor: str) -> None:
+        txt_badge.value = valor
+        _programar_preview(inmediato=True)
+
+    chips_presets_badge = ft.Row(
+        [
+            ft.Text("Atajos:", size=11, color=MUTED),
+            *[
+                ft.TextButton(
+                    content=etiq,
+                    style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=6, vertical=0)),
+                    on_click=lambda _e, v=val: _set_badge_preset(v),
+                )
+                for etiq, val in (
+                    (f"KDA ({kda_str})", kda_str),
+                    ("FULL BUILD", "FULL BUILD"),
+                    ("BUILD", "BUILD"),
+                    ("1V9", "1V9"),
+                    ("ROTO", "ROTO"),
+                    ("Vacío", ""),
+                )
+            ],
+        ],
+        spacing=2,
+        wrap=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+    btn_generar_mini = boton(
+        "Generar miniatura",
+        icono=ft.Icons.IMAGE,
+        primario=True,
+    )
+
+    def _generar_final(_e=None) -> None:
+        if estado_m["generando"]:
+            return
+        estado_m["generando"] = True
+        btn_generar_mini.disabled = True
+        btn_generar_mini.content = "Generando..."
+        cfg_actual = _leer_cfg_actual()
+        lbl_estado_m.value = f"Exportando {ruta_salida_jpg.name} (1280×720)..."
+        lbl_estado_m.color = GOLD
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_save() -> None:
+            err = ""
+            try:
+                _guardar_cfg(cfg_actual)
+                salida_dest = (
+                    carpeta_salida_vod / f"{_sanitizar_slug(cfg_actual['campeon'], fallback='Campeon')}_miniatura.jpg"
+                    if permitir_elegir_campeon
+                    else ruta_salida_jpg
+                )
+                renderizar_miniatura_yt(
+                    salida_dest,
+                    campeon=cfg_actual["campeon"],
+                    texto=cfg_actual["texto"],
+                    skin_id=cfg_actual["skin_id"],
+                    badge_texto=cfg_actual["badge_texto"] or None,
+                    item_ids=cfg_actual["item_ids"],
+                    posicion_texto=cfg_actual["posicion_texto"],
+                    cache_dir=cache_dir,
+                    usar_eco=cfg_actual["usar_eco"],
+                    espejar_fondo=cfg_actual["espejar_fondo"],
+                    guardar_preview_feed=True,
+                )
+                log_fn(f"[MINIATURA] Generada {salida_dest}")
+                nombre_ok = salida_dest.name
+            except Exception as ex:
+                err = str(ex)
+                nombre_ok = ruta_salida_jpg.name
+
+            def _fin() -> None:
+                estado_m["generando"] = False
+                btn_generar_mini.disabled = False
+                btn_generar_mini.content = "Generar miniatura"
+                if err:
+                    lbl_estado_m.value = f"Error: {err[:90]}"
+                    lbl_estado_m.color = RED
+                    mostrar_toast(f"Error generando miniatura: {err[:80]}", tipo="error", page=page)
+                else:
+                    lbl_estado_m.value = f"✅ Guardada: {nombre_ok} (+ preview 336×189)"
+                    lbl_estado_m.color = GREEN
+                    mostrar_toast(f"Miniatura lista: {nombre_ok}", page=page)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_fin)
+
+        threading.Thread(target=_worker_save, daemon=True).start()
+
+    btn_generar_mini.on_click = _generar_final
+
+    txt_titulo.on_change = lambda _e: _programar_preview()
+    txt_badge.on_change = lambda _e: _programar_preview()
+    dd_campeon.on_select = _on_campeon_change
+    dd_skin.on_select = lambda _e: _programar_preview(inmediato=True)
+    dd_posicion.on_select = lambda _e: _programar_preview(inmediato=True)
+    sw_espejar.on_change = lambda _e: _programar_preview(inmediato=True)
+    sw_eco.on_change = lambda _e: _programar_preview(inmediato=True)
+    txt_buscar_item.on_change = _filtrar_items
+
+    _refrescar_chips_items()
+
+    def _on_expand_change(e: Any) -> None:
+        if getattr(e, "data", "") in ("true", "True", True):
+            _cargar_assets_si_falta()
+
+    if expandido_inicial:
+        _cargar_assets_si_falta()
+
+    return ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=10,
+        content=ft.ExpansionTile(
+            title=ft.Row(
+                [
+                    ft.Icon(ft.Icons.AUTO_AWESOME, size=16, color=GOLD),
+                    ft.Text(titulo_panel, size=12.5, weight=ft.FontWeight.W_600, color=TEXT),
+                ],
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            subtitle=ft.Text(subtitulo_panel, size=11, color=MUTED),
+            expanded=expandido_inicial,
+            on_change=_on_expand_change,
+            tile_padding=ft.Padding.symmetric(horizontal=12, vertical=2),
+            controls_padding=ft.Padding.only(left=12, right=12, bottom=12),
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls=[
+                ft.Row(
+                    [
+                        ft.Container(
+                            width=368,
+                            content=ft.Column(
+                                [
+                                    preview_host,
+                                    ft.Row(
+                                        [ring_prev, ft.Container(content=lbl_estado_m, expand=True)],
+                                        spacing=6,
+                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    ),
+                                ],
+                                spacing=6,
+                                tight=True,
+                            ),
+                        ),
+                        ft.Container(
+                            expand=True,
+                            content=ft.Column(
+                                [
+                                    ft.Row([txt_titulo], spacing=8),
+                                    ft.Row([txt_badge], spacing=8),
+                                    chips_presets_badge,
+                                    ft.Row(
+                                        [dd_campeon, dd_skin, dd_posicion] if permitir_elegir_campeon else [dd_skin, dd_posicion],
+                                        spacing=8,
+                                        wrap=True,
+                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    ),
+                                    ft.Row(
+                                        [sw_espejar, sw_eco],
+                                        spacing=14,
+                                        wrap=True,
+                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    ),
+                                    txt_buscar_item,
+                                    row_resultados_items,
+                                    row_items_elegidos,
+                                    ft.Row(
+                                        [
+                                            btn_generar_mini,
+                                            ft.TextButton(
+                                                content="Refrescar preview",
+                                                on_click=lambda _e: _programar_preview(inmediato=True),
+                                            ),
+                                        ],
+                                        spacing=8,
+                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                    ),
+                                ],
+                                spacing=8,
+                                tight=True,
+                            ),
+                        ),
+                    ],
+                    spacing=16,
+                    vertical_alignment=ft.CrossAxisAlignment.START,
+                ),
+            ],
+        ),
+    )
 
 
 def construir_vista_videos_largos(ctx: dict) -> dict:
@@ -984,6 +1610,17 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                             padding=8,
                             content=lista_cortes_col,
                         ),
+                        _construir_panel_miniatura_partida(
+                            page=page,
+                            dispatch_ui_fn=dispatch_ui_fn,
+                            log_fn=log_fn,
+                            cache_dir=Path(base_dir_fn()) / "cache_riot",
+                            carpeta_salida_vod=carpeta_salida_vod,
+                            indice=indice,
+                            campeon=campeon,
+                            camp_slug=camp_slug,
+                            kda_str=f"{k_val}/{d_val}/{a_val}",
+                        ),
                         barra_progreso_p,
                         ft.Row(
                             [
@@ -1158,9 +1795,26 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
         ),
     )
 
+    panel_miniatura_rapida = _construir_panel_miniatura_partida(
+        page=page,
+        dispatch_ui_fn=dispatch_ui_fn,
+        log_fn=log_fn,
+        cache_dir=Path(base_dir_fn()) / "cache_riot",
+        carpeta_salida_vod=_videos_largos_dir() / "Miniaturas_Libres",
+        indice=0,
+        campeon="KSante",
+        camp_slug="Libre",
+        kda_str="14/2/8",
+        permitir_elegir_campeon=True,
+        titulo_panel="Creador rápido de miniaturas (sin VOD)",
+        subtitulo_panel="Probá y exportá miniaturas 1280×720 de cualquier campeón, skin, ítems o texto sin detectar una partida.",
+        expandido_inicial=False,
+    )
+
     vista = ft.Column(
         [
             panel_selector_vod,
+            panel_miniatura_rapida,
             ft.Container(content=contenedor_partidas, expand=True),
         ],
         spacing=12,
