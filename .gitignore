@@ -6,6 +6,8 @@ __pycache__/
 .env
 client_secrets.json
 token_youtube.json
+token_youtube_largos.json
+cache_riot/
 perfil_tiktok/
 perfil_youtube/
 debug_tiktok/

@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import unicodedata
+import webbrowser
 from datetime import datetime, timezone
 from io import BytesIO
 from pathlib import Path
@@ -28,6 +29,11 @@ from generador_miniatura_yt import (
     listar_campeones_ddragon,
     listar_skins_campeon,
     renderizar_miniatura_yt,
+)
+from subir_video_largo import (
+    TOKEN_LARGOS_DEFAULT,
+    obtener_ultima_subida,
+    subir_video_largo,
 )
 from ui.tema import (
     AMBER,
@@ -421,6 +427,260 @@ def _complemento_cortes(
             }
         )
     return conservar
+
+
+def _construir_panel_subida_yt(
+    *,
+    page: Any,
+    dispatch_ui_fn: Any,
+    log_fn: Any,
+    base_dir: Path,
+    carpeta_salida_vod: Path,
+    ruta_plan_especifico: Path,
+    indice: int,
+    campeon: str,
+    camp_slug: str,
+    rival_fn: Any,
+    kda_str: str,
+    on_subido_ok: Any,
+) -> ft.Control:
+    """Panel aislado para subir únicamente el video largo renderizado a YouTube."""
+    ultima_prev = obtener_ultima_subida(ruta_plan_especifico)
+    estado_s: dict[str, Any] = {"subiendo": False}
+
+    riv_ini = str(rival_fn() or "").strip()
+    titulo_default = f"{campeon} vs {riv_ini} ({kda_str}) | Gameplay LoL" if riv_ini else f"{campeon} ({kda_str}) | Gameplay LoL"
+
+    txt_yt_titulo = ft.TextField(
+        label="Título de YouTube",
+        value=titulo_default,
+        max_length=100,
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+        border_color=BORDER,
+        focused_border_color=GOLD,
+        border_radius=8,
+        text_size=12.5,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        dense=True,
+        expand=True,
+    )
+
+    dd_privacidad = ft.Dropdown(
+        label="Privacidad",
+        value="private",
+        options=[
+            ft.DropdownOption(key="private", text="Privado"),
+            ft.DropdownOption(key="unlisted", text="Oculto (link)"),
+            ft.DropdownOption(key="public", text="Público"),
+        ],
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=12.5,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        width=165,
+        dense=True,
+    )
+
+    txt_publish_at = ft.TextField(
+        label="Programar (opcional, fuerza Privado)",
+        hint_text="YYYY-MM-DD HH:MM (ej: 2026-12-20 18:00)",
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+        border_color=BORDER,
+        focused_border_color=GOLD,
+        border_radius=8,
+        text_size=12,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        width=260,
+        dense=True,
+    )
+
+    txt_token_path = ft.TextField(
+        label="Token OAuth aislado (opcional)",
+        value=str(base_dir / TOKEN_LARGOS_DEFAULT.name),
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+        border_color=BORDER,
+        focused_border_color=GOLD,
+        border_radius=8,
+        text_size=11.5,
+        label_style=ft.TextStyle(size=11, color=MUTED),
+        dense=True,
+        expand=True,
+    )
+
+    barra_subida = ft.ProgressBar(value=0.0, visible=False, color=GOLD, bgcolor=SURFACE)
+    ring_subida = ft.ProgressRing(width=14, height=14, stroke_width=2, color=GOLD, visible=False)
+    lbl_estado_subida = ft.Text(
+        f"Ya subido: {ultima_prev.get('url', '')}" if ultima_prev else "No mezcla la cola de Shorts ni TikTok.",
+        size=11.5,
+        color=GREEN if ultima_prev else MUTED,
+        selectable=True,
+    )
+
+    btn_ver_yt = ft.TextButton(
+        content="Abrir en YouTube",
+        visible=bool(ultima_prev and ultima_prev.get("url")),
+        on_click=lambda _e: webbrowser.open(str((ultima_prev or {}).get("url") or "")),
+    )
+
+    btn_subir = boton(
+        "Subir solo video largo",
+        icono=ft.Icons.CLOUD_UPLOAD,
+        primario=False,
+    )
+
+    def _lanzar_subida(_e=None) -> None:
+        if estado_s["subiendo"]:
+            return
+        rival_sel = str(rival_fn() or "").strip()
+        nom_mp4 = _nombre_mp4_partida(indice, campeon, rival_sel)
+        video_mp4 = carpeta_salida_vod / nom_mp4
+        if not video_mp4.is_file():
+            mostrar_toast(f"Primero renderizá {nom_mp4} antes de subirlo.", tipo="error", page=page)
+            lbl_estado_subida.value = f"Falta el MP4 renderizado: {nom_mp4}"
+            lbl_estado_subida.color = AMBER
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+
+        miniatura_jpg = carpeta_salida_vod / f"{indice:02d}_{camp_slug}_miniatura.jpg"
+        thumb_arg = miniatura_jpg if miniatura_jpg.is_file() else None
+        tok_str = str(txt_token_path.value or "").strip()
+        tok_arg = Path(tok_str) if tok_str else (base_dir / TOKEN_LARGOS_DEFAULT.name)
+        secrets_arg = base_dir / "client_secrets.json"
+
+        titulo_sub = str(txt_yt_titulo.value or titulo_default).strip()
+        priv_sub = str(dd_privacidad.value or "private")
+        pub_at_sub = str(txt_publish_at.value or "").strip() or None
+
+        estado_s["subiendo"] = True
+        btn_subir.disabled = True
+        btn_subir.content = "Subiendo..."
+        barra_subida.visible = True
+        barra_subida.value = 0.02
+        ring_subida.visible = True
+        lbl_estado_subida.value = "Preparando subida aislada..."
+        lbl_estado_subida.color = GOLD
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _on_prog(pct: float, msg: str) -> None:
+            def _ui_prog() -> None:
+                barra_subida.value = pct
+                lbl_estado_subida.value = msg
+                lbl_estado_subida.color = GOLD
+                try:
+                    page.update()
+                except Exception:
+                    pass
+            dispatch_ui_fn(_ui_prog)
+
+        def _worker() -> None:
+            reg: dict[str, Any] | None = None
+            err = ""
+            try:
+                reg = subir_video_largo(
+                    video_mp4,
+                    titulo=titulo_sub,
+                    privacy_status=priv_sub,
+                    publish_at=pub_at_sub,
+                    miniatura_path=thumb_arg,
+                    token_path=tok_arg,
+                    client_secrets_path=secrets_arg,
+                    plan_json_path=ruta_plan_especifico,
+                    progress_callback=_on_prog,
+                )
+                log_fn(f"[YT LARGO] Subido {video_mp4.name} -> {reg.get('url')}")
+            except Exception as ex:
+                err = str(ex)
+
+            def _fin() -> None:
+                estado_s["subiendo"] = False
+                btn_subir.disabled = False
+                btn_subir.content = "Subir solo video largo"
+                barra_subida.visible = False
+                ring_subida.visible = False
+                if err:
+                    lbl_estado_subida.value = f"Error subida: {err[:120]}"
+                    lbl_estado_subida.color = RED
+                    log_fn(f"[ERROR] Subida YT largo Partida {indice}: {err}")
+                    mostrar_toast(f"Error al subir: {err[:80]}", tipo="error", page=page)
+                elif reg:
+                    url_ok = str(reg.get("url") or "")
+                    aviso_th = f" (miniatura falló: {reg['miniatura_error'][:50]})" if reg.get("miniatura_error") else ""
+                    lbl_estado_subida.value = f"Subido ✓ {url_ok}{aviso_th}"
+                    lbl_estado_subida.color = GREEN
+                    btn_ver_yt.visible = bool(url_ok)
+                    btn_ver_yt.on_click = lambda _ev, u=url_ok: webbrowser.open(u)
+                    on_subido_ok(url_ok)
+                    mostrar_toast(f"Video largo subido: {url_ok}", page=page)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_fin)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    btn_subir.on_click = _lanzar_subida
+
+    return ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=10,
+        content=ft.ExpansionTile(
+            title=ft.Row(
+                [
+                    ft.Icon(ft.Icons.CLOUD_UPLOAD, size=16, color=GOLD),
+                    ft.Text("Subida aislada a YouTube", size=12.5, weight=ft.FontWeight.W_600, color=TEXT),
+                ],
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            subtitle=ft.Text("Sube solo este video largo con OAuth propio (`token_youtube_largos.json`).", size=11, color=MUTED),
+            expanded=False,
+            tile_padding=ft.Padding.symmetric(horizontal=12, vertical=2),
+            controls_padding=ft.Padding.only(left=12, right=12, bottom=12),
+            icon_color=GOLD,
+            collapsed_icon_color=MUTED,
+            controls=[
+                ft.Column(
+                    [
+                        ft.Row([txt_yt_titulo], spacing=8),
+                        ft.Row([dd_privacidad, txt_publish_at], spacing=8, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        ft.Row([txt_token_path], spacing=8),
+                        barra_subida,
+                        ft.Row(
+                            [
+                                btn_subir,
+                                btn_ver_yt,
+                                ring_subida,
+                                ft.Container(content=lbl_estado_subida, expand=True),
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ],
+                    spacing=8,
+                    tight=True,
+                ),
+            ],
+        ),
+    )
 
 
 def _color_motivo_corte(motivo: str) -> str:
@@ -1532,6 +1792,12 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
 
         color_res = GREEN if resultado == "Win" else (RED if resultado == "Lose" else MUTED)
         titulo_header = f"Partida {indice} — {campeon} ({resultado} · {k_val}/{d_val}/{a_val})"
+        ultima_subida_init = obtener_ultima_subida(ruta_plan_especifico)
+        badge_subido_yt = badge_estado("Subido ✓", GREEN)
+        badge_subido_yt.visible = ultima_subida_init is not None
+
+        def _marcar_subido_header(_url: str) -> None:
+            badge_subido_yt.visible = True
 
         tile = ft.ExpansionTile(
             title=ft.Row(
@@ -1540,6 +1806,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                     ft.Text(titulo_header, size=13.5, weight=ft.FontWeight.BOLD, color=TEXT),
                     badge_estado(resultado, color_res),
                     badge_estado(f"KDA {k_val}/{d_val}/{a_val}", GOLD),
+                    badge_subido_yt,
                 ],
                 spacing=8,
                 wrap=True,
@@ -1620,6 +1887,20 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                             campeon=campeon,
                             camp_slug=camp_slug,
                             kda_str=f"{k_val}/{d_val}/{a_val}",
+                        ),
+                        _construir_panel_subida_yt(
+                            page=page,
+                            dispatch_ui_fn=dispatch_ui_fn,
+                            log_fn=log_fn,
+                            base_dir=Path(base_dir_fn()),
+                            carpeta_salida_vod=carpeta_salida_vod,
+                            ruta_plan_especifico=ruta_plan_especifico,
+                            indice=indice,
+                            campeon=campeon,
+                            camp_slug=camp_slug,
+                            rival_fn=lambda: dd_rival.value,
+                            kda_str=f"{k_val}/{d_val}/{a_val}",
+                            on_subido_ok=_marcar_subido_header,
                         ),
                         barra_progreso_p,
                         ft.Row(
