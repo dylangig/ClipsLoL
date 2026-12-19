@@ -593,6 +593,56 @@ def generar_filter_complex_cortes(tramos_conservar: list[dict | tuple]) -> str:
     return "\n".join(lineas)
 
 
+def _ejecutar_ffmpeg_cortes(
+    ffmpeg_bin: str,
+    vod_path: str,
+    script_path: str,
+    grafo: str,
+    salida_mp4: str,
+    preset: str,
+    crf: int,
+    creationflags: int,
+    modo_filtro: str = "script",
+) -> subprocess.CompletedProcess:
+    if modo_filtro == "script":
+        filtro_args = ["-filter_complex_script", script_path]
+    elif modo_filtro == "slash_file":
+        filtro_args = ["-/filter_complex", script_path]
+    else:
+        filtro_args = ["-filter_complex", grafo]
+
+    cmd = [
+        str(ffmpeg_bin),
+        "-y",
+        "-i",
+        str(vod_path),
+        *filtro_args,
+        "-map",
+        "[outv]",
+        "-map",
+        "[outa]",
+        "-c:v",
+        "libx264",
+        "-preset",
+        str(preset),
+        "-crf",
+        str(int(crf)),
+        "-c:a",
+        "aac",
+        "-movflags",
+        "+faststart",
+        str(salida_mp4),
+    ]
+    return subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=creationflags,
+    )
+
+
 def renderizar_partida_larga(
     vod_path: str,
     tramos_conservar: list,
@@ -601,7 +651,7 @@ def renderizar_partida_larga(
     preset: str = "veryfast",
     crf: int = 21,
 ) -> str:
-    """Renderiza una partida recortada invocando FFmpeg con ``-filter_complex_script``."""
+    """Renderiza una partida recortada invocando FFmpeg con fallback entre versiones."""
     grafo = generar_filter_complex_cortes(tramos_conservar)
     salida_p = Path(salida_mp4)
     salida_p.parent.mkdir(parents=True, exist_ok=True)
@@ -611,46 +661,43 @@ def renderizar_partida_larga(
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(grafo)
 
-        cmd = [
-            str(ffmpeg_bin),
-            "-y",
-            "-i",
-            str(vod_path),
-            "-filter_complex_script",
-            tmp_script,
-            "-map",
-            "[outv]",
-            "-map",
-            "[outa]",
-            "-c:v",
-            "libx264",
-            "-preset",
-            str(preset),
-            "-crf",
-            str(int(crf)),
-            "-c:a",
-            "aac",
-            "-movflags",
-            "+faststart",
-            str(salida_p),
-        ]
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+        proc = _ejecutar_ffmpeg_cortes(
+            ffmpeg_bin=str(ffmpeg_bin),
+            vod_path=str(vod_path),
+            script_path=tmp_script,
+            grafo=grafo,
+            salida_mp4=str(salida_p),
+            preset=str(preset),
+            crf=int(crf),
+            creationflags=creationflags,
+            modo_filtro="script",
+        )
+        for modo_fb in ("slash_file", "inline"):
+            if proc.returncode == 0:
+                break
+            err_low = (proc.stderr or proc.stdout or "").strip().lower()
+            if "filter_complex" in err_low or "option not found" in err_low or "unrecognized option" in err_low:
+                proc = _ejecutar_ffmpeg_cortes(
+                    ffmpeg_bin=str(ffmpeg_bin),
+                    vod_path=str(vod_path),
+                    script_path=tmp_script,
+                    grafo=grafo,
+                    salida_mp4=str(salida_p),
+                    preset=str(preset),
+                    crf=int(crf),
+                    creationflags=creationflags,
+                    modo_filtro=modo_fb,
+                )
+            else:
+                break
 
-        kwargs_run: dict[str, Any] = {
-            "capture_output": True,
-            "text": True,
-            "encoding": "utf-8",
-            "errors": "replace",
-        }
-        if os.name == "nt":
-            kwargs_run["creationflags"] = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-
-        proc = subprocess.run(cmd, **kwargs_run)
         if proc.returncode != 0:
             detalle = (proc.stderr or proc.stdout or "").strip()
             if len(detalle) > 600:
                 detalle = detalle[-600:]
             raise RuntimeError(
-                f"FFmpeg falló al renderizar partida larga (código {proc.returncode})"
+                f"FFmpeg fall? al renderizar partida larga (c?digo {proc.returncode})"
                 + (f": {detalle}" if detalle else ".")
             )
         return str(salida_p)
