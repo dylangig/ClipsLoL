@@ -1,4 +1,4 @@
-﻿"""generador_miniatura_yt.py - Generador de miniaturas 1280x720 para Videos Largos de YouTube.
+"""generador_miniatura_yt.py - Generador de miniaturas 1280x720 para Videos Largos de YouTube.
 
 Compone miniaturas 1280x720 con Pillow usando assets oficiales de Riot (Data Dragon),
 eco frio parametrizado o frame del VOD, supersampling 2x en texto, soporte de skins y 0 a 4 items.
@@ -490,10 +490,6 @@ def analizar_zona_texto(img: Image.Image, lado_forzado: str | None = None) -> tu
     else:
         lado, libre_lado = "arriba_der", libre_der
     return lado, int(min(max(libre_lado, TEXTO_ANCHO_MIN), TEXTO_ANCHO_MAX))
-
-
-def elegir_zona_texto(splash: Image.Image) -> str:
-    return analizar_zona_texto(splash)[0]
 
 
 def _aplicar_vineta_suave(img: Image.Image, color_glow: tuple[int, int, int] | None = None) -> Image.Image:
@@ -988,47 +984,3 @@ def renderizar_miniatura_yt(
     return out_path
 
 
-def analizar_referencias_miniaturas(
-    carpeta_refs: str | Path,
-    salida_json: str | Path = "estilos_miniaturas.json",
-    gemini_api_key: str | None = None,
-) -> list[dict[str, Any]]:
-    carpeta = Path(carpeta_refs)
-    imagenes = [p for p in sorted(carpeta.glob("*")) if p.suffix.lower() in {".jpg", ".jpeg", ".png", ".webp"}][:8]
-    if not imagenes:
-        return PLANTILLAS_DEFAULT
-
-    key = (gemini_api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
-    if not key:
-        return PLANTILLAS_DEFAULT
-
-    partes: list[dict[str, Any]] = [
-        {
-            "text": (
-                "Analiza estas miniaturas de YouTube de League of Legends y devolve SOLO un JSON "
-                "(lista de 3 a 5 objetos) con plantillas reutilizables. Cada objeto debe tener exactamente: "
-                "nombre, descripcion, lado_sujeto ('derecha'|'izquierda'|'ambos'), "
-                "posicion_texto ('arriba_izq'|'centro_izq'|'arriba_centro'), "
-                "color_texto (hex), color_acento (hex), mostrar_badge (bool), angulo_texto (float)."
-            )
-        }
-    ]
-    for img_path in imagenes:
-        im = Image.open(img_path).convert("RGB")
-        im.thumbnail((512, 288))
-        buf = BytesIO()
-        im.save(buf, format="JPEG", quality=80)
-        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        partes.append({"inline_data": {"mime_type": "image/jpeg", "data": b64}})
-
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={key}"
-    payload = json.dumps({"contents": [{"parts": partes}]}).encode("utf-8")
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
-    with urllib.request.urlopen(req, timeout=30) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-
-    texto_resp = data["candidates"][0]["content"]["parts"][0]["text"]
-    m = re.search(r"\[.*\]", texto_resp, flags=re.S)
-    plantillas = json.loads(m.group(0)) if m else PLANTILLAS_DEFAULT
-    Path(salida_json).write_text(json.dumps(plantillas, ensure_ascii=False, indent=2), encoding="utf-8")
-    return plantillas

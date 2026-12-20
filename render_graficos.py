@@ -584,6 +584,228 @@ def _crop_constante(nombre, default):
         return default
 
 
+def _escapar_ruta_ffmpeg_sub(ruta: Path) -> str:
+    s = ruta.resolve().as_posix()
+    s = s.replace(":", "\\:")
+    s = s.replace("'", "\\'")
+    return s
+
+
+def construir_filtro_iconos_subtitulo(
+    eventos_iconos: list[dict] | None,
+    *,
+    lado: str = "izq",
+    tamano_px: int = 80,
+    y_px: int = 640,
+    margen_x: int = 72,
+    etiqueta_entrada: str = "[sub_v]",
+    etiqueta_salida: str = "[vout]",
+) -> tuple[list[str], str]:
+    """Construye inputs extra y cadena FFmpeg overlay para iconos PNG al lado del subtitulo."""
+    evs = [e for e in (eventos_iconos or []) if e.get("icono_path") and Path(e["icono_path"]).is_file()]
+    if not evs:
+        return [], ""
+
+    sz = max(32, min(180, int(tamano_px)))
+    x_pos = int(margen_x) if str(lado).lower() != "der" else f"W-{sz + int(margen_x)}"
+    y_pos = int(y_px)
+
+    # Deduplicar inputs por icono_path para no abrir el mismo PNG decenas de veces
+    rutas_unicas: list[str] = []
+    idx_por_ruta: dict[str, int] = {}
+    for ev in evs:
+        rp = str(ev["icono_path"])
+        if rp not in idx_por_ruta:
+            idx_por_ruta[rp] = len(rutas_unicas) + 1  # input 0 es el video
+            rutas_unicas.append(rp)
+
+    inputs_args: list[str] = []
+    for rp in rutas_unicas:
+        inputs_args.extend(["-i", rp])
+
+    # Agrupar rangos de tiempo por input de icono
+    rangos_por_input: dict[int, list[tuple[float, float]]] = {}
+    for ev in evs:
+        idx_in = idx_por_ruta[str(ev["icono_path"])]
+        ini = max(0.0, float(ev.get("inicio", 0.0)))
+        fin = max(ini + 0.05, float(ev.get("fin", ini)))
+        rangos_por_input.setdefault(idx_in, []).append((ini, fin))
+
+    partes: list[str] = []
+    actual = etiqueta_entrada
+    orden_inputs = list(rangos_por_input.items())
+    for step, (idx_in, rangos) in enumerate(orden_inputs):
+        es_ultimo = step == len(orden_inputs) - 1
+        out_lbl = etiqueta_salida if es_ultimo else f"[ic_v{step}]"
+        ic_lbl = f"[ic_s{step}]"
+        partes.append(f"[{idx_in}:v]scale={sz}:{sz}:flags=lanczos,format=rgba{ic_lbl}")
+        cond = "+".join(f"between(t,{ini:.3f},{fin:.3f})" for ini, fin in rangos)
+        partes.append(f"{actual}{ic_lbl}overlay=x={x_pos}:y={y_pos}:enable='{cond}':format=auto{out_lbl}")
+        actual = out_lbl
+
+    return inputs_args, ";".join(partes)
+
+
+def aplicar_subtitulos_e_iconos_clip(
+    video_entrada: str | Path,
+    video_salida: str | Path,
+    *,
+    ass_path: str | Path,
+    eventos_iconos: list[dict] | None = None,
+    lado_icono: str = "izq",
+    tamano_icono_px: int = 80,
+    y_icono_px: int = 640,
+    ffmpeg_bin: str = "ffmpeg",
+) -> Path:
+    """Quema un .ass (y opcionalmente iconos PNG de campeon) sobre un clip vertical."""
+    vin = Path(video_entrada)
+    vout = Path(video_salida)
+    ap = Path(ass_path)
+    if not vin.is_file():
+        raise FileNotFoundError(f"Video no encontrado: {vin}")
+    if not ap.is_file():
+        raise FileNotFoundError(f"Archivo ASS no encontrado: {ap}")
+
+    vout.parent.mkdir(parents=True, exist_ok=True)
+    sub_esc = _escapar_ruta_ffmpeg_sub(ap)
+    inputs_ic, filtro_ic = construir_filtro_iconos_subtitulo(
+        eventos_iconos,
+        lado=lado_icono,
+        tamano_px=tamano_icono_px,
+        y_px=y_icono_px,
+        etiqueta_entrada="[sub_v]",
+        etiqueta_salida="[vout]",
+    )
+    if filtro_ic:
+        fc = f"[0:v]subtitles='{sub_esc}'[sub_v];{filtro_ic}"
+    else:
+        fc = f"[0:v]subtitles='{sub_esc}'[vout]"
+
+    cmd = [
+        str(ffmpeg_bin),
+        "-y",
+        "-i",
+        str(vin),
+        *inputs_ic,
+        "-filter_complex",
+        fc,
+        "-map",
+        "[vout]",
+        "-map",
+        "0:a?",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        "-movflags",
+        "+faststart",
+        str(vout),
+    ]
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    r = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=creationflags,
+    )
+    if r.returncode != 0:
+        det = (r.stderr or r.stdout or "").strip()[-500:]
+        raise RuntimeError(f"FFmpeg fallo al quemar subtitulos/iconos: {det}")
+    return vout
+
+
+def aplicar_burbujas_subtitulo_clip(
+    video_entrada: str | Path,
+    video_salida: str | Path,
+    *,
+    burbujas: list[dict],
+    y_centro_px: int = 1340,
+    fade_in_s: float = 0.09,
+    fade_out_s: float = 0.12,
+    ffmpeg_bin: str = "ffmpeg",
+) -> Path:
+    """Superpone burbujas PNG (texto + avatar circular) con fade sutil de entrada/salida."""
+    vin = Path(video_entrada)
+    vout = Path(video_salida)
+    if not vin.is_file():
+        raise FileNotFoundError(f"Video no encontrado: {vin}")
+    items = [b for b in (burbujas or []) if b.get("png_path") and Path(b["png_path"]).is_file()]
+    if not items:
+        raise ValueError("No hay burbujas PNG validas para superponer.")
+
+    vout.parent.mkdir(parents=True, exist_ok=True)
+    inputs_args: list[str] = []
+    partes: list[str] = []
+    actual = "[0:v]"
+    for idx, b in enumerate(items, start=1):
+        ini = max(0.0, float(b.get("inicio", 0.0)))
+        fin = max(ini + 0.25, float(b.get("fin", ini)))
+        dur_in = min(float(fade_in_s), (fin - ini) * 0.35)
+        dur_out = min(float(fade_out_s), (fin - ini) * 0.35)
+        st_out = max(ini, fin - dur_out)
+        inputs_args.extend(["-loop", "1", "-t", f"{fin + 0.15:.3f}", "-i", str(b["png_path"])])
+        bf_lbl = f"[bf_{idx}]"
+        out_lbl = "[vout]" if idx == len(items) else f"[bv_{idx}]"
+        partes.append(
+            f"[{idx}:v]format=rgba,"
+            f"fade=t=in:st={ini:.3f}:d={dur_in:.3f}:alpha=1,"
+            f"fade=t=out:st={st_out:.3f}:d={dur_out:.3f}:alpha=1{bf_lbl}"
+        )
+        partes.append(
+            f"{actual}{bf_lbl}overlay=x=(W-w)/2:y={int(y_centro_px)}-h/2:"
+            f"enable='between(t,{ini:.3f},{fin:.3f})':format=auto{out_lbl}"
+        )
+        actual = out_lbl
+
+    cmd = [
+        str(ffmpeg_bin),
+        "-y",
+        "-i",
+        str(vin),
+        *inputs_args,
+        "-filter_complex",
+        ";".join(partes),
+        "-map",
+        "[vout]",
+        "-map",
+        "0:a?",
+        "-c:v",
+        "libx264",
+        "-preset",
+        "veryfast",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "copy",
+        "-movflags",
+        "+faststart",
+        str(vout),
+    ]
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    r = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=creationflags,
+    )
+    if r.returncode != 0:
+        det = (r.stderr or r.stdout or "").strip()[-500:]
+        raise RuntimeError(f"FFmpeg fallo al superponer burbujas de subtitulo: {det}")
+    return vout
+
+
 def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **kw):
     """Construye un filter_complex robusto para el layout vertical 1080x1920.
 
@@ -745,30 +967,6 @@ DURACION_TOPE_MANUAL = 45.0
 DURACION_TOPE_AUTO = 28.0
 
 
-def resolver_preset_ab(cfg=None, fecha=None, log=True):
-    """Resuelve el preset según ab_layout. Devuelve (nombre_preset, variante)."""
-    if not isinstance(cfg, dict):
-        cfg = {}
-    ab = cfg.get("ab_layout", "off")
-    if ab == "alternar_por_dia":
-        if fecha is None:
-            fecha = datetime.now().date()
-        try:
-            dia = fecha.day if hasattr(fecha, "day") else int(str(fecha)[8:10])
-        except Exception:
-            dia = datetime.now().day
-        if dia % 2 == 0:
-            variante = "v2"
-            preset = "Clásico LoL v2 (Gameplay 69%)"
-        else:
-            variante = "v1"
-            preset = "Clásico LoL v1"
-        if log:
-            print(f"[A/B] variante={variante} preset={preset} fecha={fecha}")
-        return preset, variante
-    preset = cfg.get("layout_preset") or cfg.get("preset") or "Clásico LoL v2 (Gameplay 69%)"
-    variante = "v2" if "v2" in str(preset) else "v1"
-    return preset, variante
 MAX_PUBLICACIONES_DIA = 2
 QUEMAR_GANCHO_VIDEO = True
 QUEMAR_CTA_CIERRE = True
@@ -1070,6 +1268,11 @@ def generar_overlay_png(texto, salida, gameplay_y=590, font_size=None, log=True,
             print(f"[Overlay] PIL no disponible: {e}")
         return None
     try:
+        try:
+            from titulos_ia import normalizar_ortografia_overlay
+            texto = normalizar_ortografia_overlay(texto, log=log)
+        except Exception:
+            pass
         salida = Path(salida)
         salida.parent.mkdir(parents=True, exist_ok=True)
         img = _crear_imagen_overlay_rgba(
@@ -1444,6 +1647,11 @@ def generar_watermark_overlay_png(plataforma, nombre, salida, gameplay_y=640, lo
     if not texto:
         return None
     try:
+        try:
+            from titulos_ia import normalizar_ortografia_overlay
+            texto = normalizar_ortografia_overlay(texto, log=log)
+        except Exception:
+            pass
         salida = Path(salida)
         salida.parent.mkdir(parents=True, exist_ok=True)
         w_canvas = int(globals().get("WIDTH_V", 1080))

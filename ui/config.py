@@ -1687,11 +1687,176 @@ def construir_vista_config(ctx: dict) -> dict:
         ),
     )
 
+    # ---------------------------------------- Selector / Descargador de modelo Whisper
+    _MODELOS_WHISPER = [
+        ("ggml-base.bin", "base (~142 MB · PCs muy humildes / CPU)"),
+        ("ggml-small.bin", "small (~466 MB · Recomendado CPU / integrados)"),
+        ("ggml-medium.bin", "medium (~1.5 GB · Balance)"),
+        ("ggml-large-v3-turbo.bin", "large-v3-turbo (~1.6 GB · GPU dedicada)"),
+    ]
+
+    def _dir_whisper_modelos() -> Path:
+        try:
+            from config_utils import WHISPER_CPP_DIR
+            return Path(WHISPER_CPP_DIR)
+        except Exception:
+            return Path(base_dir_fn()) / "whisper_cpp"
+
+    _modelo_actual_nombre = os.environ.get("WHISPER_CPP_MODEL", "ggml-small.bin")
+    _claves_wm = {k for k, _ in _MODELOS_WHISPER}
+    if _modelo_actual_nombre not in _claves_wm:
+        _modelo_actual_nombre = "ggml-small.bin"
+
+    dd_whisper_modelo = ft.Dropdown(
+        label="Modelo de Whisper (whisper.cpp)",
+        value=_modelo_actual_nombre,
+        options=[ft.DropdownOption(key=k, text=t) for k, t in _MODELOS_WHISPER],
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=10, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=10, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=12.5,
+        label_style=ft.TextStyle(size=11.5, color=MUTED),
+        expand=True,
+        dense=True,
+    )
+    bar_whisper_dl = ft.ProgressBar(value=0.0, visible=False, color=GOLD, bgcolor=SURFACE_ALT)
+    lbl_whisper_estado = ft.Text("", size=11.5, color=MUTED)
+    estado_wm: dict[str, Any] = {"descargando": False}
+
+    def _refrescar_estado_whisper(_e=None) -> None:
+        nom = str(dd_whisper_modelo.value or "ggml-small.bin")
+        destino = _dir_whisper_modelos() / nom
+        if destino.is_file() and destino.stat().st_size > 10_000_000:
+            mb = destino.stat().st_size / (1024 * 1024)
+            lbl_whisper_estado.value = f"Instalado ✓ ({mb:.0f} MB) en {destino.parent.name}/"
+            lbl_whisper_estado.color = GREEN
+        else:
+            lbl_whisper_estado.value = f"No descargado en {destino.parent.name}/{nom}"
+            lbl_whisper_estado.color = AMBER
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _descargar_whisper_click(_e=None) -> None:
+        if estado_wm["descargando"]:
+            return
+        import urllib.request
+
+        nom = str(dd_whisper_modelo.value or "ggml-small.bin")
+        destino = _dir_whisper_modelos() / nom
+        url = f"https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{nom}"
+        estado_wm["descargando"] = True
+        btn_descargar_wm.disabled = True
+        bar_whisper_dl.visible = True
+        bar_whisper_dl.value = 0.0
+        lbl_whisper_estado.value = f"Descargando {nom}..."
+        lbl_whisper_estado.color = GOLD
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_dl() -> None:
+            err = ""
+            tmp_p = destino.with_suffix(".tmp")
+            try:
+                destino.parent.mkdir(parents=True, exist_ok=True)
+                req = urllib.request.Request(url, headers={"User-Agent": "ClipsLoL/4.2"})
+                with urllib.request.urlopen(req, timeout=30) as resp:
+                    total = int(resp.headers.get("Content-Length") or 0)
+                    bajado = 0
+                    ultimo_pct = -1
+                    with open(tmp_p, "wb") as fh:
+                        while True:
+                            chunk = resp.read(512 * 1024)
+                            if not chunk:
+                                break
+                            fh.write(chunk)
+                            bajado += len(chunk)
+                            if total > 0:
+                                pct = int(bajado * 100 / total)
+                                if pct != ultimo_pct and (pct % 2 == 0 or pct == 100):
+                                    ultimo_pct = pct
+                                    def _ui_p(p=pct, b=bajado, t=total) -> None:
+                                        bar_whisper_dl.value = p / 100.0
+                                        lbl_whisper_estado.value = f"Descargando {nom}... {p}% ({b/(1024*1024):.0f}/{t/(1024*1024):.0f} MB)"
+                                        try:
+                                            page.update()
+                                        except Exception:
+                                            pass
+                                    dispatch_ui_fn(_ui_p)
+                os.replace(tmp_p, destino)
+            except Exception as ex:
+                err = str(ex)
+                try:
+                    tmp_p.unlink(missing_ok=True)
+                except OSError:
+                    pass
+
+            def _ui_fin() -> None:
+                estado_wm["descargando"] = False
+                btn_descargar_wm.disabled = False
+                bar_whisper_dl.visible = False
+                if err:
+                    lbl_whisper_estado.value = f"Error descarga: {err[:100]}"
+                    lbl_whisper_estado.color = RED
+                    mostrar_toast(f"Error descargando {nom}", tipo="error", page=page)
+                else:
+                    os.environ["WHISPER_CPP_MODEL"] = nom
+                    mostrar_toast(f"Modelo {nom} descargado ✓", page=page)
+                    _refrescar_estado_whisper()
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_ui_fin)
+
+        threading.Thread(target=_worker_dl, daemon=True).start()
+
+    def _activar_whisper_click(_e=None) -> None:
+        nom = str(dd_whisper_modelo.value or "ggml-small.bin")
+        destino = _dir_whisper_modelos() / nom
+        if not destino.is_file():
+            mostrar_toast(f"Primero descargá {nom}.", tipo="error", page=page)
+            return
+        os.environ["WHISPER_CPP_MODEL"] = nom
+        cfg_p = Path(base_dir_fn()) / "config.json"
+        try:
+            data = json.loads(cfg_p.read_text(encoding="utf-8")) if cfg_p.is_file() else {}
+            if not isinstance(data, dict):
+                data = {}
+            data["whisper_modelo"] = nom
+            tmp_c = cfg_p.with_suffix(".tmp")
+            tmp_c.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp_c, cfg_p)
+        except Exception:
+            pass
+        mostrar_toast(f"Modelo activo: {nom} (aplicá al reiniciar si ya cargó).", page=page)
+        log_fn(f"[CONFIG] Modelo Whisper seleccionado: {nom}")
+
+    dd_whisper_modelo.on_select = _refrescar_estado_whisper
+    btn_descargar_wm = boton("Descargar", icono=ft.Icons.DOWNLOAD, on_click=_descargar_whisper_click)
+    btn_usar_wm = boton("Usar este modelo", icono=ft.Icons.CHECK_CIRCLE, primario=True, on_click=_activar_whisper_click)
+    _refrescar_estado_whisper()
+
+    tarjeta_whisper_modelo = tarjeta(
+        titulo_seccion("Modelo de Whisper", ft.Icons.MIC),
+        subtitulo("Elegí y descargá el modelo acorde a tu PC (small recomendado para CPU/integrados, large-v3-turbo para GPU dedicada)."),
+        ft.Row([dd_whisper_modelo, btn_descargar_wm, btn_usar_wm], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        bar_whisper_dl,
+        lbl_whisper_estado,
+    )
+
     # Secciones de contenido
     sec_proveedores = ft.Column([tarjeta_proveedores], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
     sec_parametros = ft.Column([tarjeta_parametros], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
     sec_encuadre = ft.Column([tarjeta_encuadre], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
-    sec_avanzado = ft.Column([tarjeta_avanzado_general, tarjeta_respaldos, tarjeta_actualizaciones], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
+    sec_avanzado = ft.Column([tarjeta_avanzado_general, tarjeta_whisper_modelo, tarjeta_respaldos, tarjeta_actualizaciones], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
 
     config_content = ft.Container(expand=True, content=sec_proveedores)
 

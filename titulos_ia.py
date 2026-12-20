@@ -311,15 +311,6 @@ def registrar_gancho(gancho, historial=None):
 ganchos_usados_lote = set()
 
 
-def resetear_ganchos_lote() -> set:
-    """Limpia el set compartido (sin recrearlo) para mantener referencias."""
-    try:
-        ganchos_usados_lote.clear()
-    except Exception:
-        pass
-    return ganchos_usados_lote
-
-
 GANCHO_PALABRAS_PROHIBIDAS = {"carrió", "carrileó", "carrio", "carrileo"}
 
 
@@ -377,16 +368,6 @@ def validar_texto_overlay(texto, min_len=12, max_len=MAX_TEXTO_PORTADA, cta=None
         if gancho_identico_o_similar(t, refs):
             return False
     return True
-
-
-def _ultimas_palabras_ganchos(n=3, historial=None):
-    hist = list(historial) if historial is not None else _cargar_historial_ganchos()
-    out = []
-    for g in hist[-n:]:
-        w = str(g or "").split()
-        if w:
-            out.append(w[0].lower().strip("?!.¿¡"))
-    return out
 
 
 def generar_texto_portada(contexto="", campeon="", evento="", categoria="solokill", api_key="", cta=None,
@@ -654,6 +635,7 @@ def generar_ideas_cta(contexto_usuario="", campeon="", evento="", cantidad=3, ap
         f"- Referencia de estilo real del canal (NO copiar literal): {ejemplos_cta_ref}.\n"
         + (f"Biblioteca de estilo del canal:\n{bloque_estilo_cta}\n" if bloque_estilo_cta else "")
         + "- Máximo 34 caracteres cada una.\n"
+        "- Ortografía correcta en español: SIEMPRE con tildes y signos de apertura '¿' y '¡' en preguntas y exclamaciones.\n"
         "- SIN emojis, SIN hashtags, SIN comillas, SIN numeración.\n"
         "- PROHIBIDO frases pasivas genéricas ('Seguime para más contenido', 'Suscribite'), descripciones planas ('Campeón vs Campeón') "
         "y encuestas robóticas ('1 o 2', 'A o B', 'Nota del 1 al 10', 'Votá abajo').\n"
@@ -2280,9 +2262,64 @@ Reglas:
 - Generá ganchos de máximo 34 caracteres en español LATAM (priorizando preguntas cortas de debate o bando A vs. B).
 - Si existe Biblioteca de estilo del canal abajo, adoptá de forma natural su tono y muletillas sin copiar frases palabra por palabra.
 - No uses llamadas pasivas ("Seguime para más", "Suscribite", "Votá abajo", "Comentá abajo") ni encuestas robóticas ("1 o 2", "A o B").
+- Ortografía correcta en español: SIEMPRE con tildes y signos de apertura '¿' y '¡' en preguntas y exclamaciones.
 - Sin hashtags, sin comillas y sin emojis Unicode (el texto se quema sobre el video).
 - Devolvé exactamente {cantidad} opciones nuevas y distintas entre sí, una por línea, sin numeración.
 """
+
+
+_INTERROGATIVOS_INICIO = {
+    "que": "qué",
+    "como": "cómo",
+    "cuando": "cuándo",
+    "donde": "dónde",
+    "quien": "quién",
+    "quienes": "quiénes",
+    "cual": "cuál",
+    "cuales": "cuáles",
+    "cuanto": "cuánto",
+    "cuanta": "cuánta",
+    "cuantos": "cuántos",
+    "cuantas": "cuántas",
+}
+
+
+def normalizar_ortografia_overlay(texto: str, log: bool = True) -> str:
+    """Normalizacion limitada para gancho y CTA (NO adivina tildes de verbos).
+
+    - Quita punto final suelto (conserva '?', '!', '...').
+    - Restituye '¿'/'¡' si termina en '?' o '!' y loguea aviso si faltaba '¿'.
+    - Pone tilde solo en interrogativos al inicio de una pregunta.
+    - Mayuscula en la primera letra alfabetica.
+    """
+    t = re.sub(r"\s+", " ", str(texto or "")).strip()
+    if not t:
+        return t
+    if t.endswith(".") and not t.endswith("..."):
+        t = t.rstrip(".").strip()
+    if not t:
+        return t
+
+    if t.endswith("?"):
+        if "¿" not in t:
+            if log:
+                print(f"[AVISO][ORT] Pregunta sin '¿' de apertura: {t}")
+            t = "¿" + t
+        # Tilde solo en el interrogativo inicial de la pregunta
+        m_int = re.match(r"^(¿\s*)([A-Za-zÁÉÍÓÚáéíóúÑñ]+)\b(.*)$", t)
+        if m_int:
+            pref, pal, resto = m_int.groups()
+            reempl = _INTERROGATIVOS_INICIO.get(pal.lower())
+            if reempl:
+                t = f"{pref}{reempl}{resto}"
+    elif t.endswith("!") and "¡" not in t:
+        t = "¡" + t
+
+    for i, ch in enumerate(t):
+        if ch.isalpha():
+            t = t[:i] + ch.upper() + t[i + 1 :]
+            break
+    return t
 
 
 def generar_opciones_titulo(contexto_usuario, titulo_actual="", campeon="", api_key="", cantidad=3, base_dir=None, historial=None):

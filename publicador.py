@@ -149,10 +149,6 @@ def _fecha_hoy() -> str:
     return datetime.now(ZoneInfo("America/Los_Angeles")).date().isoformat()
 
 
-def _fecha_youtube_hoy() -> str:
-    return _fecha_hoy()
-
-
 _fecha_yt_hoy = _fecha_hoy
 _youtube_hoy_fecha = _fecha_hoy
 
@@ -764,14 +760,6 @@ def youtube_disponible(registro: dict) -> bool:
     info = _youtube_contador(registro)
     return int(info.get("cantidad", 0)) < _max_publicaciones_dia()
 
-def contar_publicaciones_hoy(registro: dict) -> int:
-    return int(_youtube_contador(registro).get("cantidad", 0))
-
-def cuota_disponible(registro: dict, max_diario: int | None = None) -> bool:
-    limite = _max_publicaciones_dia() if max_diario is None else max_diario
-    return int(_youtube_contador(registro).get("cantidad", 0)) < limite
-
-
 def _incrementar_youtube(registro: dict) -> None:
     info = _youtube_contador(registro)
     info["cantidad"] = int(info.get("cantidad", 0)) + 1
@@ -822,10 +810,6 @@ def tiktok_disponible(registro: dict, max_diario: int | None = None) -> bool:
         return True
     info = _tiktok_contador(registro)
     return int(info.get("cantidad", 0)) < limite
-
-
-def contar_publicaciones_tiktok_hoy(registro: dict) -> int:
-    return int(_tiktok_contador(registro).get("cantidad", 0))
 
 
 def _incrementar_tiktok(registro: dict) -> None:
@@ -1158,52 +1142,12 @@ def _cola_dir() -> Path:
     return base / str(nombre)
 
 
-def _intervalo_horas_default() -> int:
-    try:
-        return int(_config_publicador().get("intervalo_horas", 4))
-    except (TypeError, ValueError):
-        return 4
-
-
 def _mover_al_publicar() -> bool:
     cfg = _config_publicador()
     if "mover_al_publicar" in cfg:
         return bool(cfg.get("mover_al_publicar"))
     return True
 
-
-def _mover_clip_publicado(clip_path) -> None:
-    """Mueve un clip (carpeta o .mp4 suelto) a Clips_Publicados."""
-    import shutil
-    base = Path(globals().get("BASE_DIR", _ENV_DIR))
-    destino_dir = base / "Clips_Publicados"
-    destino_dir.mkdir(parents=True, exist_ok=True)
-    p = Path(clip_path)
-    if p.is_file():
-        dest = destino_dir / p.name
-        if dest.exists():
-            dest = destino_dir / f"{p.stem}_{int(time.time())}{p.suffix}"
-        try:
-            shutil.move(str(p), str(dest))
-        except Exception:
-            pass
-        json_path = p.with_suffix(".json")
-        if json_path.exists():
-            dest_json = destino_dir / json_path.name
-            if dest_json.exists():
-                dest_json = destino_dir / f"{json_path.stem}_{int(time.time())}.json"
-            try:
-                shutil.move(str(json_path), str(dest_json))
-            except Exception:
-                pass
-    else:
-        dest = destino_dir / p.name
-        if dest.exists():
-            dest = destino_dir / f"{p.name}_{int(time.time())}"
-        try:
-            shutil.move(str(p), str(dest))
-        except Exception:
-            pass
 
 def _normalizar_plataformas_objetivo(plataformas_objetivo) -> set:
     if isinstance(plataformas_objetivo, (list, tuple, set)):
@@ -2214,10 +2158,6 @@ def limpiar_video_fallback(ruta=None):
         pass
     _FALLBACK_TEMPORALES.discard(p)
     return None
-
-
-def _limpiar_fallback_temporales():
-    return limpiar_video_fallback(None)
 
 
 def _aplicar_portada_tiktok(page, ruta_portada, log_fn=None):
@@ -3356,11 +3296,6 @@ def _esperar_ms(page, ms):
         page.wait_for_timeout(ms)
     except Exception:
         time.sleep(ms / 1000.0)
-
-
-def _scroll_final_tiktok(page, owners=None):
-    """No-op para evitar scrolls repetitivos que suben y bajan la pantalla."""
-    return None
 
 
 _SEL_CAMPOS_FECHA = (

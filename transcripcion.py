@@ -145,10 +145,63 @@ def iterar_lineas_stream_bytes(stream, chunk_size: int = 256):
         yield buf.decode("utf-8", errors="replace")
 
 
+def construir_prompt_con_campeones(base: str, campeones: list[str] | None = None, max_chars: int = 240) -> str:
+    """Agrega los nombres de campeones de la partida al prompt de Whisper sin exceder max_chars."""
+    texto_base = str(base or "").strip()
+    if not campeones:
+        return texto_base
+    vistos: set[str] = set()
+    extras: list[str] = []
+    for c in campeones:
+        cs = str(c or "").strip()
+        if not cs:
+            continue
+        k = cs.lower()
+        if k in vistos or k in texto_base.lower():
+            continue
+        vistos.add(k)
+        extras.append(cs)
+    if not extras:
+        return texto_base
+    sufijo = " Campeones: " + ", ".join(extras) + "."
+    combinado = (texto_base + sufijo).strip()
+    return combinado[:max_chars] if len(combinado) > max_chars else combinado
+
+
+def cargar_word_timestamps(srt_path: str | Path) -> list[dict]:
+    """Lee timestamps por palabra (<srt>.words.json) si existen; si no, devuelve []."""
+    p = Path(srt_path)
+    cand = p.with_name(p.name + ".words.json")
+    if not cand.is_file():
+        return []
+    try:
+        data = json.loads(cand.read_text(encoding="utf-8"))
+        if isinstance(data, list):
+            return [w for w in data if isinstance(w, dict) and "inicio" in w and "fin" in w and "palabra" in w]
+    except Exception:
+        pass
+    return []
+
+
+def _guardar_word_timestamps(palabras: list[dict], srt_path: Path) -> Path | None:
+    if not palabras:
+        return None
+    dest = srt_path.with_name(srt_path.name + ".words.json")
+    try:
+        tmp = dest.with_suffix(".tmp")
+        tmp.write_text(json.dumps(palabras, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, dest)
+        return dest
+    except Exception:
+        return None
+
+
 def _whispercpp_correr(wav_path: Path, salida_base: str, modelo: Path, prefijo: str = "",
                        timings_out: dict | None = None,
                        ventana_idx: int | None = None,
-                       ventana_total: int | None = None) -> Path:
+                       ventana_total: int | None = None,
+                       prompt_override: str | None = None,
+                       word_timestamps: bool = False) -> Path:
     """Ejecuta whisper-cli sobre un wav y devuelve el .srt generado (salida_base + '.srt').
     Intenta usar --prompt con vocabulario LoL/rioplatense; si el binario no lo soporta, reintenta sin él."""
     srt_generado = Path(salida_base + ".srt")
@@ -167,7 +220,9 @@ def _whispercpp_correr(wav_path: Path, salida_base: str, modelo: Path, prefijo: 
             "--print-progress",
         ]
         if usar_prompt:
-            cmd += ["--prompt", WHISPER_PROMPT]
+            cmd += ["--prompt", prompt_override if prompt_override else WHISPER_PROMPT]
+        if word_timestamps:
+            cmd += ["--max-len", "1", "--split-on-word"]
         proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -251,7 +306,8 @@ def _fusionar_srt_partes(partes: list[tuple[Path, float]], destino: Path) -> int
     return n
 
 
-def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | None = None) -> Path | None:
+def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | None = None,
+                           prompt_override: str | None = None) -> Path | None:
     """Transcribe con whisper-cli.exe (backend Vulkan en la GPU). Los VODs largos se procesan por partes
     (WHISPER_PARTE_S segundos) y, si algo falla, la siguiente corrida retoma desde la última parte terminada."""
     modelo = modelo or WHISPER_CPP_MODEL
@@ -287,7 +343,7 @@ def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | Non
             )
             extraccion_s += time.perf_counter() - t_ext0
             t_cpp: dict = {}
-            _whispercpp_correr(wav_path, str(srt_path.with_suffix("")), modelo, timings_out=t_cpp, ventana_idx=1, ventana_total=1)
+            _whispercpp_correr(wav_path, str(srt_path.with_suffix("")), modelo, timings_out=t_cpp, ventana_idx=1, ventana_total=1, prompt_override=prompt_override)
             carga_modelo_s += float(t_cpp.get("carga_modelo_s", 0.0))
             inferencia_s += float(t_cpp.get("inferencia_s", 0.0))
             if not srt_path.exists():
@@ -339,7 +395,7 @@ def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | Non
             )
             extraccion_s += time.perf_counter() - t_ext0
             t_cpp = {}
-            _whispercpp_correr(wav, base, modelo, prefijo=etiqueta, timings_out=t_cpp, ventana_idx=i + 1, ventana_total=n_partes)
+            _whispercpp_correr(wav, base, modelo, prefijo=etiqueta, timings_out=t_cpp, ventana_idx=i + 1, ventana_total=n_partes, prompt_override=prompt_override)
             carga_modelo_s += float(t_cpp.get("carga_modelo_s", 0.0))
             inferencia_s += float(t_cpp.get("inferencia_s", 0.0))
             audio_proc_s += max(0.0, float(dur))
@@ -386,7 +442,8 @@ def _vad_disponible() -> bool:
     return any(p.is_file() for p in candidatos)
 
 
-def _transcribir_fasterwhisper(video_path: Path, srt_path: Path) -> Path | None:
+def _transcribir_fasterwhisper(video_path: Path, srt_path: Path, prompt_override: str | None = None,
+                               word_timestamps: bool = False) -> Path | None:
     """Transcribe con faster-whisper en CPU (fallback). Devuelve None si no es posible."""
     # Compatibilidad: este build de PyAV no acepta metadata_errors en av.open.
     try:
@@ -429,7 +486,8 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path) -> Path | None:
         try:
             segments, info = model.transcribe(
                 str(video_path), beam_size=5, language=WHISPER_LANGUAGE,
-                vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT,
+                vad_filter=usar_vad, initial_prompt=(prompt_override if prompt_override else WHISPER_INITIAL_PROMPT),
+                word_timestamps=bool(word_timestamps),
             )
         except (IndexError, ValueError, RuntimeError) as exc_dec:
             # Fallback ante contenedores raros o sin pista compatible con PyAV (ej. 'tuple index out of range').
@@ -447,7 +505,8 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path) -> Path | None:
             t_inf0 = time.perf_counter()
             segments, info = model.transcribe(
                 str(wav_fallback), beam_size=5, language=WHISPER_LANGUAGE,
-                vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT,
+                vad_filter=usar_vad, initial_prompt=(prompt_override if prompt_override else WHISPER_INITIAL_PROMPT),
+                word_timestamps=bool(word_timestamps),
             )
         duracion_total = float(getattr(info, "duration", 0) or 0)
 
@@ -550,12 +609,15 @@ def _segundos_de_marca_srt(marca: str) -> float | None:
     return h * 3600 + mi * 60 + s + ms / 1000
 
 
-def generar_srt_nativo(video_path: Path) -> Path | None:
+def generar_srt_nativo(video_path: Path, campeones_prompt: list[str] | None = None) -> Path | None:
     """Genera el .srt del VOD si no existe, usando el backend configurado."""
     srt_path = video_path.with_suffix(".srt")
     if srt_path.exists():
         print(f"⚡ El archivo SRT ya existe. Reutilizando '{srt_path.name}'.")
         return srt_path
+
+    prompt_cpp = construir_prompt_con_campeones(WHISPER_PROMPT, campeones_prompt)
+    prompt_fw = construir_prompt_con_campeones(WHISPER_INITIAL_PROMPT, campeones_prompt)
 
     backend = TRANSCRIBE_BACKEND
     intentos: list[tuple[str, Path | None]] = []
@@ -577,9 +639,9 @@ def generar_srt_nativo(video_path: Path) -> Path | None:
         etiqueta = nombre if modelo is None else f"{nombre} [{modelo.name}]"
         try:
             if nombre == "whispercpp":
-                resultado = _transcribir_whispercpp(video_path, srt_path, modelo=modelo)
+                resultado = _transcribir_whispercpp(video_path, srt_path, modelo=modelo, prompt_override=prompt_cpp)
             else:
-                resultado = _transcribir_fasterwhisper(video_path, srt_path)
+                resultado = _transcribir_fasterwhisper(video_path, srt_path, prompt_override=prompt_fw)
             if resultado is not None and resultado.exists():
                 repetidos = depurar_repeticiones_srt(resultado)
                 if repetidos:
@@ -635,12 +697,14 @@ def _srt_ventana_valido(path: Path) -> bool:
         return False
 
 
-def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]]) -> Path | None:
+def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], campeones_prompt: list[str] | None = None) -> Path | None:
     """Transcribe SOLO las ventanas de los clips (no las 8 horas) y devuelve un .srt 'ralo' con tiempos del VOD.
     Usa whisper.cpp si está disponible y cae automáticamente a faster-whisper ('small' en CPU) si no lo está.
     Se guarda en <vod>.ventanas/ventanas.srt para que no se confunda con una transcripción completa."""
     if not ventanas:
         return None
+    prompt_cpp = construir_prompt_con_campeones(WHISPER_PROMPT, campeones_prompt)
+    prompt_fw = construir_prompt_con_campeones(WHISPER_INITIAL_PROMPT, campeones_prompt)
 
     t_total_0 = time.perf_counter()
     extraccion_s = 0.0
@@ -728,6 +792,7 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]]) 
                             timings_out=t_cpp,
                             ventana_idx=n,
                             ventana_total=total_v,
+                            prompt_override=prompt_cpp,
                         )
                         carga_modelo_s += float(t_cpp.get("carga_modelo_s", 0.0))
                         inferencia_s += float(t_cpp.get("inferencia_s", 0.0))
@@ -738,7 +803,7 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]]) 
                         t_inf0 = time.perf_counter()
                         segments, _info = fw_model.transcribe(
                             str(wav), beam_size=5, language=WHISPER_LANGUAGE,
-                            vad_filter=usar_vad, initial_prompt=WHISPER_INITIAL_PROMPT,
+                            vad_filter=usar_vad, initial_prompt=prompt_fw,
                         )
                         bloques_v = []
                         for idx_s, seg in enumerate(segments, start=1):

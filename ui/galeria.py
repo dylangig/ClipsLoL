@@ -35,6 +35,7 @@ from ui.tema import (
     SURFACE_ALT,
     TEXT,
     abrir_dialogo,
+    badge_estado,
     boton,
     campo,
     cerrar_dialogo,
@@ -736,6 +737,453 @@ def construir_vista_galeria(ctx: dict) -> dict:
             ],
             spacing=14,
             vertical_alignment=ft.CrossAxisAlignment.START,
+        ),
+        padding=12,
+    )
+
+    # ---------------------------------------- Burbujas de subtítulos línea por línea con avatar circular
+    sub_dd_posicion = ft.Dropdown(
+        label="Posición vertical",
+        value="1340",
+        options=[
+            ft.DropdownOption(key="1340", text="Abajo seguro (recomendado)"),
+            ft.DropdownOption(key="1180", text="Centro del juego"),
+            ft.DropdownOption(key="960", text="Arriba (bajo el gancho)"),
+        ],
+        width=210,
+        dense=True,
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=12,
+        label_style=ft.TextStyle(size=11, color=MUTED),
+    )
+    sub_txt_todos_camp = ft.TextField(
+        label="Campeón para todas las líneas",
+        hint_text="Ej: Sylas",
+        width=185,
+        dense=True,
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+        border_color=BORDER,
+        focused_border_color=GOLD,
+        text_size=12,
+        label_style=ft.TextStyle(size=11, color=MUTED),
+    )
+    sub_lista_bloques_col = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO)
+    sub_estado_lbl = ft.Text("Cargá el .srt para elegir el campeón y editar cada línea por separado.", size=11.5, color=MUTED)
+    sub_ring = ft.ProgressRing(width=14, height=14, stroke_width=2, color=GOLD, visible=False)
+    sub_state: dict[str, Any] = {
+        "bloques": [],       # list[dict]
+        "filas_ui": [],      # list[tuple[dict, ft.TextField, ft.TextField]] (bloque, champ_tf, texto_tf)
+        "srt_path": None,
+        "opciones_champ": [],
+    }
+
+    def _aplicar_camp_a_todos(_e=None) -> None:
+        val = str(sub_txt_todos_camp.value or "").strip()
+        for _b, tf_c, _tf_t in sub_state["filas_ui"]:
+            tf_c.value = val
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _poblar_filas_subtitulos(bloques: list[dict[str, Any]], asignaciones: list[str] | None = None) -> None:
+        sub_lista_bloques_col.controls.clear()
+        sub_state["filas_ui"] = []
+        if not bloques:
+            sub_lista_bloques_col.controls.append(
+                ft.Text("No hay bloques cargados. Tocá 'Cargar .srt'.", size=12, color=MUTED, italic=True)
+            )
+            return
+
+        for idx, b in enumerate(bloques):
+            ini, fin = float(b["inicio"]), float(b["fin"])
+            camp_ini = (asignaciones[idx] if asignaciones and idx < len(asignaciones) else str(b.get("campeon") or ""))
+            tf_camp = ft.TextField(
+                label="Campeón",
+                hint_text="Sin icono",
+                value=camp_ini,
+                width=140,
+                dense=True,
+                filled=True,
+                fill_color=SURFACE,
+                border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+                border_color=BORDER,
+                focused_border_color=GOLD,
+                text_size=12,
+                label_style=ft.TextStyle(size=10, color=MUTED),
+            )
+            tf_txt = ft.TextField(
+                value=str(b.get("texto") or ""),
+                expand=True,
+                dense=True,
+                filled=True,
+                fill_color=CONSOLA_BG,
+                border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+                border_color=BORDER,
+                focused_border_color=GOLD,
+                text_size=12,
+            )
+            sub_state["filas_ui"].append((b, tf_camp, tf_txt))
+
+            def _eliminar_linea(_e=None, target_idx: int = idx) -> None:
+                nuevos_b: list[dict[str, Any]] = []
+                nuevos_c: list[str] = []
+                for j, (bj, tfc, tft) in enumerate(sub_state["filas_ui"]):
+                    if j == target_idx:
+                        continue
+                    nbj = dict(bj)
+                    nbj["texto"] = str(tft.value or "")
+                    nuevos_b.append(nbj)
+                    nuevos_c.append(str(tfc.value or "").strip())
+                sub_state["bloques"] = nuevos_b
+                _poblar_filas_subtitulos(nuevos_b, asignaciones=nuevos_c)
+                sub_estado_lbl.value = f"Línea eliminada ({len(nuevos_b)} restantes). Tocá 'Aplicar burbujas al video' para guardar."
+                sub_estado_lbl.color = AMBER
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            btn_del_linea = ft.IconButton(
+                icon=ft.Icons.DELETE_OUTLINE,
+                icon_size=18,
+                icon_color=RED,
+                tooltip="Eliminar esta frase",
+                on_click=_eliminar_linea,
+            )
+            sub_lista_bloques_col.controls.append(
+                ft.Container(
+                    bgcolor=SURFACE_ALT,
+                    border=ft.Border.all(1, BORDER),
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=6),
+                    content=ft.Row(
+                        [
+                            badge_estado(f"{_fmt_seg(ini)}-{_fmt_seg(fin)}", GOLD),
+                            tf_camp,
+                            tf_txt,
+                            btn_del_linea,
+                        ],
+                        spacing=8,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+
+    def _cargar_srt_clip_editor(_e=None) -> None:
+        carp = clip_actual.get("carpeta")
+        if not carp:
+            mostrar_toast("Seleccioná primero un clip en la galería.", tipo="error", page=page)
+            return
+        carp_p = Path(carp)
+        srt_cand = None
+        for nom in ("subtitulos.srt", "subtitles.srt"):
+            p = carp_p / nom
+            if p.is_file():
+                srt_cand = p
+                break
+        if srt_cand is None:
+            sub_estado_lbl.value = "Este clip no tiene subtitulos.srt en su carpeta."
+            sub_estado_lbl.color = AMBER
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+        import re as _re_sub
+        raw = srt_cand.read_text(encoding="utf-8", errors="replace")
+        pat = _re_sub.compile(r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)")
+        bloques: list[dict[str, Any]] = []
+        for blk in _re_sub.split(r"\r?\n\s*\r?\n", raw.strip()):
+            ls = [x.strip() for x in blk.splitlines() if x.strip()]
+            if len(ls) < 2:
+                continue
+            m = pat.search(ls[1] if len(ls) >= 3 and pat.search(ls[1]) else ls[0])
+            if not m:
+                continue
+            g = [int(x) for x in m.groups()]
+            ini = g[0] * 3600 + g[1] * 60 + g[2] + g[3] / 1000.0
+            fin = g[4] * 3600 + g[5] * 60 + g[6] + g[7] / 1000.0
+            txt = " ".join(ls[2:] if pat.search(ls[1]) else ls[1:]).strip()
+            if txt and fin > ini:
+                bloques.append({"inicio": ini, "fin": fin, "texto": txt})
+        sub_state["bloques"] = bloques
+        sub_state["srt_path"] = srt_cand
+        meta_c = _leer_json_dict(carp_p / "metadata.json")
+        sc = meta_c.get("subtitulos_config") if isinstance(meta_c.get("subtitulos_config"), dict) else {}
+        if sc.get("y_centro_px"):
+            sub_dd_posicion.value = str(sc["y_centro_px"])
+        asignaciones = sc.get("campeones_por_linea") if isinstance(sc.get("campeones_por_linea"), list) else None
+        _poblar_filas_subtitulos(bloques, asignaciones=asignaciones)
+        sub_estado_lbl.value = f"Cargadas {len(bloques)} líneas desde {srt_cand.name}."
+        sub_estado_lbl.color = GREEN
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _aplicar_subtitulos_iconos_click(_e=None) -> None:
+        carp = clip_actual.get("carpeta")
+        if not carp:
+            mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
+            return
+        carp_p = Path(carp)
+        vp = carp_p / "video.mp4"
+        if not vp.is_file():
+            mp4s = sorted(carp_p.glob("*.mp4"))
+            if not mp4s:
+                mostrar_toast("No se encontró video.mp4 en la carpeta del clip.", tipo="error", page=page)
+                return
+            vp = mp4s[0]
+        if not sub_state["filas_ui"] or sub_state["srt_path"] is None:
+            _cargar_srt_clip_editor()
+        if not sub_state["filas_ui"] or sub_state["srt_path"] is None:
+            mostrar_toast("No hay subtitulos.srt para aplicar.", tipo="error", page=page)
+            return
+
+        bloques_edit: list[dict[str, Any]] = []
+        campeones_linea: list[str] = []
+        for b, tf_c, tf_t in sub_state["filas_ui"]:
+            nuevo_txt = str(tf_t.value or "").strip()
+            camp_val = str(tf_c.value or "").strip()
+            if nuevo_txt:
+                bloques_edit.append({"inicio": b["inicio"], "fin": b["fin"], "texto": nuevo_txt, "campeon": camp_val})
+                campeones_linea.append(camp_val)
+
+        y_centro = int(str(sub_dd_posicion.value or "1340"))
+        cfg_sub = {
+            "modo": "burbujas",
+            "y_centro_px": y_centro,
+            "campeones_por_linea": campeones_linea,
+        }
+        sub_ring.visible = True
+        sub_estado_lbl.value = "Generando burbujas PNG y aplicando al video..."
+        sub_estado_lbl.color = GOLD
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_sub() -> None:
+            import shutil
+            import tempfile
+            err = ""
+            out_mp4 = carp_p / f"{vp.stem}_sub.mp4"
+            tmp_dir = Path(tempfile.mkdtemp(prefix="clipslol_burbujas_"))
+            try:
+                import subtitulos_ass as sa
+                import render_graficos as rg
+
+                srt_dest = Path(sub_state["srt_path"])
+                sa.guardar_bloques_srt(bloques_edit, srt_dest)
+                glos = sa.cargar_glosario_lol(_base_dir_edicion() / "glosario_lol.json")
+                cache_ic = _base_dir_edicion() / "cache_riot" / "champ_icons"
+                ffmpeg_bin = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
+                ffprobe_bin = _ubicar_binario_edicion("ffprobe") if callable(_ubicar_binario_edicion) else "ffprobe"
+                try:
+                    samples_clip, sr_clip, _pista_desc = sa.extraer_audio_clip_16k_mono(vp, ffmpeg_bin=ffmpeg_bin, ffprobe_bin=ffprobe_bin)
+                    bloques_voz = sa.ajustar_cues_a_voz_real(
+                        bloques_edit,
+                        samples_clip,
+                        sr_clip,
+                        descartar_cues_sin_voz=False,
+                    )
+                    adelanto_ritmo = 0.0  # ya se aplico un unico adelanto de 0.08 s en ajustar_cues_a_voz_real
+                    dur_clip_s = len(samples_clip) / float(sr_clip) if sr_clip > 0 else None
+                except Exception:
+                    bloques_voz = bloques_edit
+                    adelanto_ritmo = 0.08
+                    dur_clip_s = None
+
+                bloques_partidos = sa.partir_bloques_para_burbujas(
+                    bloques_voz,
+                    max_palabras=6,
+                    max_chars=38,
+                    max_dur_s=3.2,
+                )
+                bloques_ritmo = sa.ajustar_ritmo_bloques(
+                    bloques_partidos,
+                    adelanto_s=adelanto_ritmo,
+                    cola_s=0.18,
+                    dur_min_s=0.7,
+                    duracion_clip_s=dur_clip_s,
+                ) or bloques_partidos
+
+                burbujas: list[dict[str, Any]] = []
+                iconos_resueltos: dict[str, Path | None] = {}
+                for idx_b, b in enumerate(bloques_ritmo):
+                    txt_corr = sa.aplicar_glosario_lol(b["texto"], glosario=glos)
+                    camp_b = str(b.get("campeon") or "").strip()
+                    ic_p: Path | None = None
+                    if camp_b:
+                        k_c = camp_b.lower()
+                        if k_c not in iconos_resueltos:
+                            iconos_resueltos[k_c] = sa.obtener_icono_campeon_png(camp_b, cache_dir=cache_ic, permitir_descarga=True)
+                        ic_p = iconos_resueltos[k_c]
+                    png_p = tmp_dir / f"b_{idx_b:03d}.png"
+                    sa.renderizar_burbuja_subtitulo_png(
+                        txt_corr,
+                        png_p,
+                        icono_path=ic_p,
+                        tamano_icono=84,
+                        font_size=42,
+                    )
+                    burbujas.append({"inicio": b["inicio"], "fin": b["fin"], "png_path": png_p})
+
+                ffmpeg_bin = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
+                rg.aplicar_burbujas_subtitulo_clip(
+                    vp,
+                    out_mp4,
+                    burbujas=burbujas,
+                    y_centro_px=y_centro,
+                    ffmpeg_bin=ffmpeg_bin,
+                )
+
+                jp = carp_p / "metadata.json"
+                meta_d = _leer_json_dict(jp)
+                meta_d["subtitulos_config"] = cfg_sub
+                jp.write_text(json.dumps(meta_d, ensure_ascii=False, indent=2), encoding="utf-8")
+            except Exception as ex:
+                err = str(ex)
+            finally:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
+
+            def _ui_fin() -> None:
+                sub_ring.visible = False
+                if err:
+                    sub_estado_lbl.value = f"Error: {err[:110]}"
+                    sub_estado_lbl.color = RED
+                    mostrar_toast(f"Error subtítulos: {err[:80]}", tipo="error", page=page)
+                else:
+                    sub_estado_lbl.value = f"✅ Listo: {out_mp4.name} ({len(bloques_edit)} burbujas)"
+                    sub_estado_lbl.color = GREEN
+                    mostrar_toast(f"Subtítulos aplicados: {out_mp4.name}", page=page)
+                    try:
+                        _recargar_video_player_galeria(out_mp4)
+                    except Exception:
+                        pass
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            if callable(_dispatch_ui):
+                _dispatch_ui(_ui_fin)
+            else:
+                _ui_fin()
+
+        threading.Thread(target=_worker_sub, daemon=True).start()
+
+    sub_txt_glosario = ft.TextField(
+        label="Glosario LoL personalizado (formato: mal=bien, uno por línea)",
+        hint_text="Ej:\nyaso=Yasuo\ncasante=K'Sante\nbork=Hoja del Rey",
+        multiline=True,
+        min_lines=2,
+        max_lines=5,
+        filled=True,
+        fill_color=CONSOLA_BG,
+        border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+        border_color=BORDER,
+        focused_border_color=GOLD,
+        text_size=11.5,
+        label_style=ft.TextStyle(size=11, color=MUTED),
+    )
+
+    def _cargar_glosario_ui(_e=None) -> None:
+        gp = _base_dir_edicion() / "glosario_lol.json"
+        try:
+            import subtitulos_ass as sa
+            mapa = sa.cargar_glosario_lol(gp)
+            sub_txt_glosario.value = "\n".join(f"{k}={v}" for k, v in mapa.items())
+            if gp.is_file():
+                sub_estado_lbl.value = f"Glosario cargado ({len(mapa)} reglas incl. glosario_lol.json)."
+                sub_estado_lbl.color = GREEN
+            else:
+                sub_estado_lbl.value = f"Glosario base cargado ({len(mapa)} reglas). Guardá para crear glosario_lol.json."
+                sub_estado_lbl.color = MUTED
+        except Exception as ex:
+            sub_estado_lbl.value = f"Error cargando glosario: {ex}"
+            sub_estado_lbl.color = RED
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _guardar_glosario_ui(_e=None) -> None:
+        gp = _base_dir_edicion() / "glosario_lol.json"
+        mapa: dict[str, str] = {}
+        for ln in str(sub_txt_glosario.value or "").splitlines():
+            ls = ln.strip()
+            if not ls or "=" not in ls:
+                continue
+            k, v = ls.split("=", 1)
+            k_clean, v_clean = k.strip().lower(), v.strip()
+            if k_clean and v_clean:
+                mapa[k_clean] = v_clean
+        try:
+            gp.parent.mkdir(parents=True, exist_ok=True)
+            tmp_g = gp.with_suffix(".tmp")
+            tmp_g.write_text(json.dumps(mapa, ensure_ascii=False, indent=2), encoding="utf-8")
+            os.replace(tmp_g, gp)
+            sub_estado_lbl.value = f"✅ Glosario guardado: {len(mapa)} regla(s) en {gp.name}"
+            sub_estado_lbl.color = GREEN
+            mostrar_toast(f"Glosario LoL guardado ({len(mapa)} reglas)", page=page)
+        except Exception as ex:
+            sub_estado_lbl.value = f"Error guardando glosario: {ex}"
+            sub_estado_lbl.color = RED
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    _poblar_filas_subtitulos([])
+
+    tarjeta_subtitulos_iconos = tarjeta(
+        titulo_seccion("Subtítulos tipo burbuja con avatar de campeón", ft.Icons.CLOSED_CAPTION),
+        subtitulo("Elegí qué campeón dice cada línea (ej: Sylas en una, Heimerdinger en otra) y editá el texto."),
+        ft.Row(
+            [
+                sub_dd_posicion,
+                sub_txt_todos_camp,
+                boton("Aplicar a todos", icono=ft.Icons.DONE_ALL, on_click=_aplicar_camp_a_todos),
+            ],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        ft.Container(
+            height=220,
+            bgcolor=CONSOLA_BG,
+            border=ft.Border.all(1, BORDER),
+            border_radius=10,
+            padding=8,
+            content=sub_lista_bloques_col,
+        ),
+        ft.Row(
+            [
+                boton("Cargar .srt", icono=ft.Icons.DOWNLOAD, on_click=_cargar_srt_clip_editor),
+                boton("Aplicar burbujas al video", icono=ft.Icons.AUTO_FIX_HIGH, primario=True, on_click=_aplicar_subtitulos_iconos_click),
+                sub_ring,
+                ft.Container(content=sub_estado_lbl, expand=True),
+            ],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        ft.Divider(height=1, color=BORDER),
+        sub_txt_glosario,
+        ft.Row(
+            [
+                boton("Cargar glosario", icono=ft.Icons.MENU_BOOK, on_click=_cargar_glosario_ui),
+                boton("Guardar glosario_lol.json", icono=ft.Icons.SAVE, on_click=_guardar_glosario_ui),
+            ],
+            spacing=8,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         padding=12,
     )
@@ -2789,6 +3237,88 @@ def construir_vista_galeria(ctx: dict) -> dict:
         ),
     )
 
+    gal_tab_corte = ft.Column(
+        [
+            tarjeta(
+                titulo_seccion("Título y recorte del clip", ft.Icons.CONTENT_CUT),
+                ft.Row(
+                    [
+                        gal_titulo_edit,
+                        gal_sin_guardar,
+                        boton(
+                            "Guardar",
+                            icono=ft.Icons.SAVE,
+                            primario=True,
+                            on_click=lambda e: (
+                                _guardar_titulo_galeria(gal_titulo_edit.value),
+                                page.update(),
+                            ),
+                        ),
+                    ],
+                    spacing=8,
+                ),
+                ft.Column(
+                    [
+                        ft.Row([gal_inicio_lbl, gal_sel_lbl, gal_fin_lbl], spacing=12),
+                        gal_range_slider,
+                        ft.Row([gal_duracion, btn_sugerir_gal, btn_recortar_gal, btn_restaurar_gal], spacing=8),
+                    ],
+                    spacing=4,
+                ),
+                padding=12,
+            ),
+            metadata_panel,
+        ],
+        spacing=10,
+        scroll=ft.ScrollMode.AUTO,
+        expand=True,
+    )
+    gal_tab_gancho = ft.Column([tarjeta_editar_gancho], spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)
+    gal_tab_sub = ft.Column([tarjeta_subtitulos_iconos], spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)
+    gal_tab_zoom = ft.Column([tarjeta_edicion_rapida], spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)
+    gal_tab_montaje = ft.Column([tarjeta_compilador_montajes], spacing=10, scroll=ft.ScrollMode.AUTO, expand=True)
+    gal_vistas_flujo = [gal_tab_corte, gal_tab_gancho, gal_tab_sub, gal_tab_zoom, gal_tab_montaje]
+    gal_host_flujo = ft.Container(content=gal_tab_corte, expand=True)
+    gal_btns_flujo: list[ft.Button] = []
+
+    def _ir_paso_galeria(idx_g: int) -> None:
+        gal_host_flujo.content = gal_vistas_flujo[idx_g]
+        for j, bt in enumerate(gal_btns_flujo):
+            act = j == idx_g
+            bt.bgcolor = GOLD if act else SURFACE_ALT
+            bt.color = "#0A1018" if act else MUTED
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    for idx_g, (etq_g, ico_g) in enumerate(
+        (
+            ("1. Corte", ft.Icons.CONTENT_CUT),
+            ("2. Gancho", ft.Icons.AUTO_AWESOME),
+            ("3. Subtítulos", ft.Icons.CLOSED_CAPTION),
+            ("4. Zoom", ft.Icons.ZOOM_IN),
+            ("5. Montaje", ft.Icons.VIDEO_LIBRARY),
+        )
+    ):
+        act_ini = idx_g == 0
+        gal_btns_flujo.append(
+            ft.Button(
+                content=etq_g,
+                icon=ico_g,
+                height=32,
+                bgcolor=GOLD if act_ini else SURFACE_ALT,
+                color="#0A1018" if act_ini else MUTED,
+                on_click=lambda _e, j=idx_g: _ir_paso_galeria(j),
+                style=ft.ButtonStyle(
+                    shape=ft.RoundedRectangleBorder(radius=9),
+                    elevation=0,
+                    padding=ft.Padding.symmetric(horizontal=11, vertical=4),
+                    text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_500),
+                ),
+            )
+        )
+
     panel_reproductor = ft.Container(
         expand=True,
         padding=ft.Padding.only(left=14),
@@ -2843,41 +3373,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
                             expand=True,
                             content=ft.Column(
                                 [
-                                    tarjeta(
-                                        titulo_seccion("Título y recorte del clip", ft.Icons.CONTENT_CUT),
-                                        ft.Row(
-                                            [
-                                                gal_titulo_edit,
-                                                gal_sin_guardar,
-                                                boton(
-                                                    "Guardar",
-                                                    icono=ft.Icons.SAVE,
-                                                    primario=True,
-                                                    on_click=lambda e: (
-                                                        _guardar_titulo_galeria(gal_titulo_edit.value),
-                                                        page.update(),
-                                                    ),
-                                                ),
-                                            ],
-                                            spacing=8,
-                                        ),
-                                        ft.Column(
-                                            [
-                                                ft.Row([gal_inicio_lbl, gal_sel_lbl, gal_fin_lbl], spacing=12),
-                                                gal_range_slider,
-                                                ft.Row([gal_duracion, btn_sugerir_gal, btn_recortar_gal, btn_restaurar_gal], spacing=8),
-                                            ],
-                                            spacing=4,
-                                        ),
-                                        padding=12,
-                                    ),
-                                    metadata_panel,
-                                    tarjeta_editar_gancho,
-                                    tarjeta_edicion_rapida,
-                                    tarjeta_compilador_montajes,
+                                    ft.Row(gal_btns_flujo, spacing=6, wrap=True),
+                                    gal_host_flujo,
                                 ],
                                 spacing=10,
-                                scroll=ft.ScrollMode.AUTO,
                                 expand=True,
                             ),
                         ),

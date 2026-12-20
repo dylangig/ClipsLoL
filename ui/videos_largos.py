@@ -2198,6 +2198,15 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                         for p in partidas_det
                         if float(p.get("fin_vod_s", 0.0)) > float(p.get("inicio_vod_s", 0.0))
                     ]
+                    champs_det: list[str] = []
+                    for p in partidas_det:
+                        c_p = str(p.get("campeon") or "").strip()
+                        if c_p:
+                            champs_det.append(c_p)
+                        for r_p in (p.get("rivales") or []):
+                            if str(r_p or "").strip():
+                                champs_det.append(str(r_p).strip())
+                    estado_vl["campeones_partidas"] = champs_det
                     srt_txt = f" · SRT activo ({len(segs_srt)} frases)" if segs_srt else " · Sin SRT previo (solo eventos)"
                     lbl_resumen_vod.value = (
                         f"✅ {len(partidas_det)} partida(s) en {vod_path.name} "
@@ -2337,10 +2346,11 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                 from transcripcion import generar_srt_nativo, transcribir_ventanas
 
                 _sys.stdout = _CapturadorProgreso()  # type: ignore[assignment]
+                champs_p = list(estado_vl.get("campeones_partidas") or [])
                 if ventanas:
-                    srt_res = transcribir_ventanas(vod_path, ventanas)
+                    srt_res = transcribir_ventanas(vod_path, ventanas, campeones_prompt=champs_p)
                 if srt_res is None:
-                    srt_res = generar_srt_nativo(vod_path)
+                    srt_res = generar_srt_nativo(vod_path, campeones_prompt=champs_p)
             except Exception as ex:
                 err_s = str(ex)
             finally:
