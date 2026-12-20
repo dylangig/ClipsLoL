@@ -15,11 +15,13 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-PRE_EVENTO_DEFAULT_S = 11.0
-POST_EVENTO_DEFAULT_S = 4.0
+PRE_EVENTO_DEFAULT_S = 7.0
+POST_EVENTO_DEFAULT_S = 3.0
 MARGEN_VOZ_DEFAULT_S = 0.5
-MIN_CORTE_DEFAULT_S = 10.0
-MIN_HUECO_FUSION_DEFAULT_S = 4.0
+MIN_CORTE_DEFAULT_S = 6.0
+MIN_HUECO_FUSION_DEFAULT_S = 2.5
+EARLY_GAME_PROTEGIDO_DEFAULT_S = 120.0
+VOZ_CERCA_EVENTO_MAX_S = 15.0
 
 _EVENTOS_SISTEMA_IGNORADOS = frozenset({"minionsspawning"})
 _EPS = 1e-6
@@ -412,6 +414,10 @@ def generar_plan_cortes(
     margen_voz_s = float(cfg.get("margen_voz_s", MARGEN_VOZ_DEFAULT_S))
     min_corte_s = float(cfg.get("min_corte_s", MIN_CORTE_DEFAULT_S))
     min_hueco_fusion_s = float(cfg.get("min_hueco_fusion_s", MIN_HUECO_FUSION_DEFAULT_S))
+    early_game_protegido_s = max(0.0, float(cfg.get("early_game_protegido_s", EARLY_GAME_PROTEGIDO_DEFAULT_S)))
+    voz_sola_mantiene_tramo = bool(cfg.get("voz_sola_mantiene_tramo", False))
+    voz_cerca_evento_max_s = max(0.0, float(cfg.get("voz_cerca_evento_max_s", VOZ_CERCA_EVENTO_MAX_S)))
+    ignorar_voz_en_muertes = bool(cfg.get("ignorar_voz_en_muertes", False))
 
     muertes_raw = muertes_vod_s if muertes_vod_s is not None else cfg.get("muertes_vod_s")
     tramos_muerte_in: list[tuple[float, float]] = []
@@ -446,9 +452,27 @@ def generar_plan_cortes(
             ventanas_voz_raw.append(rng_v)
     ventanas_voz = _fusionar_intervalos(_acotar_intervalos(ventanas_voz_raw, ini_base, fin_base))
 
-    # Fusionar micro-huecos (< min_hueco_fusion_s) entre ventanas activas (eventos + voz)
+    # Voz que protege tramos: si voz_sola_mantiene_tramo=False, solo cerca de eventos (<= voz_cerca_evento_max_s)
+    if voz_sola_mantiene_tramo:
+        ventanas_voz_activas = ventanas_voz
+    else:
+        ventanas_voz_activas = [
+            (v_ini, v_fin)
+            for v_ini, v_fin in ventanas_voz
+            if any(
+                v_ini <= (e_fin + voz_cerca_evento_max_s) and v_fin >= (e_ini - voz_cerca_evento_max_s)
+                for e_ini, e_fin in ventanas_eventos
+            )
+        ]
+
+    # Proteger inicio / fase de linea (early game)
+    ventanas_early: list[tuple[float, float]] = []
+    if early_game_protegido_s > _EPS:
+        ventanas_early.append((ini_base, min(fin_base, ini_base + early_game_protegido_s)))
+
+    # Fusionar micro-huecos (< min_hueco_fusion_s) entre ventanas activas
     ventanas_activas = _fusionar_intervalos(
-        ventanas_eventos + ventanas_voz,
+        ventanas_early + ventanas_eventos + ventanas_voz_activas,
         brecha_max_s=min_hueco_fusion_s,
     )
 
@@ -460,9 +484,9 @@ def generar_plan_cortes(
         if (h_fin - h_ini) > min_corte_s + _EPS
     ]
 
-    # 3) Tramos de muerte -> cortar salvo donde haya voz
+    # 3) Tramos de muerte -> cortar salvo donde haya voz (o completo si ignorar_voz_en_muertes=True)
     muertes_acotadas = _fusionar_intervalos(_acotar_intervalos(tramos_muerte_in, ini_base, fin_base))
-    cortes_muerte = _restar_intervalos(muertes_acotadas, ventanas_voz)
+    cortes_muerte = muertes_acotadas if ignorar_voz_en_muertes else _restar_intervalos(muertes_acotadas, ventanas_voz)
 
     # 4) Unificar cortes etiquetando motivo y descartar micro-cortes (< min_hueco_fusion_s)
     todos_cortes_union = _fusionar_intervalos(cortes_inactividad + cortes_muerte, brecha_max_s=0.0)
@@ -593,6 +617,61 @@ def generar_filter_complex_cortes(tramos_conservar: list[dict | tuple]) -> str:
     return "\n".join(lineas)
 
 
+_ENCODER_CACHE: dict[str, str] = {}
+
+
+def _args_encoder(nombre_enc: str, preset: str, crf: int) -> list[str]:
+    q = str(int(crf))
+    if nombre_enc == "h264_nvenc":
+        return ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "vbr", "-cq", q]
+    if nombre_enc == "h264_amf":
+        return ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "cqp", "-qp_i", q, "-qp_p", q]
+    if nombre_enc == "h264_qsv":
+        return ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", q]
+    return ["-c:v", "libx264", "-preset", str(preset), "-crf", q]
+
+
+def detectar_encoder_video_largo(ffmpeg_bin: str = "ffmpeg") -> str:
+    """Detecta el mejor encoder H.264 disponible (nvenc -> amf -> qsv -> libx264)."""
+    clave = str(ffmpeg_bin or "ffmpeg")
+    if clave in _ENCODER_CACHE:
+        return _ENCODER_CACHE[clave]
+
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    for cand in ("h264_nvenc", "h264_amf", "h264_qsv"):
+        try:
+            r = subprocess.run(
+                [
+                    clave,
+                    "-v",
+                    "error",
+                    "-f",
+                    "lavfi",
+                    "-i",
+                    "color=black:s=256x256:d=0.1",
+                    "-frames:v",
+                    "1",
+                    *_args_encoder(cand, "veryfast", 21),
+                    "-f",
+                    "null",
+                    "-",
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=6,
+                check=False,
+                creationflags=creationflags,
+            )
+            if r.returncode == 0:
+                _ENCODER_CACHE[clave] = cand
+                return cand
+        except Exception:
+            continue
+
+    _ENCODER_CACHE[clave] = "libx264"
+    return "libx264"
+
+
 def _ejecutar_ffmpeg_cortes(
     ffmpeg_bin: str,
     vod_path: str,
@@ -603,6 +682,7 @@ def _ejecutar_ffmpeg_cortes(
     crf: int,
     creationflags: int,
     modo_filtro: str = "script",
+    encoder_nombre: str = "libx264",
 ) -> subprocess.CompletedProcess:
     if modo_filtro == "script":
         filtro_args = ["-filter_complex_script", script_path]
@@ -614,6 +694,8 @@ def _ejecutar_ffmpeg_cortes(
     cmd = [
         str(ffmpeg_bin),
         "-y",
+        "-hwaccel",
+        "auto",
         "-i",
         str(vod_path),
         *filtro_args,
@@ -621,12 +703,7 @@ def _ejecutar_ffmpeg_cortes(
         "[outv]",
         "-map",
         "[outa]",
-        "-c:v",
-        "libx264",
-        "-preset",
-        str(preset),
-        "-crf",
-        str(int(crf)),
+        *_args_encoder(encoder_nombre, preset, crf),
         "-c:a",
         "aac",
         "-movflags",
@@ -643,6 +720,102 @@ def _ejecutar_ffmpeg_cortes(
     )
 
 
+def _renderizar_stream_copy(
+    ffmpeg_bin: str,
+    vod_path: str,
+    tramos_conservar: list,
+    salida_mp4: str,
+    creationflags: int,
+) -> bool:
+    """Corte ultrarrapido por keyframe (-c copy + concat demuxer), ~5% CPU y sin perdida."""
+    import shutil
+
+    activos = _extraer_tramos_activos(tramos_conservar)
+    if not activos:
+        return False
+
+    tmp_dir = Path(tempfile.mkdtemp(prefix="clipslol_copy_"))
+    try:
+        segs: list[Path] = []
+        for idx, (ini, fin) in enumerate(activos):
+            dur = max(0.05, float(fin) - float(ini))
+            seg_path = tmp_dir / f"seg_{idx:04d}.mp4"
+            cmd_seg = [
+                str(ffmpeg_bin),
+                "-y",
+                "-v",
+                "error",
+                "-ss",
+                _fmt_seg_ffmpeg(ini),
+                "-i",
+                str(vod_path),
+                "-t",
+                _fmt_seg_ffmpeg(dur),
+                "-map",
+                "0:v:0",
+                "-map",
+                "0:a:0?",
+                "-c",
+                "copy",
+                "-avoid_negative_ts",
+                "make_zero",
+                str(seg_path),
+            ]
+            r = subprocess.run(
+                cmd_seg,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                creationflags=creationflags,
+            )
+            if r.returncode != 0 or not seg_path.is_file() or seg_path.stat().st_size == 0:
+                return False
+            segs.append(seg_path)
+
+        if len(segs) == 1:
+            shutil.move(str(segs[0]), str(salida_mp4))
+            return True
+
+        lista_txt = tmp_dir / "lista.txt"
+        lineas = []
+        for sp in segs:
+            ruta_esc = sp.resolve().as_posix().replace("'", "'\\''")
+            lineas.append(f"file '{ruta_esc}'")
+        lista_txt.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+
+        cmd_concat = [
+            str(ffmpeg_bin),
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(lista_txt),
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(salida_mp4),
+        ]
+        rc = subprocess.run(
+            cmd_concat,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=creationflags,
+        )
+        return rc.returncode == 0 and Path(salida_mp4).is_file() and Path(salida_mp4).stat().st_size > 0
+    except Exception:
+        return False
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
+
+
 def renderizar_partida_larga(
     vod_path: str,
     tramos_conservar: list,
@@ -650,54 +823,73 @@ def renderizar_partida_larga(
     ffmpeg_bin: str = "ffmpeg",
     preset: str = "veryfast",
     crf: int = 21,
+    encoder: str = "auto",
 ) -> str:
-    """Renderiza una partida recortada invocando FFmpeg con fallback entre versiones."""
-    grafo = generar_filter_complex_cortes(tramos_conservar)
+    """Renderiza una partida recortada: corte rapido -c copy con fallback a GPU (-hwaccel auto) / libx264."""
     salida_p = Path(salida_mp4)
     salida_p.parent.mkdir(parents=True, exist_ok=True)
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+
+    if encoder == "auto" and _renderizar_stream_copy(
+        ffmpeg_bin=str(ffmpeg_bin),
+        vod_path=str(vod_path),
+        tramos_conservar=tramos_conservar,
+        salida_mp4=str(salida_p),
+        creationflags=creationflags,
+    ):
+        return str(salida_p)
+
+    grafo = generar_filter_complex_cortes(tramos_conservar)
+    enc_sel = detectar_encoder_video_largo(str(ffmpeg_bin)) if encoder == "auto" else str(encoder)
+    encoders_intento = [enc_sel] if enc_sel == "libx264" else [enc_sel, "libx264"]
 
     fd, tmp_script = tempfile.mkstemp(prefix="clipslol_fc_", suffix=".txt")
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(grafo)
 
-        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
-        proc = _ejecutar_ffmpeg_cortes(
-            ffmpeg_bin=str(ffmpeg_bin),
-            vod_path=str(vod_path),
-            script_path=tmp_script,
-            grafo=grafo,
-            salida_mp4=str(salida_p),
-            preset=str(preset),
-            crf=int(crf),
-            creationflags=creationflags,
-            modo_filtro="script",
-        )
-        for modo_fb in ("slash_file", "inline"):
+        proc = None
+        for enc_actual in encoders_intento:
+            proc = _ejecutar_ffmpeg_cortes(
+                ffmpeg_bin=str(ffmpeg_bin),
+                vod_path=str(vod_path),
+                script_path=tmp_script,
+                grafo=grafo,
+                salida_mp4=str(salida_p),
+                preset=str(preset),
+                crf=int(crf),
+                creationflags=creationflags,
+                modo_filtro="script",
+                encoder_nombre=enc_actual,
+            )
+            for modo_fb in ("slash_file", "inline"):
+                if proc.returncode == 0:
+                    break
+                err_low = (proc.stderr or proc.stdout or "").strip().lower()
+                if "filter_complex" in err_low or "option not found" in err_low or "unrecognized option" in err_low:
+                    proc = _ejecutar_ffmpeg_cortes(
+                        ffmpeg_bin=str(ffmpeg_bin),
+                        vod_path=str(vod_path),
+                        script_path=tmp_script,
+                        grafo=grafo,
+                        salida_mp4=str(salida_p),
+                        preset=str(preset),
+                        crf=int(crf),
+                        creationflags=creationflags,
+                        modo_filtro=modo_fb,
+                        encoder_nombre=enc_actual,
+                    )
+                else:
+                    break
             if proc.returncode == 0:
                 break
-            err_low = (proc.stderr or proc.stdout or "").strip().lower()
-            if "filter_complex" in err_low or "option not found" in err_low or "unrecognized option" in err_low:
-                proc = _ejecutar_ffmpeg_cortes(
-                    ffmpeg_bin=str(ffmpeg_bin),
-                    vod_path=str(vod_path),
-                    script_path=tmp_script,
-                    grafo=grafo,
-                    salida_mp4=str(salida_p),
-                    preset=str(preset),
-                    crf=int(crf),
-                    creationflags=creationflags,
-                    modo_filtro=modo_fb,
-                )
-            else:
-                break
 
-        if proc.returncode != 0:
-            detalle = (proc.stderr or proc.stdout or "").strip()
+        if proc is None or proc.returncode != 0:
+            detalle = ((proc.stderr or proc.stdout) if proc else "").strip()
             if len(detalle) > 600:
                 detalle = detalle[-600:]
             raise RuntimeError(
-                f"FFmpeg fall? al renderizar partida larga (c?digo {proc.returncode})"
+                f"FFmpeg fall? al renderizar partida larga (c?digo {proc.returncode if proc else -1})"
                 + (f": {detalle}" if detalle else ".")
             )
         return str(salida_p)
@@ -709,6 +901,7 @@ def renderizar_partida_larga(
 
 
 __all__ = [
+    "detectar_encoder_video_largo",
     "detectar_partidas_vod",
     "generar_plan_cortes",
     "guardar_plan_cortes",

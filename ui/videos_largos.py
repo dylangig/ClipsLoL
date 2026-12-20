@@ -18,6 +18,11 @@ from typing import Any
 import flet as ft
 
 from gameplay_largo import (
+    EARLY_GAME_PROTEGIDO_DEFAULT_S,
+    MIN_CORTE_DEFAULT_S,
+    MIN_HUECO_FUSION_DEFAULT_S,
+    POST_EVENTO_DEFAULT_S,
+    PRE_EVENTO_DEFAULT_S,
     cargar_plan_cortes,
     detectar_partidas_vod,
     generar_plan_cortes,
@@ -443,6 +448,7 @@ def _construir_panel_subida_yt(
     rival_fn: Any,
     kda_str: str,
     on_subido_ok: Any,
+    embebido: bool = False,
 ) -> ft.Control:
     """Panel aislado para subir únicamente el video largo renderizado a YouTube."""
     ultima_prev = obtener_ultima_subida(ruta_plan_especifico)
@@ -638,6 +644,56 @@ def _construir_panel_subida_yt(
 
     btn_subir.on_click = _lanzar_subida
 
+    cuerpo_subida = ft.Column(
+        [
+            ft.Row([txt_yt_titulo], spacing=8),
+            ft.Row([dd_privacidad, txt_publish_at], spacing=8, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ft.Row([txt_token_path], spacing=8),
+            barra_subida,
+            ft.Row(
+                [
+                    btn_subir,
+                    btn_ver_yt,
+                    ring_subida,
+                    ft.Container(content=lbl_estado_subida, expand=True),
+                ],
+                spacing=8,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        ],
+        spacing=10,
+        tight=True,
+    )
+
+    if embebido:
+        return ft.Container(
+            bgcolor=SURFACE_ALT,
+            border=ft.Border.all(1, BORDER),
+            border_radius=10,
+            padding=16,
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Icon(ft.Icons.CLOUD_UPLOAD, size=18, color=GOLD),
+                            ft.Text("Subida aislada a YouTube", size=14, weight=ft.FontWeight.BOLD, color=TEXT),
+                        ],
+                        spacing=8,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Text(
+                        "Sube únicamente este video largo usando OAuth propio (`token_youtube_largos.json`) sin mezclar Shorts ni TikTok.",
+                        size=12,
+                        color=MUTED,
+                    ),
+                    ft.Divider(height=1, color=BORDER),
+                    cuerpo_subida,
+                ],
+                spacing=10,
+                tight=True,
+            ),
+        )
+
     return ft.Container(
         bgcolor=SURFACE_ALT,
         border=ft.Border.all(1, BORDER),
@@ -657,28 +713,7 @@ def _construir_panel_subida_yt(
             controls_padding=ft.Padding.only(left=12, right=12, bottom=12),
             icon_color=GOLD,
             collapsed_icon_color=MUTED,
-            controls=[
-                ft.Column(
-                    [
-                        ft.Row([txt_yt_titulo], spacing=8),
-                        ft.Row([dd_privacidad, txt_publish_at], spacing=8, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-                        ft.Row([txt_token_path], spacing=8),
-                        barra_subida,
-                        ft.Row(
-                            [
-                                btn_subir,
-                                btn_ver_yt,
-                                ring_subida,
-                                ft.Container(content=lbl_estado_subida, expand=True),
-                            ],
-                            spacing=8,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                    ],
-                    spacing=8,
-                    tight=True,
-                ),
-            ],
+            controls=[cuerpo_subida],
         ),
     )
 
@@ -713,6 +748,7 @@ def _construir_panel_miniatura_partida(
     titulo_panel: str = "Miniatura de YouTube (1280×720)",
     subtitulo_panel: str = "Elegí texto grande, recuadro inferior (KDA / FULL BUILD / CTA), skin e ítems.",
     expandido_inicial: bool = False,
+    embebido: bool = False,
 ) -> ft.Control:
     """Panel desplegable para armar y exportar la miniatura 1280x720 de una partida o libre (sin VOD)."""
     ruta_cfg = carpeta_salida_vod / f"{indice:02d}_{camp_slug}_miniatura.json"
@@ -1221,8 +1257,77 @@ def _construir_panel_miniatura_partida(
         if getattr(e, "data", "") in ("true", "True", True):
             _cargar_assets_si_falta()
 
-    if expandido_inicial:
+    if expandido_inicial or embebido:
         _cargar_assets_si_falta()
+
+    cuerpo_miniatura = ft.Row(
+        [
+            ft.Container(
+                width=368,
+                content=ft.Column(
+                    [
+                        preview_host,
+                        ft.Row(
+                            [ring_prev, ft.Container(content=lbl_estado_m, expand=True)],
+                            spacing=6,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ],
+                    spacing=6,
+                    tight=True,
+                ),
+            ),
+            ft.Container(
+                expand=True,
+                content=ft.Column(
+                    [
+                        ft.Row([txt_titulo], spacing=8),
+                        ft.Row([txt_badge], spacing=8),
+                        chips_presets_badge,
+                        ft.Row(
+                            [dd_campeon, dd_skin, dd_posicion] if permitir_elegir_campeon else [dd_skin, dd_posicion],
+                            spacing=8,
+                            wrap=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        ft.Row(
+                            [sw_espejar, sw_eco],
+                            spacing=14,
+                            wrap=True,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        txt_buscar_item,
+                        row_resultados_items,
+                        row_items_elegidos,
+                        ft.Row(
+                            [
+                                btn_generar_mini,
+                                ft.TextButton(
+                                    content="Refrescar preview",
+                                    on_click=lambda _e: _programar_preview(inmediato=True),
+                                ),
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ],
+                    spacing=8,
+                    tight=True,
+                ),
+            ),
+        ],
+        spacing=16,
+        vertical_alignment=ft.CrossAxisAlignment.START,
+    )
+
+    if embebido:
+        return ft.Container(
+            bgcolor=SURFACE_ALT,
+            border=ft.Border.all(1, BORDER),
+            border_radius=10,
+            padding=14,
+            content=cuerpo_miniatura,
+        )
 
     return ft.Container(
         bgcolor=SURFACE_ALT,
@@ -1244,67 +1349,7 @@ def _construir_panel_miniatura_partida(
             controls_padding=ft.Padding.only(left=12, right=12, bottom=12),
             icon_color=GOLD,
             collapsed_icon_color=MUTED,
-            controls=[
-                ft.Row(
-                    [
-                        ft.Container(
-                            width=368,
-                            content=ft.Column(
-                                [
-                                    preview_host,
-                                    ft.Row(
-                                        [ring_prev, ft.Container(content=lbl_estado_m, expand=True)],
-                                        spacing=6,
-                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                    ),
-                                ],
-                                spacing=6,
-                                tight=True,
-                            ),
-                        ),
-                        ft.Container(
-                            expand=True,
-                            content=ft.Column(
-                                [
-                                    ft.Row([txt_titulo], spacing=8),
-                                    ft.Row([txt_badge], spacing=8),
-                                    chips_presets_badge,
-                                    ft.Row(
-                                        [dd_campeon, dd_skin, dd_posicion] if permitir_elegir_campeon else [dd_skin, dd_posicion],
-                                        spacing=8,
-                                        wrap=True,
-                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                    ),
-                                    ft.Row(
-                                        [sw_espejar, sw_eco],
-                                        spacing=14,
-                                        wrap=True,
-                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                    ),
-                                    txt_buscar_item,
-                                    row_resultados_items,
-                                    row_items_elegidos,
-                                    ft.Row(
-                                        [
-                                            btn_generar_mini,
-                                            ft.TextButton(
-                                                content="Refrescar preview",
-                                                on_click=lambda _e: _programar_preview(inmediato=True),
-                                            ),
-                                        ],
-                                        spacing=8,
-                                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                                    ),
-                                ],
-                                spacing=8,
-                                tight=True,
-                            ),
-                        ),
-                    ],
-                    spacing=16,
-                    vertical_alignment=ft.CrossAxisAlignment.START,
-                ),
-            ],
+            controls=[cuerpo_miniatura],
         ),
     )
 
@@ -1489,7 +1534,30 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
         estado_p: dict[str, Any] = {
             "plan_base": None,
             "cortes_checks": [],  # list[tuple[dict, ft.Checkbox]]
+            "tab_activa": 0,      # 0=Cortes, 1=Miniatura, 2=Subir
+            "segmentos_srt": list(segmentos_srt or []),
         }
+
+        tiene_srt = bool(estado_p["segmentos_srt"])
+        dd_preset = ft.Dropdown(
+            label="Modo de recorte",
+            value="gameplay_yt",
+            options=[
+                ft.DropdownOption(key="gameplay_yt", text="Gameplay YT (equilibrado)"),
+                ft.DropdownOption(key="solo_muertes", text="Solo muertes (conservador)"),
+                ft.DropdownOption(key="highlights", text="Highlights / Resumen"),
+            ],
+            filled=True,
+            fill_color=SURFACE_ALT,
+            border={
+                ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+                ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+            },
+            text_size=12.5,
+            label_style=ft.TextStyle(size=11.5, color=MUTED),
+            width=260,
+            dense=True,
+        )
 
         chk_cortar_muertes = ft.Checkbox(
             label=f"Cortar muertes sin voz ({len(muertes_partida)})",
@@ -1498,10 +1566,24 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             check_color="#0A1018",
         )
         chk_cortar_silencios = ft.Checkbox(
-            label="Cortar silencios largos (>10s)",
+            label=f"Cortar tiempos muertos (>{int(MIN_CORTE_DEFAULT_S)}s)" if tiene_srt else "Cortar tiempos muertos largos (>35s)",
             value=True,
             active_color=GOLD,
             check_color="#0A1018",
+        )
+        chk_ignorar_voz = ft.Checkbox(
+            label="Ignorar voz (partida en call)",
+            value=False,
+            active_color=GOLD,
+            check_color="#0A1018",
+            visible=tiene_srt,
+        )
+        chk_muertes_completas = ft.Checkbox(
+            label="Cortar pantalla gris completa",
+            value=False,
+            active_color=GOLD,
+            check_color="#0A1018",
+            visible=tiene_srt,
         )
 
         opciones_rival = [ft.DropdownOption(key="", text="Sin rival (solo campeón)")] + [
@@ -1617,15 +1699,19 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                 estado_p["cortes_checks"].append((corte, chk_c))
 
                 color_m = _color_motivo_corte(motivo)
+                es_largo = "inactividad" in motivo.lower() and c_dur > 60.0
+                badges_fila = [badge_estado(motivo, color_m)]
+                if es_largo:
+                    badges_fila.append(badge_estado(">60s", AMBER))
                 fila_corte = ft.Container(
                     bgcolor=SURFACE,
-                    border=ft.Border.all(1, BORDER),
+                    border=ft.Border.all(1, AMBER if es_largo else BORDER),
                     border_radius=8,
-                    padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                    padding=ft.Padding.symmetric(horizontal=10, vertical=3),
                     content=ft.Row(
                         [
                             ft.Container(content=chk_c, expand=True),
-                            badge_estado(motivo, color_m),
+                            ft.Row(badges_fila, spacing=6, tight=True),
                         ],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -1642,26 +1728,63 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                 lbl_estado_render.color = GOLD
                 return
 
-            cfg_cortes: dict[str, Any] = {
-                "min_corte_s": 10.0 if bool(chk_cortar_silencios.value) else 1e9,
-                "min_hueco_fusion_s": 4.0,
-                "muertes_vod_s": muertes_partida if bool(chk_cortar_muertes.value) else [],
-            }
+            preset = str(dd_preset.value or "gameplay_yt")
+            ignorar_voz = bool(chk_ignorar_voz.value)
+            muertes_completas = bool(chk_muertes_completas.value)
+            segs_act = [] if ignorar_voz else estado_p["segmentos_srt"]
+            con_srt = bool(segs_act)
+            cortar_sil = bool(chk_cortar_silencios.value)
+
+            if preset == "solo_muertes":
+                cfg_cortes: dict[str, Any] = {
+                    "min_corte_s": 1e9,
+                    "min_hueco_fusion_s": MIN_HUECO_FUSION_DEFAULT_S,
+                    "early_game_protegido_s": 0.0,
+                    "voz_sola_mantiene_tramo": False,
+                    "ignorar_voz_en_muertes": muertes_completas,
+                    "muertes_vod_s": muertes_partida if bool(chk_cortar_muertes.value) else [],
+                }
+            elif preset == "highlights":
+                cfg_cortes = {
+                    "pre_evento_s": 6.0,
+                    "post_evento_s": 2.5,
+                    "min_corte_s": 5.0 if cortar_sil else 1e9,
+                    "min_hueco_fusion_s": 2.0,
+                    "early_game_protegido_s": 90.0,
+                    "voz_sola_mantiene_tramo": False,
+                    "ignorar_voz_en_muertes": muertes_completas,
+                    "muertes_vod_s": muertes_partida if bool(chk_cortar_muertes.value) else [],
+                }
+            else:
+                # gameplay_yt (default): mas aire sin SRT para no recortar fase de linea
+                cfg_cortes = {
+                    "pre_evento_s": PRE_EVENTO_DEFAULT_S if con_srt else 14.0,
+                    "post_evento_s": POST_EVENTO_DEFAULT_S if con_srt else 6.0,
+                    "min_corte_s": (MIN_CORTE_DEFAULT_S if con_srt else 35.0) if cortar_sil else 1e9,
+                    "min_hueco_fusion_s": MIN_HUECO_FUSION_DEFAULT_S if con_srt else 4.0,
+                    "early_game_protegido_s": EARLY_GAME_PROTEGIDO_DEFAULT_S if con_srt else 180.0,
+                    "voz_sola_mantiene_tramo": False,
+                    "ignorar_voz_en_muertes": muertes_completas,
+                    "muertes_vod_s": muertes_partida if bool(chk_cortar_muertes.value) else [],
+                }
+
             nuevo_plan = generar_plan_cortes(
                 inicio_vod_s=ini_vod_s,
                 fin_vod_s=fin_vod_s,
                 eventos_vod_s=eventos_partida,
-                segmentos_srt=segmentos_srt,
+                segmentos_srt=segs_act,
                 config=cfg_cortes,
             )
             _poblar_lista_cortes(nuevo_plan)
             if e is not None:
-                lbl_estado_render.value = "Cortes recalculados."
+                lbl_estado_render.value = f"Cortes recalculados ({preset})."
                 lbl_estado_render.color = CYAN
                 try:
                     page.update()
                 except Exception:
                     pass
+
+        dd_preset.on_select = lambda _e: recalcular_cortes_partida(_e)
 
         def _marcar_todos_cortes(valor: bool) -> None:
             for _, chk in estado_p["cortes_checks"]:
@@ -1799,133 +1922,188 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
         def _marcar_subido_header(_url: str) -> None:
             badge_subido_yt.visible = True
 
-        tile = ft.ExpansionTile(
-            title=ft.Row(
-                [
-                    ft.Icon(ft.Icons.SPORTS_ESPORTS, size=18, color=GOLD),
-                    ft.Text(titulo_header, size=13.5, weight=ft.FontWeight.BOLD, color=TEXT),
-                    badge_estado(resultado, color_res),
-                    badge_estado(f"KDA {k_val}/{d_val}/{a_val}", GOLD),
-                    badge_subido_yt,
-                ],
-                spacing=8,
-                wrap=True,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
-            ),
-            subtitle=lbl_subtitulo_tile,
-            expanded=(indice == 1),
-            tile_padding=ft.Padding.symmetric(horizontal=14, vertical=6),
-            controls_padding=ft.Padding.only(left=14, right=14, bottom=14),
-            icon_color=GOLD,
-            collapsed_icon_color=MUTED,
-            controls=[
-                ft.Column(
-                    [
-                        ft.Divider(height=1, color=BORDER),
-                        ft.Row(
-                            [
-                                dd_rival,
-                                ft.Column(
-                                    [
-                                        lbl_duraciones,
-                                        lbl_archivo_destino,
-                                    ],
-                                    spacing=3,
-                                    tight=True,
-                                ),
-                            ],
-                            spacing=14,
-                            wrap=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        ft.Row(
-                            [
-                                chk_cortar_muertes,
-                                chk_cortar_silencios,
-                                btn_recalcular,
-                            ],
-                            spacing=12,
-                            wrap=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        ft.Row(
-                            [
-                                ft.Text(
-                                    "Cortes propuestos (destildá cualquiera que quieras conservar):",
-                                    size=12,
-                                    weight=ft.FontWeight.W_600,
-                                    color=TEXT,
-                                    expand=True,
-                                ),
-                                ft.TextButton(
-                                    content="Marcar todos",
-                                    on_click=lambda e: _marcar_todos_cortes(True),
-                                ),
-                                ft.TextButton(
-                                    content="Destildar todos",
-                                    on_click=lambda e: _marcar_todos_cortes(False),
-                                ),
-                            ],
-                            spacing=4,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        ft.Container(
-                            height=210,
-                            bgcolor=CONSOLA_BG,
-                            border=ft.Border.all(1, BORDER),
-                            border_radius=10,
-                            padding=8,
-                            content=lista_cortes_col,
-                        ),
-                        _construir_panel_miniatura_partida(
-                            page=page,
-                            dispatch_ui_fn=dispatch_ui_fn,
-                            log_fn=log_fn,
-                            cache_dir=Path(base_dir_fn()) / "cache_riot",
-                            carpeta_salida_vod=carpeta_salida_vod,
-                            indice=indice,
-                            campeon=campeon,
-                            camp_slug=camp_slug,
-                            kda_str=f"{k_val}/{d_val}/{a_val}",
-                        ),
-                        _construir_panel_subida_yt(
-                            page=page,
-                            dispatch_ui_fn=dispatch_ui_fn,
-                            log_fn=log_fn,
-                            base_dir=Path(base_dir_fn()),
-                            carpeta_salida_vod=carpeta_salida_vod,
-                            ruta_plan_especifico=ruta_plan_especifico,
-                            indice=indice,
-                            campeon=campeon,
-                            camp_slug=camp_slug,
-                            rival_fn=lambda: dd_rival.value,
-                            kda_str=f"{k_val}/{d_val}/{a_val}",
-                            on_subido_ok=_marcar_subido_header,
-                        ),
-                        barra_progreso_p,
-                        ft.Row(
-                            [
-                                btn_renderizar,
-                                btn_abrir_carpeta_partida,
-                                ring_render_p,
-                                ft.Container(content=lbl_estado_render),
-                            ],
-                            spacing=10,
-                            wrap=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                    ],
-                    spacing=10,
-                    tight=True,
-                )
-            ],
+        lbl_info_srt = ft.Text(
+            f"SRT activo ({len(estado_p['segmentos_srt'])} frases)" if tiene_srt else "Sin SRT (solo eventos · se recomienda Generar SRT arriba)",
+            size=11.5,
+            color=GREEN if tiene_srt else AMBER,
         )
+
+        vista_tab_cortes = ft.Row(
+            [
+                ft.Container(
+                    width=330,
+                    bgcolor=SURFACE_ALT,
+                    border=ft.Border.all(1, BORDER),
+                    border_radius=10,
+                    padding=14,
+                    content=ft.Column(
+                        [
+                            dd_rival,
+                            dd_preset,
+                            lbl_info_srt,
+                            ft.Divider(height=1, color=BORDER),
+                            chk_cortar_muertes,
+                            chk_cortar_silencios,
+                            chk_ignorar_voz,
+                            chk_muertes_completas,
+                            btn_recalcular,
+                            ft.Divider(height=1, color=BORDER),
+                            lbl_duraciones,
+                            lbl_archivo_destino,
+                            barra_progreso_p,
+                            ft.Row(
+                                [btn_renderizar, btn_abrir_carpeta_partida],
+                                spacing=8,
+                                wrap=True,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            ft.Row(
+                                [ring_render_p, ft.Container(content=lbl_estado_render, expand=True)],
+                                spacing=6,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                        ],
+                        spacing=8,
+                        tight=True,
+                    ),
+                ),
+                ft.Container(
+                    expand=True,
+                    bgcolor=CONSOLA_BG,
+                    border=ft.Border.all(1, BORDER),
+                    border_radius=10,
+                    padding=10,
+                    content=ft.Column(
+                        [
+                            ft.Row(
+                                [
+                                    ft.Text(
+                                        "Cortes propuestos (destildá los que quieras conservar):",
+                                        size=12,
+                                        weight=ft.FontWeight.W_600,
+                                        color=TEXT,
+                                        expand=True,
+                                    ),
+                                    ft.TextButton(content="Marcar todos", on_click=lambda e: _marcar_todos_cortes(True)),
+                                    ft.TextButton(content="Destildar todos", on_click=lambda e: _marcar_todos_cortes(False)),
+                                ],
+                                spacing=4,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            ft.Container(content=lista_cortes_col, expand=True),
+                        ],
+                        spacing=6,
+                        expand=True,
+                    ),
+                ),
+            ],
+            spacing=12,
+            expand=True,
+            vertical_alignment=ft.CrossAxisAlignment.START,
+        )
+
+        vista_tab_miniatura = _construir_panel_miniatura_partida(
+            page=page,
+            dispatch_ui_fn=dispatch_ui_fn,
+            log_fn=log_fn,
+            cache_dir=Path(base_dir_fn()) / "cache_riot",
+            carpeta_salida_vod=carpeta_salida_vod,
+            indice=indice,
+            campeon=campeon,
+            camp_slug=camp_slug,
+            kda_str=f"{k_val}/{d_val}/{a_val}",
+            embebido=True,
+        )
+
+        vista_tab_subida = _construir_panel_subida_yt(
+            page=page,
+            dispatch_ui_fn=dispatch_ui_fn,
+            log_fn=log_fn,
+            base_dir=Path(base_dir_fn()),
+            carpeta_salida_vod=carpeta_salida_vod,
+            ruta_plan_especifico=ruta_plan_especifico,
+            indice=indice,
+            campeon=campeon,
+            camp_slug=camp_slug,
+            rival_fn=lambda: dd_rival.value,
+            kda_str=f"{k_val}/{d_val}/{a_val}",
+            on_subido_ok=_marcar_subido_header,
+            embebido=True,
+        )
+
+        panel_tab_activo = ft.Container(content=vista_tab_cortes, expand=True)
+        vistas_tabs = [vista_tab_cortes, vista_tab_miniatura, vista_tab_subida]
+        botones_subtab: list[ft.Button] = []
+
+        def _seleccionar_subtab(idx_t: int) -> None:
+            estado_p["tab_activa"] = idx_t
+            panel_tab_activo.content = vistas_tabs[idx_t]
+            for j, bt in enumerate(botones_subtab):
+                act = j == idx_t
+                bt.bgcolor = GOLD if act else SURFACE_ALT
+                bt.color = "#0A1018" if act else MUTED
+            try:
+                page.update()
+            except Exception:
+                pass
+
+        for idx_t, (etq_t, ico_t) in enumerate(
+            (
+                ("1. Cortes", ft.Icons.CONTENT_CUT),
+                ("2. Miniatura", ft.Icons.AUTO_AWESOME),
+                ("3. Subir a YouTube", ft.Icons.CLOUD_UPLOAD),
+            )
+        ):
+            act_ini = idx_t == 0
+            botones_subtab.append(
+                ft.Button(
+                    content=etq_t,
+                    icon=ico_t,
+                    height=34,
+                    bgcolor=GOLD if act_ini else SURFACE_ALT,
+                    color="#0A1018" if act_ini else MUTED,
+                    on_click=lambda _e, j=idx_t: _seleccionar_subtab(j),
+                    style=ft.ButtonStyle(
+                        shape=ft.RoundedRectangleBorder(radius=9),
+                        elevation=0,
+                        padding=ft.Padding.symmetric(horizontal=14, vertical=6),
+                    ),
+                )
+            )
 
         return ft.Container(
             bgcolor=SURFACE,
             border=ft.Border.all(1, BORDER),
             border_radius=12,
-            content=tile,
+            padding=14,
+            expand=True,
+            content=ft.Column(
+                [
+                    ft.Row(
+                        [
+                            ft.Row(
+                                [
+                                    ft.Icon(ft.Icons.SPORTS_ESPORTS, size=18, color=GOLD),
+                                    ft.Text(titulo_header, size=14, weight=ft.FontWeight.BOLD, color=TEXT),
+                                    badge_estado(resultado, color_res),
+                                    badge_estado(f"KDA {k_val}/{d_val}/{a_val}", GOLD),
+                                    badge_subido_yt,
+                                ],
+                                spacing=8,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                            ft.Row(botones_subtab, spacing=6, tight=True),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        wrap=True,
+                    ),
+                    ft.Divider(height=1, color=BORDER),
+                    panel_tab_activo,
+                ],
+                spacing=10,
+                expand=True,
+            ),
         )
 
     def detectar_partidas_click() -> None:
@@ -2015,21 +2193,65 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                     estado_vl["vod_inicio_epoch"] = vod_ini_ep
                     estado_vl["vod_duracion_s"] = vod_dur_s
                     estado_vl["segmentos_srt"] = segs_srt
-                    srt_txt = f" · SRT de voz activo ({len(segs_srt)} frases)" if segs_srt else " · Sin SRT previo (solo eventos)"
+                    estado_vl["ventanas_partidas"] = [
+                        (float(p["inicio_vod_s"]), float(p["fin_vod_s"]))
+                        for p in partidas_det
+                        if float(p.get("fin_vod_s", 0.0)) > float(p.get("inicio_vod_s", 0.0))
+                    ]
+                    srt_txt = f" · SRT activo ({len(segs_srt)} frases)" if segs_srt else " · Sin SRT previo (solo eventos)"
                     lbl_resumen_vod.value = (
-                        f"✅ {len(partidas_det)} partida(s) detectada(s) en {vod_path.name} "
-                        f"(duración VOD: {_fmt_mmss(vod_dur_s)}{srt_txt})."
+                        f"✅ {len(partidas_det)} partida(s) en {vod_path.name} "
+                        f"({_fmt_mmss(vod_dur_s)}{srt_txt})."
                     )
                     lbl_resumen_vod.color = GREEN
-                    for p_dict in partidas_det:
-                        contenedor_partidas.controls.append(
-                            _construir_tarjeta_partida(
-                                partida=p_dict,
-                                vod_path=vod_path,
-                                vod_inicio_epoch=vod_ini_ep,
-                                segmentos_srt=segs_srt,
-                            )
+                    panel_miniatura_rapida.visible = False
+                    btn_generar_srt.visible = not bool(segs_srt)
+                    tarjetas_det = [
+                        _construir_tarjeta_partida(
+                            partida=p_dict,
+                            vod_path=vod_path,
+                            vod_inicio_epoch=vod_ini_ep,
+                            segmentos_srt=segs_srt,
                         )
+                        for p_dict in partidas_det
+                    ]
+                    pills_row = ft.Row(spacing=6, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+                    host_partida_activa = ft.Container(content=tarjetas_det[0], expand=True)
+                    botones_partidas: list[ft.Button] = []
+
+                    def _activar_partida(idx_p: int) -> None:
+                        host_partida_activa.content = tarjetas_det[idx_p]
+                        for k, bp in enumerate(botones_partidas):
+                            act = k == idx_p
+                            bp.bgcolor = GOLD if act else SURFACE_ALT
+                            bp.color = "#0A1018" if act else TEXT
+                        try:
+                            page.update()
+                        except Exception:
+                            pass
+
+                    for idx_p, p_dict in enumerate(partidas_det):
+                        camp_p = str(p_dict.get("campeon") or "Campeon")
+                        res_p = str(p_dict.get("resultado") or "")
+                        etq_p = f"Partida {p_dict['indice']} · {camp_p}" + (f" ({res_p})" if res_p else "")
+                        act_p = idx_p == 0
+                        bp = ft.Button(
+                            content=etq_p,
+                            height=32,
+                            bgcolor=GOLD if act_p else SURFACE_ALT,
+                            color="#0A1018" if act_p else TEXT,
+                            on_click=lambda _e, j=idx_p: _activar_partida(j),
+                            style=ft.ButtonStyle(
+                                shape=ft.RoundedRectangleBorder(radius=9),
+                                elevation=0,
+                                padding=ft.Padding.symmetric(horizontal=12, vertical=4),
+                            ),
+                        )
+                        botones_partidas.append(bp)
+                        pills_row.controls.append(bp)
+
+                    contenedor_partidas.controls.append(pills_row)
+                    contenedor_partidas.controls.append(host_partida_activa)
                     log_fn(f"[VIDEOS LARGOS] {len(partidas_det)} partida(s) detectada(s) en {vod_path.name}.")
 
                 try:
@@ -2041,6 +2263,124 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
 
         threading.Thread(target=_worker_detectar, daemon=True).start()
 
+    def _generar_srt_vod_click(_e=None) -> None:
+        if estado_vl.get("detectando") or estado_vl.get("generando_srt"):
+            return
+        sel = str(vod_dropdown.value or "").strip()
+        if not sel or not Path(sel).is_file():
+            mostrar_toast("Seleccioná primero un VOD válido.", tipo="error", page=page)
+            return
+        vod_path = Path(sel)
+        ventanas = list(estado_vl.get("ventanas_partidas") or [])
+        estado_vl["generando_srt"] = True
+        btn_generar_srt.disabled = True
+        btn_generar_srt.content = "Transcribiendo..."
+        ring_detectar.visible = True
+        barra_srt.visible = True
+        barra_srt.value = 0.0
+        if ventanas:
+            lbl_resumen_vod.value = f"Transcribiendo {len(ventanas)} partida(s) (salteando lobby/entrepartidas)..."
+        else:
+            lbl_resumen_vod.value = f"Generando SRT con Whisper para {vod_path.name}..."
+        lbl_resumen_vod.color = GOLD
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_srt() -> None:
+            import sys as _sys
+
+            re_prog = re.compile(r"@@PROGRESS\s+etapa=whisper\s+ventana=(\d+)/(\d+)\s+pct=(\d+)")
+            stdout_orig = _sys.stdout
+
+            class _CapturadorProgreso:
+                def __init__(self) -> None:
+                    self._buf = ""
+
+                def write(self, data: str) -> int:
+                    if stdout_orig is not None:
+                        try:
+                            stdout_orig.write(data)
+                        except Exception:
+                            pass
+                    self._buf += data
+                    while "\n" in self._buf:
+                        ln, self._buf = self._buf.split("\n", 1)
+                        m = re_prog.search(ln)
+                        if m:
+                            vi, vt, pct = int(m.group(1)), max(1, int(m.group(2))), int(m.group(3))
+                            prog_total = min(1.0, max(0.0, ((vi - 1) + pct / 100.0) / vt))
+
+                            def _ui_prog(v_i: int = vi, v_t: int = vt, p_c: int = pct, pt: float = prog_total) -> None:
+                                barra_srt.value = pt
+                                lbl_resumen_vod.value = f"Transcribiendo Whisper — Parte {v_i}/{v_t} · {p_c}%"
+                                lbl_resumen_vod.color = GOLD
+                                try:
+                                    page.update()
+                                except Exception:
+                                    pass
+
+                            dispatch_ui_fn(_ui_prog)
+                    return len(data)
+
+                def flush(self) -> None:
+                    if stdout_orig is not None:
+                        try:
+                            stdout_orig.flush()
+                        except Exception:
+                            pass
+
+            srt_res: Path | None = None
+            err_s = ""
+            try:
+                from transcripcion import generar_srt_nativo, transcribir_ventanas
+
+                _sys.stdout = _CapturadorProgreso()  # type: ignore[assignment]
+                if ventanas:
+                    srt_res = transcribir_ventanas(vod_path, ventanas)
+                if srt_res is None:
+                    srt_res = generar_srt_nativo(vod_path)
+            except Exception as ex:
+                err_s = str(ex)
+            finally:
+                _sys.stdout = stdout_orig
+
+            def _fin_srt() -> None:
+                estado_vl["generando_srt"] = False
+                btn_generar_srt.disabled = False
+                btn_generar_srt.content = "Generar SRT (Whisper)"
+                ring_detectar.visible = False
+                barra_srt.visible = False
+                if err_s or srt_res is None:
+                    msg = err_s or "Whisper no pudo generar el SRT."
+                    lbl_resumen_vod.value = f"Error SRT: {msg}"
+                    lbl_resumen_vod.color = RED
+                    mostrar_toast(msg[:90], tipo="error", page=page)
+                else:
+                    btn_generar_srt.visible = False
+                    lbl_resumen_vod.value = f"✅ SRT generado: {srt_res.name}. Redetectando partidas con voz..."
+                    lbl_resumen_vod.color = GREEN
+                    log_fn(f"[VIDEOS LARGOS] SRT generado: {srt_res}")
+                    mostrar_toast(f"SRT listo: {srt_res.name}", page=page)
+                    detectar_partidas_click()
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_fin_srt)
+
+        threading.Thread(target=_worker_srt, daemon=True).start()
+
+    barra_srt = ft.ProgressBar(value=0.0, visible=False, color=GOLD, bgcolor=SURFACE_ALT)
+    btn_generar_srt = boton(
+        "Generar SRT (Whisper)",
+        icono=ft.Icons.SUBTITLES,
+        on_click=_generar_srt_vod_click,
+    )
+    btn_generar_srt.visible = False
+
     # Poblar dropdown inicial sin lanzar toast
     refrescar_vods_largos(notificar=False)
 
@@ -2048,14 +2388,10 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
         ft.Row(
             [
                 titulo_seccion("Videos Largos — Gameplay editado por partida", ft.Icons.MOVIE_FILTER),
-                btn_abrir_salida_raiz,
+                ft.Row([btn_generar_srt, btn_abrir_salida_raiz], spacing=8, tight=True),
             ],
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
-        subtitulo(
-            "Detectá cada partida de un VOD usando los registros locales de Eventos_LoL, "
-            "revisá o destildá cortes de silencios/muertes y exportá el gameplay limpio en 16:9."
         ),
         ft.Row(
             [
@@ -2074,6 +2410,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
+        barra_srt,
     )
 
     panel_miniatura_rapida = _construir_panel_miniatura_partida(
