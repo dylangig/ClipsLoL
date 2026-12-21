@@ -998,7 +998,7 @@ def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **
     if upper_h > 0:
         partes.append(
             f"[bg_src]scale=270:160:force_original_aspect_ratio=increase:flags=fast_bilinear,"
-            f"crop=270:160,boxblur=8:2,scale=1080:{upper_h}:flags=fast_bilinear[upper_bg]"
+            f"crop=270:160,boxblur=8:2,scale=1080:{upper_h}:flags=fast_bilinear,setsar=1[upper_bg]"
         )
         actual = "upper_bg"
         if mostrar_camara:
@@ -1031,19 +1031,19 @@ def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **
             f"[game_src]crop={game_crop},"
             f"crop={ancho_v}:{alto_v}:'{expr_limpia}':0,"
             f"scale=1080:{altura_game}:force_original_aspect_ratio=increase,"
-            f"crop=1080:{altura_game}[game_block]"
+            f"crop=1080:{altura_game},setsar=1[game_block]"
         )
     else:
         partes.append(
             f"[game_src]crop={game_crop},"
             f"scale=1080:{altura_game}:force_original_aspect_ratio=increase,"
-            f"crop=1080:{altura_game}[game_block]"
+            f"crop=1080:{altura_game},setsar=1[game_block]"
         )
     if upper_h > 0:
         partes.append(f"[{actual}][game_block]vstack=inputs=2[vtmp]")
-        partes.append("[vtmp]scale=1080:1920[vout]")
+        partes.append("[vtmp]scale=1080:1920,setsar=1[vout]")
     else:
-        partes.append("[game_block]scale=1080:1920[vout]")
+        partes.append("[game_block]scale=1080:1920,setsar=1[vout]")
 
     return ";".join(partes) + ";"
 

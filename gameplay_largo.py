@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -1004,6 +1005,12 @@ def evaluar_tramo_dudoso_ia(
 
     key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
     if not key:
+        try:
+            from config_utils import _leer_clave_proveedor
+            key = (_leer_clave_proveedor("gemini", "GEMINI_API_KEY") or "").strip()
+        except Exception:
+            key = ""
+    if not key:
         return {"veredicto": "revisar", "razon": "Falta GEMINI_API_KEY para consultar este tramo."}
 
     ini = max(0.0, float(inicio_s))
@@ -1074,25 +1081,53 @@ def evaluar_tramo_dudoso_ia(
                         {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
                     ]
                 }
-            ]
+            ],
+            "generationConfig": {
+                "temperature": 0.1,
+                "maxOutputTokens": 1024,
+                "responseMimeType": "application/json",
+            },
         }
     ).encode("utf-8")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={key}"
-    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    import urllib.error
     try:
-        with urllib.request.urlopen(req, timeout=25) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        txt = str(data["candidates"][0]["content"]["parts"][0]["text"] or "").strip()
-        m = re.search(r"\{.*\}", txt, flags=re.S)
-        if m:
-            obj = json.loads(m.group(0))
-            ver = str(obj.get("veredicto") or "revisar").strip().lower()
-            if ver not in ("cortar", "conservar"):
-                ver = "revisar"
-            return {"veredicto": ver, "razon": str(obj.get("razon") or "").strip()[:120]}
-        return {"veredicto": "revisar", "razon": txt[:100] or "Respuesta IA no parseable."}
-    except Exception as ex:
-        return {"veredicto": "revisar", "razon": f"Error Gemini: {str(ex)[:90]}"}
+        from config_utils import GEMINI_MODELS as _GEMINI_MODELS
+        modelos = list(dict.fromkeys([m.strip() for m in _GEMINI_MODELS if str(m).strip()]))
+    except Exception:
+        modelos = []
+    if not modelos:
+        modelos = ["gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-flash-latest"]
+
+    ultimo_err = ""
+    for modelo in modelos:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{modelo}:generateContent?key={key}"
+        req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            txt = str(data["candidates"][0]["content"]["parts"][0]["text"] or "").strip()
+            m = re.search(r"\{.*\}", txt, flags=re.S)
+            if m:
+                obj = json.loads(m.group(0))
+                ver = str(obj.get("veredicto") or "revisar").strip().lower()
+                if ver not in ("cortar", "conservar"):
+                    ver = "revisar"
+                return {"veredicto": ver, "razon": str(obj.get("razon") or "").strip()[:120]}
+            return {"veredicto": "revisar", "razon": txt[:100] or "Respuesta IA no parseable."}
+        except urllib.error.HTTPError as ex:
+            ultimo_err = f"HTTP {ex.code} ({modelo})"
+            if ex.code in (404, 429, 500, 503):
+                continue
+            return {"veredicto": "revisar", "razon": f"Error Gemini: {ultimo_err}"}
+        except (TimeoutError, OSError) as ex:
+            ultimo_err = f"Timeout ({modelo})"
+            if "timed out" in str(ex).lower() or isinstance(ex, TimeoutError):
+                continue
+            return {"veredicto": "revisar", "razon": f"Error Gemini: {str(ex)[:90]}"}
+        except Exception as ex:
+            ultimo_err = str(ex)[:90]
+            return {"veredicto": "revisar", "razon": f"Error Gemini: {ultimo_err}"}
+    return {"veredicto": "revisar", "razon": f"Error Gemini: {ultimo_err or 'sin modelo disponible'}"}
 
 
 __all__ = [

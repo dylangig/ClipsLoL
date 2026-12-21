@@ -374,8 +374,10 @@ def _parsear_srt_texto(contenido: str) -> list[dict]:
 
 
 def _cargar_segmentos_srt_vod(vod_path: Path, base_dir: Path) -> list[dict]:
+    ventanas_dir = vod_path.with_suffix(".ventanas")
     candidatos = [
         vod_path.with_suffix(".srt"),
+        ventanas_dir / "ventanas.srt",
         vod_path.parent / "subtitulos.srt",
         vod_path.parent / "transcripcion.srt",
         vod_path.parent / "audio.srt",
@@ -389,6 +391,15 @@ def _cargar_segmentos_srt_vod(vod_path: Path, base_dir: Path) -> list[dict]:
                     return segs
             except OSError:
                 continue
+    if ventanas_dir.is_dir():
+        segs_vent: list[dict] = []
+        for cand_v in sorted(ventanas_dir.glob("v_*.srt")):
+            try:
+                segs_vent.extend(_parsear_srt_texto(cand_v.read_text(encoding="utf-8", errors="replace")))
+            except OSError:
+                continue
+        if segs_vent:
+            return sorted(segs_vent, key=lambda s: float(s.get("inicio", 0.0)))
     return []
 
 
