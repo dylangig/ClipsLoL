@@ -780,6 +780,50 @@ def extraer_audio_clip_16k_mono(
     return pcm, 16000, desc_pista
 
 
+def detectar_gritos_audio(
+    samples: Any,
+    sample_rate: int = 16000,
+    *,
+    umbral_pico_db: float = -1.5,
+    umbral_rms_db: float = -9.0,
+    frame_ms: float = 100.0,
+) -> dict[str, Any]:
+    """Detecta gritos/saturacion (puro numpy) en audio mono 16 kHz.
+
+    Devuelve {'tiene_grito': bool, 'pico_db': float, 'primer_pico_s': float|None, 'pct_clip': float}.
+    """
+    import numpy as np
+
+    arr = np.asarray(samples, dtype=np.float32).reshape(-1)
+    if arr.size == 0 or sample_rate <= 0:
+        return {"tiene_grito": False, "pico_db": -96.0, "primer_pico_s": None, "pct_clip": 0.0}
+
+    pico = float(np.max(np.abs(arr)))
+    pico_db = float(20.0 * np.log10(max(pico, 1e-6)))
+    pct_clip = float(np.mean(np.abs(arr) >= 0.98) * 100.0)
+
+    frame_len = max(1, int(round(sample_rate * (float(frame_ms) / 1000.0))))
+    n_frames = arr.size // frame_len
+    primer_pico_s: float | None = None
+    if n_frames > 0:
+        frames = arr[: n_frames * frame_len].reshape(n_frames, frame_len)
+        rms = np.sqrt(np.mean(frames * frames, axis=1) + 1e-12)
+        rms_db = 20.0 * np.log10(np.maximum(rms, 1e-6))
+        peak_f = np.max(np.abs(frames), axis=1)
+        peak_f_db = 20.0 * np.log10(np.maximum(peak_f, 1e-6))
+        altos = np.where((rms_db >= float(umbral_rms_db)) | (peak_f_db >= float(umbral_pico_db)))[0]
+        if altos.size > 0:
+            primer_pico_s = round(float(altos[0]) * (frame_len / float(sample_rate)), 2)
+
+    tiene_grito = bool(pico_db >= float(umbral_pico_db) and primer_pico_s is not None)
+    return {
+        "tiene_grito": tiene_grito,
+        "pico_db": round(pico_db, 1),
+        "primer_pico_s": primer_pico_s,
+        "pct_clip": round(pct_clip, 2),
+    }
+
+
 def ajustar_cues_a_voz_real(
     bloques: list[dict[str, Any]],
     samples: Any,

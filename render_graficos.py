@@ -722,6 +722,118 @@ def aplicar_subtitulos_e_iconos_clip(
     return vout
 
 
+def limitar_picos_audio_clip(
+    video_entrada: str | Path,
+    video_salida: str | Path | None = None,
+    *,
+    limite_db: float = -1.5,
+    ffmpeg_bin: str = "ffmpeg",
+) -> Path:
+    """Limita picos de audio (alimiter) sin re-codificar el video (~1s)."""
+    vin = Path(video_entrada)
+    if not vin.is_file():
+        raise FileNotFoundError(f"Video no encontrado: {vin}")
+    vout = Path(video_salida) if video_salida else vin
+    reemplazar = vout.resolve() == vin.resolve()
+    dest = vin.with_name(vin.stem + ".lim_tmp" + vin.suffix) if reemplazar else vout
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    lim_lin = 10.0 ** (float(limite_db) / 20.0)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    cmd = [
+        str(ffmpeg_bin),
+        "-y",
+        "-i",
+        str(vin),
+        "-c:v",
+        "copy",
+        "-af",
+        f"alimiter=limit={lim_lin:.4f}:level=false",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+        str(dest),
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
+    if r.returncode != 0 or not dest.is_file() or dest.stat().st_size == 0:
+        dest.unlink(missing_ok=True)
+        raise RuntimeError(f"FFmpeg no pudo limitar picos: {(r.stderr or r.stdout or '')[-300:]}")
+    if reemplazar:
+        import gc as _gc
+        last_err = None
+        for i in range(8):
+            try:
+                os.replace(dest, vout)
+                last_err = None
+                break
+            except OSError as ex:
+                last_err = ex
+                _gc.collect()
+                time.sleep(0.3 if i < 4 else 0.5)
+        if last_err is not None:
+            dest.unlink(missing_ok=True)
+            raise last_err
+    return vout
+
+
+def quemar_warning_volumen_clip(
+    video_entrada: str | Path,
+    video_salida: str | Path,
+    *,
+    inicio_s: float = 0.0,
+    duracion_s: float = 1.6,
+    texto: str = "BAJA EL VOLUMEN",
+    ffmpeg_bin: str = "ffmpeg",
+) -> Path:
+    """Quema un cartelito comico de advertencia de volumen (estilo marca #C8AA6E)."""
+    vin = Path(video_entrada)
+    vout = Path(video_salida)
+    if not vin.is_file():
+        raise FileNotFoundError(f"Video no encontrado: {vin}")
+    vout.parent.mkdir(parents=True, exist_ok=True)
+    tmp_png = Path(tempfile.gettempdir()) / f"clipslol_volwarn_{os.getpid()}.png"
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+        try:
+            fnt = ImageFont.truetype("C:/Windows/Fonts/segoeuib.ttf", 38)
+        except Exception:
+            fnt = ImageFont.load_default()
+        dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+        txt_full = f"⚠  {texto.upper().strip()}"
+        bb = dummy.textbbox((0, 0), txt_full, font=fnt)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        pw, ph = tw + 56, th + 30
+        img = Image.new("RGBA", (pw, ph), (0, 0, 0, 0))
+        d = ImageDraw.Draw(img, "RGBA")
+        d.rounded_rectangle((0, 0, pw - 1, ph - 1), radius=ph // 2, fill=(14, 16, 24, 226), outline=(200, 170, 110, 235), width=4)
+        d.text(((pw - tw) // 2 - bb[0], (ph - th) // 2 - bb[1]), txt_full, font=fnt, fill=(255, 220, 120, 255))
+        img.save(tmp_png, format="PNG")
+
+        ini = max(0.0, float(inicio_s))
+        fin = ini + max(0.8, float(duracion_s))
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+        fc = (
+            f"[1:v]format=rgba,fade=t=in:st={ini:.2f}:d=0.10:alpha=1,"
+            f"fade=t=out:st={max(ini, fin - 0.15):.2f}:d=0.15:alpha=1[warn];"
+            f"[0:v][warn]overlay=x=(W-w)/2:y=1180-h/2:enable='between(t,{ini:.2f},{fin:.2f})':format=auto[vout]"
+        )
+        cmd = [
+            str(ffmpeg_bin), "-y", "-i", str(vin),
+            "-loop", "1", "-t", f"{fin + 0.15:.2f}", "-i", str(tmp_png),
+            "-filter_complex", fc, "-map", "[vout]", "-map", "0:a?",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
+            "-c:a", "copy", "-movflags", "+faststart", str(vout),
+        ]
+        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
+        if r.returncode != 0:
+            raise RuntimeError(f"FFmpeg no pudo quemar warning de volumen: {(r.stderr or r.stdout or '')[-300:]}")
+        return vout
+    finally:
+        tmp_png.unlink(missing_ok=True)
+
+
 def aplicar_burbujas_subtitulo_clip(
     video_entrada: str | Path,
     video_salida: str | Path,

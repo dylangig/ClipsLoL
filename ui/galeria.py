@@ -551,6 +551,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 playlist=[],
                 autoplay=True,
                 expand=True,
+                volume=float(_vol_state["val"]),
                 fit=ft.BoxFit.CONTAIN,
                 fill_color=CONSOLA_BG,
                 playlist_mode=PlaylistMode.NONE,
@@ -1375,6 +1376,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
             playlist=[VideoMedia(resource=p.as_uri()) for p in rutas],
             autoplay=True,
             expand=True,
+            volume=float(_vol_state["val"]),
             fit=ft.BoxFit.CONTAIN,
             fill_color=CONSOLA_BG,
             playlist_mode=PlaylistMode.NONE,
@@ -3277,6 +3279,359 @@ def construir_vista_galeria(ctx: dict) -> dict:
         ),
     )
 
+    _vol_ini = 50.0
+    try:
+        if isinstance(config, dict) and config.get("volumen_player") is not None:
+            _vol_ini = max(0.0, min(100.0, float(config["volumen_player"])))
+    except Exception:
+        _vol_ini = 50.0
+    _vol_state: dict[str, Any] = {
+        "val": _vol_ini,
+        "muted": False,
+        "prev": _vol_ini or 50.0,
+        "ultimo_pos_ms": 0,
+        "dur_ms": 0,
+        "dragging_seek": False,
+        "last_ui_t": 0.0,
+    }
+
+    def _fmt_mmss_ms(ms_val: float) -> str:
+        s = max(0, int(float(ms_val) // 1000))
+        mm, ss = divmod(s, 60)
+        return f"{mm:02d}:{ss:02d}"
+
+    def _parse_dur_ms(val: Any) -> int:
+        if val is None:
+            return 0
+        if isinstance(val, (int, float)):
+            return max(0, int(val))
+        if hasattr(val, "in_milliseconds"):
+            return max(0, int(val.in_milliseconds))
+        if hasattr(val, "total_seconds"):
+            return max(0, int(val.total_seconds() * 1000))
+        try:
+            return max(0, int(float(str(val).strip())))
+        except Exception:
+            return 0
+
+    lbl_tiempo_pos = ft.Text("00:00 / 00:00", size=11, color=GOLD, weight=ft.FontWeight.W_600)
+    slider_tiempo = ft.Slider(
+        min=0,
+        max=1000,
+        value=0,
+        active_color=GOLD,
+        inactive_color=SURFACE_ALT,
+        height=24,
+        on_change_start=lambda _e: _vol_state.__setitem__("dragging_seek", True),
+        on_change=lambda e: (
+            lbl_tiempo_pos.__setattr__(
+                "value",
+                f"{_fmt_mmss_ms(e.control.value or 0)} / {_fmt_mmss_ms(_vol_state['dur_ms'])}",
+            ),
+            page.update(),
+        ),
+        on_change_end=lambda e: (
+            _vol_state.__setitem__("dragging_seek", False),
+            page.run_task(_seek_abs_ms_async, int(float(e.control.value or 0))),
+        ),
+    )
+
+    async def _seek_abs_ms_async(ms: int) -> None:
+        pl = player_host.content
+        if pl is None:
+            return
+        ms_c = max(0, int(ms))
+        _vol_state["ultimo_pos_ms"] = ms_c
+        try:
+            await pl.seek(ft.Duration(milliseconds=ms_c))
+        except Exception:
+            try:
+                await pl.seek(ms_c)
+            except Exception:
+                pass
+
+    def _on_dur_change_gal(e) -> None:
+        dur_ms = _parse_dur_ms(getattr(e, "data", None))
+        if dur_ms > 0:
+            _vol_state["dur_ms"] = dur_ms
+            slider_tiempo.max = float(dur_ms)
+            lbl_tiempo_pos.value = f"{_fmt_mmss_ms(_vol_state['ultimo_pos_ms'])} / {_fmt_mmss_ms(dur_ms)}"
+            try:
+                slider_tiempo.update()
+                lbl_tiempo_pos.update()
+            except Exception:
+                pass
+
+    def _on_pos_change_gal(e) -> None:
+        pos_ms = _parse_dur_ms(getattr(e, "data", None))
+        _vol_state["ultimo_pos_ms"] = pos_ms
+        if _vol_state.get("dragging_seek"):
+            return
+        ahora = time.monotonic()
+        if ahora - float(_vol_state.get("last_ui_t", 0.0)) < 0.25:
+            return
+        _vol_state["last_ui_t"] = ahora
+        dur_ms = int(_vol_state.get("dur_ms") or 0)
+        if dur_ms > 0:
+            slider_tiempo.value = float(min(pos_ms, dur_ms))
+        lbl_tiempo_pos.value = f"{_fmt_mmss_ms(pos_ms)} / {_fmt_mmss_ms(dur_ms)}"
+        try:
+            slider_tiempo.update()
+            lbl_tiempo_pos.update()
+        except Exception:
+            pass
+
+    def _guardar_volumen_cfg(val: float) -> None:
+        if not isinstance(config, dict):
+            return
+        config["volumen_player"] = round(float(val), 1)
+        try:
+            guardar_fn = ctx.get("guardar_config")
+            if callable(guardar_fn):
+                guardar_fn(config)
+        except Exception:
+            pass
+
+    def _aplicar_vol_player(val: float, persistir: bool = False) -> None:
+        v = max(0.0, min(100.0, float(val)))
+        _vol_state["val"] = v
+        _vol_state["muted"] = (v <= 0.01)
+        if v > 0.01:
+            _vol_state["prev"] = v
+        ico_mute.icon = ft.Icons.VOLUME_OFF if _vol_state["muted"] else (ft.Icons.VOLUME_DOWN if v < 50 else ft.Icons.VOLUME_UP)
+        lbl_vol_pct.value = f"{int(round(v))}%"
+        pl = player_host.content
+        if pl is not None and hasattr(pl, "volume"):
+            try:
+                pl.volume = v
+                pl.update()
+            except Exception:
+                pass
+        if persistir:
+            _guardar_volumen_cfg(v)
+
+    async def _toggle_play_async() -> None:
+        pl = player_host.content
+        if pl is None:
+            return
+        for fn_name in ("play_or_pause",):
+            fn = getattr(pl, fn_name, None)
+            if callable(fn):
+                try:
+                    await fn()
+                    return
+                except Exception:
+                    pass
+
+    async def _seek_rel_async(delta_s: float) -> None:
+        pl = player_host.content
+        if pl is None or not hasattr(pl, "get_current_position"):
+            return
+        try:
+            cur_ms = int(await pl.get_current_position() or 0)
+        except Exception:
+            cur_ms = int(_vol_state.get("ultimo_pos_ms", 0))
+        nuevo_ms = max(0, cur_ms + int(round(delta_s * 1000)))
+        _vol_state["ultimo_pos_ms"] = nuevo_ms
+        try:
+            await pl.seek(ft.Duration(milliseconds=nuevo_ms))
+        except Exception:
+            try:
+                await pl.seek(nuevo_ms)
+            except Exception:
+                pass
+
+    ico_mute = ft.IconButton(
+        icon=ft.Icons.VOLUME_DOWN if _vol_ini < 50 else ft.Icons.VOLUME_UP,
+        icon_size=17,
+        icon_color=GOLD,
+        width=28,
+        height=28,
+        padding=0,
+        tooltip="Silenciar / reactivar audio",
+        on_click=lambda _e: (
+            _aplicar_vol_player(0.0 if not _vol_state["muted"] else float(_vol_state["prev"] or 50.0), persistir=True),
+            page.update(),
+        ),
+    )
+    lbl_vol_pct = ft.Text(f"{int(round(_vol_ini))}%", size=11, color=MUTED, width=32)
+    slider_vol = ft.Slider(
+        min=0,
+        max=100,
+        value=_vol_ini,
+        active_color=GOLD,
+        inactive_color=SURFACE_ALT,
+        expand=True,
+        on_change=lambda e: (_aplicar_vol_player(float(e.control.value or 0.0), persistir=False), page.update()),
+        on_change_end=lambda e: _guardar_volumen_cfg(float(e.control.value or 0.0)),
+    )
+
+    barra_player_custom = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=10,
+        padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+        content=ft.Row(
+            [ico_mute, slider_vol, lbl_vol_pct],
+            spacing=4,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    _prev_kb_handler = getattr(page, "on_keyboard_event", None)
+
+    def _on_key_galeria(e) -> None:
+        if callable(_prev_kb_handler):
+            try:
+                _prev_kb_handler(e)
+            except Exception:
+                pass
+        key_n = str(getattr(e, "key", "") or "")
+        if key_n == "Arrow Right":
+            page.run_task(_seek_rel_async, 3.0)
+        elif key_n == "Arrow Left":
+            page.run_task(_seek_rel_async, -3.0)
+        elif key_n == " ":
+            page.run_task(_toggle_play_async)
+
+    page.on_keyboard_event = _on_key_galeria
+
+    # ---------------------------------------- Warning de gritos y limitador de picos (Fase 2)
+    lbl_audio_gritos = ft.Text("Audio: sin analizar.", size=11.5, color=MUTED)
+    _gritos_state: dict[str, Any] = {"primer_pico_s": None}
+
+    def _resolver_vp_gal() -> Path | None:
+        c = clip_actual.get("carpeta")
+        if not c:
+            return None
+        cp = Path(c)
+        vp = cp / "video.mp4"
+        if vp.is_file():
+            return vp
+        mp4s = sorted(cp.glob("*.mp4"))
+        return mp4s[0] if mp4s else None
+
+    def _detectar_gritos_click(_e=None) -> None:
+        vp = _resolver_vp_gal()
+        if vp is None:
+            mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
+            return
+        lbl_audio_gritos.value = "Analizando picos de audio..."
+        lbl_audio_gritos.color = GOLD
+        page.update()
+
+        def _w() -> None:
+            info = {}
+            err = ""
+            try:
+                import subtitulos_ass as sa
+                ff = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
+                fp = _ubicar_binario_edicion("ffprobe") if callable(_ubicar_binario_edicion) else "ffprobe"
+                smp, sr, _ = sa.extraer_audio_clip_16k_mono(vp, ffmpeg_bin=ff, ffprobe_bin=fp)
+                info = sa.detectar_gritos_audio(smp, sr)
+            except Exception as ex:
+                err = str(ex)
+
+            def _ui() -> None:
+                if err:
+                    lbl_audio_gritos.value = f"Error: {err[:80]}"
+                    lbl_audio_gritos.color = RED
+                elif info.get("tiene_grito"):
+                    _gritos_state["primer_pico_s"] = info.get("primer_pico_s")
+                    lbl_audio_gritos.value = f"⚠ Grito/saturación detectada ({info['pico_db']} dB en ~{info['primer_pico_s']}s)"
+                    lbl_audio_gritos.color = AMBER
+                else:
+                    _gritos_state["primer_pico_s"] = None
+                    lbl_audio_gritos.value = f"Audio OK (pico {info.get('pico_db', -96)} dB)"
+                    lbl_audio_gritos.color = GREEN
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            _dispatch_ui(_ui)
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def _limitar_picos_click(_e=None) -> None:
+        vp = _resolver_vp_gal()
+        if vp is None:
+            mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
+            return
+        lbl_audio_gritos.value = "Limitando picos de audio (sin re-codificar video)..."
+        lbl_audio_gritos.color = GOLD
+        try:
+            player_host.content = ft.Text("Limitando audio...", size=12, color=MUTED)
+        except Exception:
+            pass
+        page.update()
+
+        def _w() -> None:
+            err = ""
+            try:
+                import render_graficos as rg
+                time.sleep(0.3)
+                ff = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
+                rg.limitar_picos_audio_clip(vp, limite_db=-1.5, ffmpeg_bin=ff)
+            except Exception as ex:
+                err = str(ex)
+
+            def _ui() -> None:
+                if err:
+                    lbl_audio_gritos.value = f"Error: {err[:80]}"
+                    lbl_audio_gritos.color = RED
+                else:
+                    lbl_audio_gritos.value = "✅ Picos limitados a −1.5 dB"
+                    lbl_audio_gritos.color = GREEN
+                    mostrar_toast("Audio limitado a −1.5 dB ✓", page=page)
+                    _recargar_video_player_galeria(vp)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            _dispatch_ui(_ui)
+
+        threading.Thread(target=_w, daemon=True).start()
+
+    def _quemar_warning_click(_e=None) -> None:
+        vp = _resolver_vp_gal()
+        if vp is None:
+            mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
+            return
+        ini_w = max(0.0, float(_gritos_state.get("primer_pico_s") or 0.0) - 0.6)
+        out_w = vp.with_name(f"{vp.stem}_volwarn.mp4")
+        lbl_audio_gritos.value = f"Quemando warning 'BAJÁ EL VOLUMEN' en {ini_w:.1f}s..."
+        lbl_audio_gritos.color = GOLD
+        page.update()
+
+        def _w() -> None:
+            err = ""
+            try:
+                import render_graficos as rg
+                ff = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
+                rg.quemar_warning_volumen_clip(vp, out_w, inicio_s=ini_w, duracion_s=1.6, texto="BAJA EL VOLUMEN", ffmpeg_bin=ff)
+            except Exception as ex:
+                err = str(ex)
+
+            def _ui() -> None:
+                if err:
+                    lbl_audio_gritos.value = f"Error: {err[:80]}"
+                    lbl_audio_gritos.color = RED
+                else:
+                    lbl_audio_gritos.value = f"✅ Warning listo: {out_w.name}"
+                    lbl_audio_gritos.color = GREEN
+                    mostrar_toast(f"Warning quemado: {out_w.name}", page=page)
+                    _recargar_video_player_galeria(out_w)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            _dispatch_ui(_ui)
+
+        threading.Thread(target=_w, daemon=True).start()
+
     gal_tab_corte = ft.Column(
         [
             tarjeta(
@@ -3305,6 +3660,17 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     ],
                     spacing=4,
                 ),
+                ft.Divider(height=1, color=BORDER),
+                ft.Row(
+                    [
+                        boton("Detectar gritos", icono=ft.Icons.VOLUME_UP, on_click=_detectar_gritos_click),
+                        boton("Limitar picos", icono=ft.Icons.EQUALIZER, on_click=_limitar_picos_click),
+                        boton("Warning 'Bajá el vol'", icono=ft.Icons.WARNING_AMBER, on_click=_quemar_warning_click),
+                    ],
+                    spacing=8,
+                    wrap=True,
+                ),
+                lbl_audio_gritos,
                 padding=12,
             ),
             metadata_panel,

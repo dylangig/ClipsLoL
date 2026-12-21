@@ -2698,18 +2698,27 @@ def main(page: ft.Page) -> None:
                                "_PYI_ARCHIVE_FILE", "_PYI_PARENT_PROCESS_LEVEL", "_PYI_SPLASH_IPC"):
                     env_re.pop(_k_pyi, None)
 
-                if os.name == "nt" and FROZEN:
+                if os.name == "nt":
                     pid_actual = os.getpid()
-                    exe_actual = str(Path(sys.executable).resolve())
-                    cmd_re = (
-                        f'timeout /t 1 /nobreak >nul & '
-                        f'taskkill /F /PID {pid_actual} /T >nul 2>&1 & '
-                        f'taskkill /F /IM flet.exe /T >nul 2>&1 & '
-                        f'start "" /D "{BASE_DIR}" "{exe_actual}"'
+                    if FROZEN:
+                        exe_actual = str(Path(sys.executable).resolve())
+                        linea_start = f'start "" /D "{BASE_DIR}" "{exe_actual}"\r\n'
+                    else:
+                        script_actual = str(Path(__file__).resolve())
+                        linea_start = f'start "" /D "{BASE_DIR}" "{sys.executable}" "{script_actual}"\r\n'
+                    bat_path = Path(tempfile.gettempdir()) / f"clipslol_restart_{pid_actual}.bat"
+                    bat_contenido = (
+                        "@echo off\r\n"
+                        "timeout /t 1 /nobreak >nul\r\n"
+                        f"taskkill /F /PID {pid_actual} /T >nul 2>&1\r\n"
+                        "taskkill /F /IM flet.exe /T >nul 2>&1\r\n"
+                        + linea_start
+                        + 'del "%~f0" >nul 2>&1\r\n'
                     )
+                    bat_path.write_text(bat_contenido, encoding="mbcs", errors="replace")
                     flags_re = SIN_VENTANA | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
                     subprocess.Popen(
-                        ["cmd.exe", "/c", cmd_re],
+                        ["cmd.exe", "/c", str(bat_path)],
                         cwd=str(BASE_DIR),
                         env=env_re,
                         creationflags=flags_re,
@@ -2717,14 +2726,18 @@ def main(page: ft.Page) -> None:
                     )
                 else:
                     cmd_re = [sys.executable] if FROZEN else [sys.executable, str(Path(__file__).resolve())]
-                    flags_re = 0
-                    if os.name == "nt":
-                        flags_re = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
-                    subprocess.Popen(cmd_re, cwd=str(BASE_DIR), env=env_re, creationflags=flags_re)
+                    subprocess.Popen(cmd_re, cwd=str(BASE_DIR), env=env_re)
             except Exception as ex_re:
                 log(f"[ERROR] No se pudo relanzar la app: {ex_re}")
                 mostrar_toast(f"No se pudo reiniciar: {ex_re}", tipo="error", page=page)
                 return
+            try:
+                page.window.destroy()
+            except Exception:
+                try:
+                    page.window.close()
+                except Exception:
+                    pass
             threading.Timer(0.2, lambda: os._exit(0)).start()
 
         dlg = ft.AlertDialog(

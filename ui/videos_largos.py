@@ -646,25 +646,82 @@ def _construir_panel_subida_yt(
 
     btn_subir.on_click = _lanzar_subida
 
-    cuerpo_subida = ft.Column(
+    preview_vl_host = ft.Container(
+        width=400,
+        height=225,
+        bgcolor=CONSOLA_BG,
+        border=ft.Border.all(1, BORDER),
+        border_radius=10,
+        alignment=ft.Alignment.CENTER,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        content=ft.Text("Tocá 'Cargar preview' para revisar el MP4 antes de subir", size=11.5, color=MUTED, text_align=ft.TextAlign.CENTER),
+    )
+
+    def _cargar_preview_mp4(_e=None) -> None:
+        rival_sel = str(rival_fn() or "").strip()
+        nom_mp4 = _nombre_mp4_partida(indice, campeon, rival_sel)
+        video_mp4 = carpeta_salida_vod / nom_mp4
+        if not video_mp4.is_file():
+            mostrar_toast(f"Todavía no existe {nom_mp4}. Renderizalo en '1. Cortes'.", tipo="error", page=page)
+            return
+        try:
+            from flet_video import PlaylistMode, Video, VideoMedia
+            preview_vl_host.content = Video(
+                key=f"vl_prev_{indice}_{int(time.time() * 1000) if 'time' in globals() else 0}",
+                playlist=[VideoMedia(resource=video_mp4.resolve().as_uri())],
+                autoplay=False,
+                volume=50.0,
+                expand=True,
+                fit=ft.BoxFit.CONTAIN,
+                fill_color=CONSOLA_BG,
+                playlist_mode=PlaylistMode.NONE,
+            )
+            page.update()
+        except Exception as ex_v:
+            mostrar_toast(f"No se pudo abrir preview: {ex_v}", tipo="error", page=page)
+
+    btn_cargar_prev_vl = boton(
+        "Cargar preview MP4",
+        icono=ft.Icons.PLAY_CIRCLE_OUTLINE,
+        on_click=_cargar_preview_mp4,
+    )
+
+    cuerpo_subida = ft.Row(
         [
-            ft.Row([txt_yt_titulo], spacing=8),
-            ft.Row([dd_privacidad, txt_publish_at], spacing=8, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
-            ft.Row([txt_token_path], spacing=8),
-            barra_subida,
-            ft.Row(
-                [
-                    btn_subir,
-                    btn_ver_yt,
-                    ring_subida,
-                    ft.Container(content=lbl_estado_subida, expand=True),
-                ],
-                spacing=8,
-                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ft.Container(
+                width=400,
+                content=ft.Column(
+                    [preview_vl_host, btn_cargar_prev_vl],
+                    spacing=8,
+                    tight=True,
+                ),
+            ),
+            ft.Container(
+                expand=True,
+                content=ft.Column(
+                    [
+                        ft.Row([txt_yt_titulo], spacing=8),
+                        ft.Row([dd_privacidad, txt_publish_at], spacing=8, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        ft.Row([txt_token_path], spacing=8),
+                        barra_subida,
+                        ft.Row(
+                            [
+                                btn_subir,
+                                btn_ver_yt,
+                                ring_subida,
+                                ft.Container(content=lbl_estado_subida, expand=True),
+                            ],
+                            spacing=8,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                    ],
+                    spacing=10,
+                    tight=True,
+                ),
             ),
         ],
-        spacing=10,
-        tight=True,
+        spacing=16,
+        vertical_alignment=ft.CrossAxisAlignment.START,
     )
 
     if embebido:
