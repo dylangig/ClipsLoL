@@ -900,8 +900,205 @@ def renderizar_partida_larga(
             pass
 
 
+def analizar_actividad_tramos(
+    vod_path: str | Path,
+    tramos: list[dict],
+    ffmpeg_bin: str = "ffmpeg",
+    max_tramos: int = 35,
+    ancho: int = 96,
+    alto: int = 54,
+    fps: float = 1.0,
+) -> dict[int, dict[str, Any]]:
+    """Mide movimiento visual local (0 tokens IA) en cada tramo propuesto de corte.
+
+    Extrae frames en escala de grises a baja resolucion (96x54, ~1 fps) y clasifica
+    cada tramo relativo a la mediana del propio conjunto: 'baja' (freeze/recall),
+    'normal' o 'alta' (posible trade/gank).
+    """
+    import numpy as np
+
+    vp = Path(vod_path)
+    if not vp.is_file() or not tramos:
+        return {}
+
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+    frame_bytes = int(ancho) * int(alto)
+    scores: dict[int, float] = {}
+
+    for idx, tramo in enumerate(tramos[:max_tramos]):
+        try:
+            ini = max(0.0, float(tramo["inicio"]))
+            fin = max(ini, float(tramo["fin"]))
+            dur = fin - ini
+            if dur < 1.5:
+                continue
+            # Tope de 45 frames por tramo para que sea instantaneo incluso en cortes de 4 min
+            fps_eff = min(float(fps), 45.0 / max(dur, 1.0))
+            fps_eff = max(0.25, fps_eff)
+            cmd = [
+                str(ffmpeg_bin),
+                "-v",
+                "error",
+                "-ss",
+                _fmt_seg_ffmpeg(ini),
+                "-i",
+                str(vp),
+                "-t",
+                _fmt_seg_ffmpeg(dur),
+                "-vf",
+                f"fps={fps_eff:.3f},scale={int(ancho)}:{int(alto)},format=gray",
+                "-f",
+                "rawvideo",
+                "pipe:1",
+            ]
+            r = subprocess.run(cmd, capture_output=True, timeout=15, creationflags=flags)
+            if r.returncode != 0 or len(r.stdout) < frame_bytes * 2:
+                continue
+            n_frames = len(r.stdout) // frame_bytes
+            arr = np.frombuffer(r.stdout[: n_frames * frame_bytes], dtype=np.uint8).reshape(n_frames, int(alto), int(ancho)).astype(np.float32)
+            diffs = np.abs(np.diff(arr, axis=0))
+            scores[idx] = float(np.mean(diffs))
+        except Exception:
+            continue
+
+    if not scores:
+        return {}
+
+    med = float(np.median(list(scores.values())))
+    base = max(med, 1e-3)
+    resultado: dict[int, dict[str, Any]] = {}
+    for idx, sc in scores.items():
+        ratio = sc / base
+        if ratio < 0.78:
+            nivel = "baja"
+        elif ratio > 1.25:
+            nivel = "alta"
+        else:
+            nivel = "normal"
+        resultado[idx] = {"score": round(sc, 2), "ratio": round(ratio, 2), "nivel": nivel}
+    return resultado
+
+
+def evaluar_tramo_dudoso_ia(
+    vod_path: str | Path,
+    inicio_s: float,
+    fin_s: float,
+    *,
+    ffmpeg_bin: str = "ffmpeg",
+    api_key: str | None = None,
+    n_frames: int = 8,
+    ancho: int = 320,
+) -> dict[str, str]:
+    """Evalua UN tramo dudoso enviando una sola tira de miniaturas a Gemini (1 request).
+
+    Nunca envia el video completo. Devuelve {'veredicto': 'cortar'|'conservar'|'revisar', 'razon': '...'}.
+    """
+    import base64
+    import urllib.request
+    from io import BytesIO
+    from PIL import Image
+
+    vp = Path(vod_path)
+    if not vp.is_file():
+        return {"veredicto": "revisar", "razon": f"No se encontró el VOD: {vp.name}"}
+
+    key = (api_key or os.environ.get("GEMINI_API_KEY") or "").strip()
+    if not key:
+        return {"veredicto": "revisar", "razon": "Falta GEMINI_API_KEY para consultar este tramo."}
+
+    ini = max(0.0, float(inicio_s))
+    fin = max(ini + 1.0, float(fin_s))
+    dur = fin - ini
+    n = max(4, min(12, int(n_frames)))
+    alto = max(90, int(round(int(ancho) * 9 / 16)))
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+
+    frames: list[Image.Image] = []
+    for i in range(n):
+        t = ini + dur * (i / max(n - 1, 1))
+        cmd = [
+            str(ffmpeg_bin),
+            "-v",
+            "error",
+            "-ss",
+            _fmt_seg_ffmpeg(t),
+            "-i",
+            str(vp),
+            "-frames:v",
+            "1",
+            "-vf",
+            f"scale={int(ancho)}:{alto}",
+            "-f",
+            "image2pipe",
+            "-vcodec",
+            "mjpeg",
+            "pipe:1",
+        ]
+        try:
+            r = subprocess.run(cmd, capture_output=True, timeout=12, creationflags=flags)
+            if r.returncode == 0 and r.stdout:
+                with Image.open(BytesIO(r.stdout)) as im:
+                    frames.append(im.convert("RGB"))
+        except Exception:
+            continue
+
+    if len(frames) < 2:
+        return {"veredicto": "revisar", "razon": "No se pudieron extraer frames del tramo."}
+
+    # Armar 1 sola tira en grilla (2 filas x ceil(n/2) columnas) para ahorrar tokens y mantener legibilidad
+    cols = (len(frames) + 1) // 2
+    rows = 2
+    tira = Image.new("RGB", (cols * int(ancho), rows * alto), (10, 12, 18))
+    for idx, fr in enumerate(frames):
+        cx = (idx % cols) * int(ancho)
+        cy = (idx // cols) * alto
+        tira.paste(fr, (cx, cy))
+
+    buf = BytesIO()
+    tira.save(buf, format="JPEG", quality=78)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    prompt = (
+        f"Esta tira muestra {len(frames)} capturas ordenadas de un tramo de {dur:.0f}s "
+        "de una partida de League of Legends que fue propuesto para CORTAR en un video largo de YouTube. "
+        "Decime si es un tramo aburrido (freeze de oleada, recall, caminar sin accion, esperar respawn) "
+        "o si hay accion relevante (trade, pelea, gank, objetivo, poke importante). "
+        'Responde SOLO JSON valido: {"veredicto": "cortar" | "conservar", "razon": "maximo 12 palabras en español"}.'
+    )
+    payload = json.dumps(
+        {
+            "contents": [
+                {
+                    "parts": [
+                        {"text": prompt},
+                        {"inline_data": {"mime_type": "image/jpeg", "data": b64}},
+                    ]
+                }
+            ]
+        }
+    ).encode("utf-8")
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={key}"
+    req = urllib.request.Request(url, data=payload, headers={"Content-Type": "application/json"}, method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=25) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        txt = str(data["candidates"][0]["content"]["parts"][0]["text"] or "").strip()
+        m = re.search(r"\{.*\}", txt, flags=re.S)
+        if m:
+            obj = json.loads(m.group(0))
+            ver = str(obj.get("veredicto") or "revisar").strip().lower()
+            if ver not in ("cortar", "conservar"):
+                ver = "revisar"
+            return {"veredicto": ver, "razon": str(obj.get("razon") or "").strip()[:120]}
+        return {"veredicto": "revisar", "razon": txt[:100] or "Respuesta IA no parseable."}
+    except Exception as ex:
+        return {"veredicto": "revisar", "razon": f"Error Gemini: {str(ex)[:90]}"}
+
+
 __all__ = [
+    "analizar_actividad_tramos",
     "detectar_encoder_video_largo",
+    "evaluar_tramo_dudoso_ia",
     "detectar_partidas_vod",
     "generar_plan_cortes",
     "guardar_plan_cortes",

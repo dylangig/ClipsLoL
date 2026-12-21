@@ -269,6 +269,24 @@ def construir_vista_publicador(ctx: dict) -> dict:
         value=" ".join(config.get("hashtags_base", []) or []),
         expand=True,
     )
+
+    def _guardar_hashtags_base_rapido(e=None, notificar: bool = False) -> None:
+        raw_tags = (pub_hashtags.value or "").replace(",", " ").split()
+        nuevos = [t if t.startswith("#") else f"#{t}" for t in raw_tags if t]
+        if config.get("hashtags_base") == nuevos and not notificar:
+            return
+        config["hashtags_base"] = nuevos
+        guardar_config(config)
+        if notificar:
+            mostrar_toast("Hashtags guardados ✓", page=page)
+            log(f"Hashtags base guardados: {' '.join(nuevos)}")
+
+    pub_hashtags.on_blur = lambda e: _guardar_hashtags_base_rapido(e, notificar=False)
+    btn_guardar_hashtags = boton(
+        "Guardar #",
+        icono=ft.Icons.SAVE,
+        on_click=lambda e: _guardar_hashtags_base_rapido(e, notificar=True),
+    )
     pub_mover = ft.Checkbox(
         label="Mover al publicar",
         value=bool(config.get("mover_al_publicar", True)),
@@ -934,6 +952,15 @@ def construir_vista_publicador(ctx: dict) -> dict:
                             spacing=4,
                             tight=True,
                             expand=True,
+                        ),
+                        ft.IconButton(
+                            icon=ft.Icons.UNDO,
+                            icon_size=16,
+                            width=28,
+                            height=28,
+                            icon_color=GOLD,
+                            tooltip="Devolver clip a Galería",
+                            on_click=lambda e, c=clip: quitar_de_cola(e, clip_obj=c),
                         ),
                         ft.IconButton(
                             icon=ft.Icons.DELETE_OUTLINE,
@@ -1838,8 +1865,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
             log(f"[ERROR] Error actualizando CTA/hashtags: {ex}")
         page.update()
 
-    def quitar_de_cola(e=None) -> None:
-        clip = clip_pub_actual.get("path")
+    def quitar_de_cola(e=None, clip_obj=None) -> None:
+        clip = clip_obj if clip_obj is not None else clip_pub_actual.get("path")
         if not clip:
             log("[AVISO] Seleccioná un clip primero.")
             page.update()
@@ -1850,13 +1877,23 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 p = Path(clip)
                 _cola_dir().mkdir(parents=True, exist_ok=True)
                 _clips_dir().mkdir(parents=True, exist_ok=True)
-                dest = _clips_dir() / p.name
+                base_dest = _clips_dir()
+                meta_p = (p / "metadata.json") if p.is_dir() else p.with_suffix(".json")
+                if meta_p.is_file():
+                    try:
+                        m_obj = json.loads(meta_p.read_text(encoding="utf-8"))
+                        orig = m_obj.get("carpeta_origen") or m_obj.get("origen_galeria")
+                        if orig and Path(orig).parent.is_dir():
+                            base_dest = Path(orig).parent
+                    except Exception:
+                        pass
+                dest = base_dest / p.name
                 if dest.exists():
                     sufijo = f"_{int(time.time())}"
                     if p.is_file():
-                        dest = _clips_dir() / f"{p.stem}{sufijo}{p.suffix}"
+                        dest = base_dest / f"{p.stem}{sufijo}{p.suffix}"
                     else:
-                        dest = _clips_dir() / f"{p.name}{sufijo}"
+                        dest = base_dest / f"{p.name}{sufijo}"
                 if p.is_dir():
                     shutil.move(str(p), str(dest))
                 else:
@@ -1864,33 +1901,41 @@ def construir_vista_publicador(ctx: dict) -> dict:
                     json_src = p.with_suffix(".json")
                     if json_src.exists():
                         try:
-                            shutil.move(str(json_src), str(_clips_dir() / json_src.name))
+                            shutil.move(str(json_src), str(base_dest / json_src.name))
                         except Exception:
                             pass
-                log(f"Clip quitado de la cola: {p.name}")
-                clip_pub_actual["path"] = None; _actualizar_visibilidad_inspector_pub()
+                log(f"Clip devuelto a Galería: {p.name}")
+                mostrar_toast(f"Devuelto a Galería: {p.name}", page=page)
+                if clip_pub_actual.get("path") and Path(clip_pub_actual["path"]) == p:
+                    clip_pub_actual["path"] = None
+                    _actualizar_visibilidad_inspector_pub()
                 try:
                     dlg.open = False
                 except Exception:
                     pass
                 page.update()
                 cargar_cola()
+                if callable(ctx.get("cargar_galeria")):
+                    try:
+                        ctx["cargar_galeria"]()
+                    except Exception:
+                        pass
             except Exception as ex:
-                log(f"[ERROR] Error quitando clip: {ex}")
+                log(f"[ERROR] Error devolviendo clip: {ex}")
                 page.update()
 
         dlg = ft.AlertDialog(
-            title=ft.Text("Quitar de la cola"),
-            content=ft.Text("¿Querés quitar este clip de la cola de publicación?"),
+            title=ft.Text("Devolver clip a Galería"),
+            content=ft.Text(f"¿Querés devolver '{Path(clip).name}' a Galería y sacarlo de la cola?"),
             actions=[
                 ft.TextButton(
                     "Cancelar",
                     on_click=lambda ev: (setattr(dlg, "open", False), page.update()),
                 ),
                 ft.Button(
-                    content="Quitar",
-                    bgcolor=RED,
-                    color=TEXT,
+                    content="Devolver",
+                    bgcolor=GOLD,
+                    color="#0A1018",
                     on_click=confirmar,
                 ),
             ],
@@ -2413,7 +2458,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 ft.Row([pub_estilo, pub_visibilidad], spacing=10),
                 ft.Row([pub_cta], spacing=10),
                 ft.Row([pub_link], spacing=10),
-                ft.Row([pub_hashtags], spacing=10),
+                ft.Row([pub_hashtags, btn_guardar_hashtags], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                 ft.Divider(height=1, color=BORDER),
                 ft.Text("Automatización", size=12, weight=ft.FontWeight.BOLD, color=GOLD),
                 pub_mover,
@@ -2656,7 +2701,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                         ),
                         ft.Row(
                             [
-                                boton("Quitar de Cola", icono=ft.Icons.REMOVE_CIRCLE_OUTLINE, on_click=quitar_de_cola),
+                                boton("Devolver a Galería", icono=ft.Icons.UNDO, on_click=quitar_de_cola),
                                 (btn_eliminar_def := boton("Eliminar definitivo", icono=ft.Icons.DELETE_FOREVER, icon_color=RED, on_click=lambda e: eliminar_definitivo_cola())),
                             ],
                             spacing=10, run_spacing=8, wrap=True,

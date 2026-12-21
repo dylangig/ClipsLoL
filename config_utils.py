@@ -675,8 +675,8 @@ def obtener_duracion_video(video_path: Path) -> float:
         creationflags=SUBPROCESS_CREATIONFLAGS,
     )
     return float(proc.stdout.strip())
-HASHTAGS_TIKTOK = '#leagueoflegends #lol #toplane #lolclips #gaming #parati #fyp'
-HASHTAGS_YOUTUBE = '#leagueoflegends #lol #toplane #lolclips #gaming #shorts'
+HASHTAGS_TIKTOK = '#leagueoflegends #lol #lolclips #gaming #parati #fyp'
+HASHTAGS_YOUTUBE = '#leagueoflegends #lol #lolclips #gaming #shorts'
 KDA_H = 22
 KDA_OVERLAY_Y = 575
 KDA_SCALE = '620:-1'
@@ -746,7 +746,7 @@ WHISPER_MODEL_SIZE = os.environ.get('WHISPER_MODEL_SIZE', 'small')
 WHISPER_LANGUAGE = os.environ.get('WHISPER_LANGUAGE', 'es')
 SCORE_MINIMO = float(os.environ.get('SCORE_MINIMO', '6.2'))
 SEPARACION_MINIMA = float(os.environ.get('SEPARACION_MINIMA', '25'))
-HASHTAGS = '#leagueoflegends #lol #toplane #gaming #parati #fyp #outplay #lolclips'
+HASHTAGS = '#leagueoflegends #lol #gaming #parati #fyp #outplay #lolclips'
 CAM_X = 2
 CAM_Y = 795
 CAM_W = 471

@@ -23,8 +23,10 @@ from gameplay_largo import (
     MIN_HUECO_FUSION_DEFAULT_S,
     POST_EVENTO_DEFAULT_S,
     PRE_EVENTO_DEFAULT_S,
+    analizar_actividad_tramos,
     cargar_plan_cortes,
     detectar_partidas_vod,
+    evaluar_tramo_dudoso_ia,
     generar_plan_cortes,
     guardar_plan_cortes,
     renderizar_partida_larga,
@@ -1700,9 +1702,68 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
 
                 color_m = _color_motivo_corte(motivo)
                 es_largo = "inactividad" in motivo.lower() and c_dur > 60.0
-                badges_fila = [badge_estado(motivo, color_m)]
+                badges_fila: list[ft.Control] = [badge_estado(motivo, color_m)]
                 if es_largo:
                     badges_fila.append(badge_estado(">60s", AMBER))
+
+                def _consultar_ia_tramo(_e=None, c_ref=corte, b_list=badges_fila, row_ref=None, idx_num=idx_c) -> None:
+                    lbl_estado_render.value = f"Consultando Gemini sobre corte #{idx_num:02d} (1 tira de 8 miniaturas)..."
+                    lbl_estado_render.color = GOLD
+                    ring_render_p.visible = True
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
+
+                    def _worker_ia() -> None:
+                        res_ia = {"veredicto": "revisar", "razon": "Error desconocido"}
+                        try:
+                            ff_bin = ubicar_binario_fn("ffmpeg")
+                            res_ia = evaluar_tramo_dudoso_ia(
+                                vod_path,
+                                float(c_ref["inicio"]),
+                                float(c_ref["fin"]),
+                                ffmpeg_bin=ff_bin,
+                            )
+                        except Exception as ex_ia:
+                            res_ia = {"veredicto": "revisar", "razon": str(ex_ia)[:90]}
+
+                        def _ui_ia() -> None:
+                            ring_render_p.visible = False
+                            ver = res_ia.get("veredicto", "revisar")
+                            raz = res_ia.get("razon", "")
+                            row_c = lista_cortes_col.controls[idx_num - 1] if (idx_num - 1) < len(lista_cortes_col.controls) else None
+                            if isinstance(row_c, ft.Container) and isinstance(row_c.content, ft.Row) and len(row_c.content.controls) >= 2:
+                                br = row_c.content.controls[1]
+                                if isinstance(br, ft.Row):
+                                    br.controls = [ctl for ctl in br.controls if getattr(ctl, "data", None) != "ia_badge"]
+                                    col_ia = RED if ver == "cortar" else (GREEN if ver == "conservar" else AMBER)
+                                    etq_ia = f"IA: {ver}"
+                                    b_ia = badge_estado(etq_ia, col_ia)
+                                    b_ia.data = "ia_badge"
+                                    br.controls.insert(0, b_ia)
+                            lbl_estado_render.value = f"Corte #{idx_num:02d} → IA: {ver.upper()} — {raz}"
+                            lbl_estado_render.color = GREEN if ver == "conservar" else (CYAN if ver == "cortar" else AMBER)
+                            try:
+                                page.update()
+                            except Exception:
+                                pass
+
+                        dispatch_ui_fn(_ui_ia)
+
+                    threading.Thread(target=_worker_ia, daemon=True).start()
+
+                btn_ia_tramo = ft.IconButton(
+                    icon=ft.Icons.AUTO_AWESOME,
+                    icon_size=16,
+                    icon_color=GOLD,
+                    tooltip="Consultar a Gemini sobre este corte (1 tira = 1 request)",
+                    padding=0,
+                    width=26,
+                    height=26,
+                    on_click=_consultar_ia_tramo,
+                )
+                badges_fila.append(btn_ia_tramo)
                 fila_corte = ft.Container(
                     bgcolor=SURFACE,
                     border=ft.Border.all(1, AMBER if es_largo else BORDER),
@@ -1799,6 +1860,87 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             "Recalcular cortes",
             icono=ft.Icons.AUTO_FIX_HIGH,
             on_click=recalcular_cortes_partida,
+        )
+        estado_act: dict[str, Any] = {"corriendo": False}
+
+        def _analizar_accion_cortes(_e=None) -> None:
+            if estado_act["corriendo"]:
+                return
+            cortes_actuales = [c for c, _chk in estado_p["cortes_checks"]]
+            if not cortes_actuales:
+                mostrar_toast("No hay cortes propuestos para analizar.", tipo="error", page=page)
+                return
+            estado_act["corriendo"] = True
+            btn_accion_freeze.disabled = True
+            btn_accion_freeze.content = "Analizando..."
+            ring_render_p.visible = True
+            lbl_estado_render.value = "Midiendo movimiento visual en cortes (0 tokens IA)..."
+            lbl_estado_render.color = GOLD
+            try:
+                page.update()
+            except Exception:
+                pass
+
+            def _worker_act() -> None:
+                res_act: dict[int, dict[str, Any]] = {}
+                err_a = ""
+                try:
+                    ffmpeg_bin = ubicar_binario_fn("ffmpeg")
+                    res_act = analizar_actividad_tramos(vod_path, cortes_actuales, ffmpeg_bin=ffmpeg_bin)
+                except Exception as ex:
+                    err_a = str(ex)
+
+                def _ui_act() -> None:
+                    estado_act["corriendo"] = False
+                    btn_accion_freeze.disabled = False
+                    btn_accion_freeze.content = "Detectar acción / freeze"
+                    ring_render_p.visible = False
+                    if err_a or not res_act:
+                        lbl_estado_render.value = f"Sin datos de actividad: {err_a or 'ningún tramo medible'}"
+                        lbl_estado_render.color = AMBER
+                    else:
+                        n_alta = sum(1 for v in res_act.values() if v["nivel"] == "alta")
+                        n_baja = sum(1 for v in res_act.values() if v["nivel"] == "baja")
+                        for i_c, fila_c in enumerate(lista_cortes_col.controls):
+                            info_a = res_act.get(i_c)
+                            if not info_a or not isinstance(fila_c, ft.Container):
+                                continue
+                            row_inner = fila_c.content
+                            if not isinstance(row_inner, ft.Row) or len(row_inner.controls) < 2:
+                                continue
+                            badges_row = row_inner.controls[1]
+                            if not isinstance(badges_row, ft.Row):
+                                continue
+                            # Quitar badge previo de actividad si ya existia
+                            badges_row.controls = [
+                                ctl for ctl in badges_row.controls
+                                if getattr(ctl, "data", None) != "act_badge"
+                            ]
+                            niv = info_a["nivel"]
+                            if niv == "baja":
+                                b_act = badge_estado("freeze/baja", CYAN)
+                            elif niv == "alta":
+                                b_act = badge_estado("acción?", AMBER)
+                                fila_c.border = ft.Border.all(1, AMBER)
+                            else:
+                                b_act = badge_estado("normal", MUTED)
+                            b_act.data = "act_badge"
+                            badges_row.controls.insert(0, b_act)
+                        lbl_estado_render.value = f"Actividad medida: {n_baja} freeze/baja · {n_alta} acción? (revisá los ámbar)"
+                        lbl_estado_render.color = GREEN
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
+
+                dispatch_ui_fn(_ui_act)
+
+            threading.Thread(target=_worker_act, daemon=True).start()
+
+        btn_accion_freeze = boton(
+            "Detectar acción / freeze",
+            icono=ft.Icons.SPEED,
+            on_click=_analizar_accion_cortes,
         )
         btn_abrir_carpeta_partida = boton(
             "Abrir carpeta de salida",
@@ -1947,6 +2089,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                             chk_ignorar_voz,
                             chk_muertes_completas,
                             btn_recalcular,
+                            btn_accion_freeze,
                             ft.Divider(height=1, color=BORDER),
                             lbl_duraciones,
                             lbl_archivo_destino,
