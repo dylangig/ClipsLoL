@@ -1224,14 +1224,16 @@ def inyectar_overlays_clip(video, gancho_texto=None, cta_texto=None, config=None
 
         if salida_tmp.exists() and salida_tmp.stat().st_size > 0:
             ultimo_err = None
-            for _ in range(4):
+            import gc as _gc_rep
+            for intento in range(10):
                 try:
                     os.replace(salida_tmp, video)
                     ultimo_err = None
                     break
                 except OSError as e_rep:
                     ultimo_err = e_rep
-                    time.sleep(0.15)
+                    _gc_rep.collect()
+                    time.sleep(0.3 if intento < 5 else 0.5)
             if ultimo_err is not None:
                 raise ultimo_err
         return video

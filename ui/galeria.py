@@ -606,13 +606,22 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
         btn_rerender_gancho.disabled = True
         btn_rerender_gancho.content = "Aplicando..."
+        # Liberar el player (libmpv) antes de reemplazar video.mp4 para evitar [WinError 5] en Windows
+        try:
+            _pausar_video_async()
+        except Exception:
+            pass
+        try:
+            player_host.content = ft.Text("Aplicando overlay...", size=12, color=MUTED)
+        except Exception:
+            pass
         page.update()
 
         def _worker() -> None:
             err_msg = ""
             ok = False
             try:
-                time.sleep(0.15)
+                time.sleep(0.35)
                 if main_mod is not None and hasattr(main_mod, "inyectar_overlays_clip"):
                     # Garantizar base limpia video.orig.mp4 sincronizada con la duración actual de video.mp4
                     # antes de quemar Gancho/CTA, para que ni "Aplicar al video" ni "_vN" vuelvan a la duración
@@ -656,6 +665,36 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         meta_d["cta"] = cta_clean
                         meta_d["cta_overlay"] = cta_clean
                         meta_d["overlays_quemados"] = True
+                        # Sincronizar caption_tiktok y primer comentario para que Publicador use los nuevos gancho/CTA
+                        try:
+                            import titulos_ia as _ti_sync
+                            desc_base_sync = str(
+                                meta_d.get("descripcion_corta")
+                                or meta_d.get("razon")
+                                or meta_d.get("descripcion")
+                                or ""
+                            ).strip()
+                            tags_sync = config.get("hashtags_base") if isinstance(config, dict) else None
+                            if not tags_sync:
+                                tags_raw = str(meta_d.get("hashtags") or "").replace(",", " ").split()
+                                tags_sync = [t for t in tags_raw if t]
+                            champ_sync = str(meta_d.get("campeon") or "").strip()
+                            nuevo_cap = _ti_sync.construir_caption_tiktok(
+                                gancho_o_titulo=gancho_clean or str(meta_d.get("titulo") or ""),
+                                descripcion=desc_base_sync,
+                                cta=cta_clean,
+                                champion=champ_sync,
+                                hashtags=tags_sync,
+                            )
+                            if nuevo_cap:
+                                meta_d["caption_tiktok"] = nuevo_cap
+                                meta_d["caption"] = nuevo_cap
+                        except Exception:
+                            pass
+                        if cta_clean:
+                            meta_d["comentario_youtube"] = cta_clean
+                            meta_d["primer_comentario"] = cta_clean
+                            meta_d["comentar_youtube"] = cta_clean
                         jp.write_text(json.dumps(meta_d, indent=2, ensure_ascii=False), encoding="utf-8")
                         if banco_estilo is not None:
                             try:
