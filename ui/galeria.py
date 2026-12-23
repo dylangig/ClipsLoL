@@ -634,7 +634,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                             try:
                                 d_vp = float(_obtener_duracion_video_edicion(vp))
                                 d_or = float(_obtener_duracion_video_edicion(orig_p))
-                                if abs(d_or - d_vp) > 1.5:
+                                if abs(d_or - d_vp) > 0.5:
                                     if not full_p.exists():
                                         try:
                                             shutil.copy2(orig_p, full_p)
@@ -642,7 +642,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
                                             pass
                                     shutil.copy2(vp, orig_p)
                             except Exception:
-                                pass
+                                if not full_p.exists():
+                                    try:
+                                        shutil.copy2(orig_p, full_p)
+                                    except Exception:
+                                        pass
+                                try:
+                                    shutil.copy2(vp, orig_p)
+                                except Exception:
+                                    pass
                         else:
                             shutil.copy2(vp, orig_p)
                     except Exception:
@@ -1008,19 +1016,30 @@ def construir_vista_galeria(ctx: dict) -> dict:
         sub_estado_lbl.value = "Generando burbujas PNG y aplicando al video..."
         sub_estado_lbl.color = GOLD
         try:
+            _pausar_video_async()
+        except Exception:
+            pass
+        try:
+            player_host.content = ft.Text("Aplicando subtítulos...", size=12, color=MUTED)
+        except Exception:
+            pass
+        try:
             page.update()
         except Exception:
             pass
 
         def _worker_sub() -> None:
+            import gc
             import shutil
             import tempfile
             err = ""
-            out_mp4 = carp_p / f"{vp.stem}_sub.mp4"
+            out_mp4 = carp_p / f"{vp.stem}_sub.tmp.mp4"
             tmp_dir = Path(tempfile.mkdtemp(prefix="clipslol_burbujas_"))
             try:
                 import subtitulos_ass as sa
                 import render_graficos as rg
+
+                time.sleep(0.3)
 
                 srt_dest = Path(sub_state["srt_path"])
                 sa.guardar_bloques_srt(bloques_edit, srt_dest)
@@ -1087,12 +1106,36 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     ffmpeg_bin=ffmpeg_bin,
                 )
 
+                # Reemplazar video.mp4 atómicamente para que Publicador suba el clip con subtítulos
+                orig_sub_bak = vp.with_name(vp.stem + ".orig" + vp.suffix)
+                if not orig_sub_bak.exists():
+                    try:
+                        shutil.copy2(vp, orig_sub_bak)
+                    except Exception:
+                        pass
+                ultimo_err_rep: Exception | None = None
+                for _intento in range(10):
+                    try:
+                        os.replace(out_mp4, vp)
+                        ultimo_err_rep = None
+                        break
+                    except PermissionError as ex_p:
+                        ultimo_err_rep = ex_p
+                        gc.collect()
+                        time.sleep(0.25)
+                if ultimo_err_rep is not None:
+                    raise ultimo_err_rep
+
                 jp = carp_p / "metadata.json"
                 meta_d = _leer_json_dict(jp)
                 meta_d["subtitulos_config"] = cfg_sub
                 jp.write_text(json.dumps(meta_d, ensure_ascii=False, indent=2), encoding="utf-8")
             except Exception as ex:
                 err = str(ex)
+                try:
+                    out_mp4.unlink(missing_ok=True)
+                except Exception:
+                    pass
             finally:
                 shutil.rmtree(tmp_dir, ignore_errors=True)
 
@@ -1102,12 +1145,16 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     sub_estado_lbl.value = f"Error: {err[:110]}"
                     sub_estado_lbl.color = RED
                     mostrar_toast(f"Error subtítulos: {err[:80]}", tipo="error", page=page)
-                else:
-                    sub_estado_lbl.value = f"✅ Listo: {out_mp4.name} ({len(bloques_edit)} burbujas)"
-                    sub_estado_lbl.color = GREEN
-                    mostrar_toast(f"Subtítulos aplicados: {out_mp4.name}", page=page)
                     try:
-                        _recargar_video_player_galeria(out_mp4)
+                        _recargar_video_player_galeria(vp)
+                    except Exception:
+                        pass
+                else:
+                    sub_estado_lbl.value = f"✅ Listo: {vp.name} actualizado ({len(bloques_edit)} burbujas)"
+                    sub_estado_lbl.color = GREEN
+                    mostrar_toast("Subtítulos aplicados a video.mp4 ✓", page=page)
+                    try:
+                        _recargar_video_player_galeria(vp)
                     except Exception:
                         pass
                 try:
@@ -3600,29 +3647,62 @@ def construir_vista_galeria(ctx: dict) -> dict:
             mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
             return
         ini_w = max(0.0, float(_gritos_state.get("primer_pico_s") or 0.0) - 0.6)
-        out_w = vp.with_name(f"{vp.stem}_volwarn.mp4")
+        out_w = vp.with_name(f"{vp.stem}_volwarn.tmp.mp4")
         lbl_audio_gritos.value = f"Quemando warning 'BAJÁ EL VOLUMEN' en {ini_w:.1f}s..."
         lbl_audio_gritos.color = GOLD
+        try:
+            _pausar_video_async()
+        except Exception:
+            pass
+        try:
+            player_host.content = ft.Text("Aplicando warning de volumen...", size=12, color=MUTED)
+        except Exception:
+            pass
         page.update()
 
         def _w() -> None:
+            import gc
             err = ""
             try:
                 import render_graficos as rg
+                time.sleep(0.3)
                 ff = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
                 rg.quemar_warning_volumen_clip(vp, out_w, inicio_s=ini_w, duracion_s=1.6, texto="BAJA EL VOLUMEN", ffmpeg_bin=ff)
+                orig_w_bak = vp.with_name(vp.stem + ".orig" + vp.suffix)
+                if not orig_w_bak.exists():
+                    try:
+                        shutil.copy2(vp, orig_w_bak)
+                    except Exception:
+                        pass
+                ultimo_err_w: Exception | None = None
+                for _intento in range(10):
+                    try:
+                        os.replace(out_w, vp)
+                        ultimo_err_w = None
+                        break
+                    except PermissionError as ex_p:
+                        ultimo_err_w = ex_p
+                        gc.collect()
+                        time.sleep(0.25)
+                if ultimo_err_w is not None:
+                    raise ultimo_err_w
             except Exception as ex:
                 err = str(ex)
+                try:
+                    out_w.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
             def _ui() -> None:
                 if err:
                     lbl_audio_gritos.value = f"Error: {err[:80]}"
                     lbl_audio_gritos.color = RED
+                    _recargar_video_player_galeria(vp)
                 else:
-                    lbl_audio_gritos.value = f"✅ Warning listo: {out_w.name}"
+                    lbl_audio_gritos.value = f"✅ Warning aplicado a {vp.name}"
                     lbl_audio_gritos.color = GREEN
-                    mostrar_toast(f"Warning quemado: {out_w.name}", page=page)
-                    _recargar_video_player_galeria(out_w)
+                    mostrar_toast("Warning quemado en video.mp4 ✓", page=page)
+                    _recargar_video_player_galeria(vp)
                 try:
                     page.update()
                 except Exception:

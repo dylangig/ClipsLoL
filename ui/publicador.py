@@ -860,9 +860,40 @@ def construir_vista_publicador(ctx: dict) -> dict:
         except Exception:
             pass
 
+    _reconciliar_state: dict = {"ts": 0.0, "corriendo": False}
+
+    def _lanzar_reconciliar_yt_bg() -> None:
+        if publicador is None or not hasattr(publicador, "reconciliar_y_guardar"):
+            return
+        ahora_t = time.time()
+        if _reconciliar_state["corriendo"] or (ahora_t - float(_reconciliar_state["ts"])) < 30.0:
+            return
+        _reconciliar_state["corriendo"] = True
+        _reconciliar_state["ts"] = ahora_t
+
+        def _w_rec() -> None:
+            n_camb = 0
+            try:
+                n_camb = int(publicador.reconciliar_y_guardar() or 0)
+            except Exception:
+                n_camb = 0
+            finally:
+                _reconciliar_state["corriendo"] = False
+            if n_camb > 0:
+                def _ui_rec() -> None:
+                    try:
+                        _refrescar_listas_pub(_cargar_registro_gui())
+                        page.update()
+                    except Exception:
+                        pass
+                _dispatch_ui(_ui_rec)
+
+        threading.Thread(target=_w_rec, daemon=True).start()
+
     def cargar_cola(e=None) -> None:
         lista_cola.controls.clear()
         reg = _cargar_registro_gui()
+        _lanzar_reconciliar_yt_bg()
         try:
             _refrescar_listas_pub(reg)
         except Exception:
