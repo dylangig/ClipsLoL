@@ -1,5 +1,6 @@
 """ui/galeria.py — Vista Galería, reproductor flet_video, recorte y editor de Gancho/CTA con preview 9:16."""
 
+import gc
 import json
 import os
 import re
@@ -104,6 +105,50 @@ def construir_vista_galeria(ctx: dict) -> dict:
     _leer_titulo_metadata_txt = ctx["leer_titulo_metadata_txt"]
     _extraer_campeon_clip_galeria = ctx["extraer_campeon_clip_galeria"]
     _formatear_clip_legible = ctx["formatear_clip_legible"]
+    _es_vista_activa = ctx.get("es_vista_activa_fn")
+
+    _gal_focus_state = {"count": 0}
+
+    def _vincular_foco_texto_gal(ctrl) -> None:
+        if ctrl is None or getattr(ctrl, "_gal_focus_bound", False):
+            return
+        if not isinstance(ctrl, ft.TextField):
+            return
+        ctrl._gal_focus_bound = True
+        prev_focus = getattr(ctrl, "on_focus", None)
+        prev_blur = getattr(ctrl, "on_blur", None)
+
+        def _on_f(ev, _pf=prev_focus):
+            _gal_focus_state["count"] = int(_gal_focus_state["count"]) + 1
+            if callable(_pf):
+                _pf(ev)
+
+        def _on_b(ev, _pb=prev_blur):
+            _gal_focus_state["count"] = max(0, int(_gal_focus_state["count"]) - 1)
+            if callable(_pb):
+                _pb(ev)
+
+        ctrl.on_focus = _on_f
+        ctrl.on_blur = _on_b
+
+    def _vincular_foco_arbol_gal(raiz) -> None:
+        if raiz is None:
+            return
+        pila = [raiz]
+        vistos: set[int] = set()
+        while pila:
+            nodo = pila.pop()
+            if nodo is None or id(nodo) in vistos:
+                continue
+            vistos.add(id(nodo))
+            if isinstance(nodo, ft.TextField):
+                _vincular_foco_texto_gal(nodo)
+            c = getattr(nodo, "content", None)
+            if c is not None:
+                pila.append(c)
+            ctrls = getattr(nodo, "controls", None)
+            if isinstance(ctrls, (list, tuple)):
+                pila.extend(ctrls)
 
     clip_listo_dropdown = ft.Dropdown(
         label="Clip objetivo",
@@ -590,33 +635,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
             page.update()
             return
 
-        # Liberar el archivo MP4 del reproductor antes de correr FFmpeg en Windows
-        try:
-            if TIENE_VIDEO and isinstance(player_host.content, Video):
-                player_ref = player_host.content
-                try:
-                    player_ref.playlist = []
-                    player_ref.update()
-                except Exception:
-                    pass
-                player_host.content = None
-                page.update()
-                page.run_task(_pausar_video_async, player_ref)
-        except Exception:
-            pass
-
+        # Liberar el archivo MP4 del reproductor (libmpv) antes de correr FFmpeg en Windows
         btn_rerender_gancho.disabled = True
         btn_rerender_gancho.content = "Aplicando..."
-        # Liberar el player (libmpv) antes de reemplazar video.mp4 para evitar [WinError 5] en Windows
-        try:
-            _pausar_video_async()
-        except Exception:
-            pass
-        try:
-            player_host.content = ft.Text("Aplicando overlay...", size=12, color=MUTED)
-        except Exception:
-            pass
-        page.update()
+        _liberar_reproductor_galeria("Aplicando overlay...")
 
         def _worker() -> None:
             err_msg = ""
@@ -692,7 +714,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                                 gancho_o_titulo=gancho_clean or str(meta_d.get("titulo") or ""),
                                 descripcion=desc_base_sync,
                                 cta=cta_clean,
-                                champion=champ_sync,
+                                campeon=champ_sync,
                                 hashtags=tags_sync,
                             )
                             if nuevo_cap:
@@ -879,6 +901,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 focused_border_color=GOLD,
                 text_size=12,
             )
+            _vincular_foco_texto_gal(tf_camp)
+            _vincular_foco_texto_gal(tf_txt)
             sub_state["filas_ui"].append((b, tf_camp, tf_txt))
 
             def _eliminar_linea(_e=None, target_idx: int = idx) -> None:
@@ -1015,18 +1039,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         sub_ring.visible = True
         sub_estado_lbl.value = "Generando burbujas PNG y aplicando al video..."
         sub_estado_lbl.color = GOLD
-        try:
-            _pausar_video_async()
-        except Exception:
-            pass
-        try:
-            player_host.content = ft.Text("Aplicando subtítulos...", size=12, color=MUTED)
-        except Exception:
-            pass
-        try:
-            page.update()
-        except Exception:
-            pass
+        _liberar_reproductor_galeria("Aplicando subtítulos...")
 
         def _worker_sub() -> None:
             import gc
@@ -1372,6 +1385,34 @@ def construir_vista_galeria(ctx: dict) -> dict:
         except Exception:
             pass
 
+    def _liberar_reproductor_galeria(mensaje: str | None = None) -> None:
+        """Libera el handle de libmpv/MediaKit sobre video.mp4 antes de reemplazarlo en Windows."""
+        try:
+            if TIENE_VIDEO and Video is not None and isinstance(player_host.content, Video):
+                player_ref = player_host.content
+                try:
+                    player_ref.playlist = []
+                    player_ref.update()
+                except Exception:
+                    pass
+                player_host.content = ft.Text(mensaje, size=12, color=MUTED) if mensaje else None
+                try:
+                    page.update()
+                except Exception:
+                    pass
+                try:
+                    page.run_task(_pausar_video_async, player_ref)
+                except Exception:
+                    pass
+            elif mensaje:
+                player_host.content = ft.Text(mensaje, size=12, color=MUTED)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     async def _seek_player_async(player, seconds) -> None:
         try:
             sec = float(seconds)
@@ -1523,29 +1564,37 @@ def construir_vista_galeria(ctx: dict) -> dict:
         page.update()
 
         def _cargar_duracion_worker() -> None:
+            dur_val: float | None = None
             try:
                 vp = carpeta / "video.mp4"
-                dur = _obtener_duracion_video_edicion(vp)
-                if clip_actual.get("carpeta") != carpeta:
+                dur_val = float(_obtener_duracion_video_edicion(vp) or 0.0)
+            except Exception:
+                dur_val = None
+
+            def _ui_dur(d_res=dur_val, carp_esp=carpeta) -> None:
+                if clip_actual.get("carpeta") != carp_esp:
                     return
-                gal_duracion.value = f"Duración: {dur:.1f} s"
-                gal_range_slider.min = 0
-                gal_range_slider.max = dur if dur > 0 else 1
-                gal_range_slider.start_value = 0
-                gal_range_slider.end_value = dur if dur > 0 else 1
-                gal_range_slider.divisions = max(1, int(dur * 2)) if dur > 0 else 1
-                gal_inicio_lbl.value = "Inicio: 00:00.0"
-                gal_sel_lbl.value = f"Duración seleccionada: {dur:.1f} s"
-                gal_fin_lbl.value = f"Fin: {_fmt_seg(dur)}"
-                gal_range_slider._prev = (0.0, float(dur))
-                if not (ed_puntos_field.value or "").strip() and dur > 0:
-                    ed_puntos_field.value = str(max(3.0, round(dur - 8.0, 1)))
-            except Exception:
-                gal_duracion.value = ""
-            try:
-                page.update()
-            except Exception:
-                pass
+                if d_res is None:
+                    gal_duracion.value = ""
+                else:
+                    gal_duracion.value = f"Duración: {d_res:.1f} s"
+                    gal_range_slider.min = 0
+                    gal_range_slider.max = d_res if d_res > 0 else 1
+                    gal_range_slider.start_value = 0
+                    gal_range_slider.end_value = d_res if d_res > 0 else 1
+                    gal_range_slider.divisions = max(1, int(d_res * 2)) if d_res > 0 else 1
+                    gal_inicio_lbl.value = "Inicio: 00:00.0"
+                    gal_sel_lbl.value = f"Duración seleccionada: {d_res:.1f} s"
+                    gal_fin_lbl.value = f"Fin: {_fmt_seg(d_res)}"
+                    gal_range_slider._prev = (0.0, float(d_res))
+                    if not (ed_puntos_field.value or "").strip() and d_res > 0:
+                        ed_puntos_field.value = str(max(3.0, round(d_res - 8.0, 1)))
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            _dispatch_ui(_ui_dur)
 
         threading.Thread(target=_cargar_duracion_worker, daemon=True).start()
 
@@ -1582,10 +1631,32 @@ def construir_vista_galeria(ctx: dict) -> dict:
             hashtags = ""
             if meta_path.exists():
                 try:
-                    for linea in meta_path.read_text(encoding="utf-8").splitlines():
-                        pass
+                    lineas_meta = meta_path.read_text(encoding="utf-8").splitlines()
+                    en_tags = False
+                    acum_tags: list[str] = []
+                    for linea in lineas_meta:
+                        ls = linea.strip()
+                        up = ls.upper()
+                        if up.startswith("HASHTAGS:"):
+                            en_tags = True
+                            resto = ls.split(":", 1)[1].strip()
+                            if resto:
+                                acum_tags.append(resto)
+                            continue
+                        if en_tags:
+                            if ls.endswith(":") and up == ls and len(ls) <= 32:
+                                break
+                            if ls:
+                                acum_tags.append(ls)
+                    hashtags = " ".join(acum_tags).strip()
                 except Exception:
                     hashtags = ""
+            if not hashtags:
+                tags_json = data.get("hashtags")
+                if isinstance(tags_json, list):
+                    hashtags = " ".join(str(x).strip() for x in tags_json if str(x).strip())
+                elif isinstance(tags_json, str):
+                    hashtags = tags_json.strip()
             contenido = f"TÍTULO:\n{t}\n\nDESCRIPCIÓN / RAZÓN:\n{str(data.get('razon') or '').strip()}\n\nHASHTAGS:\n{hashtags}\n"
             meta_path.write_text(contenido, encoding="utf-8")
         except Exception:
@@ -2254,19 +2325,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
             page.update()
             return
         # Descargar el reproductor para liberar el archivo en Windows
-        try:
-            if TIENE_VIDEO and isinstance(player_host.content, Video):
-                player_ref = player_host.content
-                try:
-                    player_ref.playlist = []
-                    player_ref.update()
-                except Exception:
-                    pass
-                player_host.content = None
-                page.update()
-                page.run_task(_pausar_video_async, player_ref)
-        except Exception:
-            pass
+        _liberar_reproductor_galeria("Recortando clip...")
         try:
             inicio = float(gal_range_slider.start_value)
         except (TypeError, ValueError):
@@ -2278,7 +2337,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
         def worker():
             try:
-                time.sleep(0.15)
+                time.sleep(0.3)
                 sug_v = _sugerencia_gal.get("sug")
                 if (
                     sug_v and aplicar_sugerencia_recorte_clip is not None and _sugerencia_gal.get("vp") == vp
@@ -2349,60 +2408,86 @@ def construir_vista_galeria(ctx: dict) -> dict:
             log("[AVISO] No hay respaldo original.")
             page.update()
             return
-        # Descargar reproductor
-        try:
-            if TIENE_VIDEO and isinstance(player_host.content, Video):
-                player_ref = player_host.content
+        # Descargar reproductor y restaurar en worker con espera + reintentos (Windows libmpv lock)
+        _liberar_reproductor_galeria("Restaurando original...")
+
+        def _worker_restaurar_gal() -> None:
+            err_msg = ""
+            dur = 0.0
+            try:
+                time.sleep(0.3)
+                gc.collect()
+                origen = backup_full if backup_full.exists() else backup_orig
+                es_full = origen == backup_full
+                ultimo_err: Exception | None = None
+                for intento in range(6):
+                    try:
+                        os.replace(origen, vp)
+                        ultimo_err = None
+                        break
+                    except (PermissionError, OSError) as ex_rep:
+                        ultimo_err = ex_rep
+                        if intento < 5:
+                            gc.collect()
+                            time.sleep(0.25)
+                if ultimo_err is not None:
+                    raise ultimo_err
+                if es_full:
+                    try:
+                        backup_orig.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 try:
-                    player_ref.playlist = []
-                    player_ref.update()
+                    dur = float(_obtener_duracion_video_edicion(vp) or 0.0)
+                    jp_meta = vp.parent / "metadata.json"
+                    if jp_meta.is_file():
+                        d_m = json.loads(jp_meta.read_text(encoding="utf-8"))
+                        if isinstance(d_m, dict) and "duracion" in d_m:
+                            d_m["duracion"] = round(dur, 2)
+                            jp_meta.write_text(json.dumps(d_m, indent=2, ensure_ascii=False), encoding="utf-8")
                 except Exception:
                     pass
-                player_host.content = None
+            except Exception as ex:
+                err_msg = str(ex)
+
+            def _ui_fin_restaurar() -> None:
+                if err_msg:
+                    log(f"[ERROR] Error restaurando: {err_msg}")
+                    try:
+                        mostrar_toast(f"Error restaurando: {err_msg}", tipo="error", page=page)
+                    except Exception:
+                        pass
+                    try:
+                        _recargar_video_player_galeria(vp)
+                    except Exception:
+                        pass
+                else:
+                    log(f"[OK] Original restaurado: {vp.name}")
+                    try:
+                        gal_duracion.value = f"Duración: {dur:.1f} s"
+                        gal_range_slider.min = 0
+                        gal_range_slider.max = dur if dur > 0 else 1
+                        gal_range_slider.start_value = 0
+                        gal_range_slider.end_value = dur if dur > 0 else 1
+                        gal_range_slider.divisions = max(1, int(dur * 2)) if dur > 0 else 1
+                        gal_inicio_lbl.value = "Inicio: 00:00.0"
+                        gal_sel_lbl.value = f"Duración seleccionada: {dur:.1f} s"
+                        gal_fin_lbl.value = f"Fin: {_fmt_seg(dur)}"
+                        gal_range_slider._prev = (0.0, float(dur))
+                        _recargar_video_player_galeria(vp)
+                        _cargar_frame_preview_916(vp)
+                    except Exception:
+                        pass
+                    try:
+                        mostrar_toast("Original restaurado", page=page)
+                    except Exception:
+                        pass
+                _actualizar_restaurar_gal()
                 page.update()
-                page.run_task(_pausar_video_async, player_ref)
-        except Exception:
-            pass
-        try:
-            if backup_full.exists():
-                os.replace(backup_full, vp)
-                try:
-                    backup_orig.unlink(missing_ok=True)
-                except Exception:
-                    pass
-            else:
-                os.replace(backup_orig, vp)
-            log(f"[OK] Original restaurado: {vp.name}")
-        except Exception as ex:
-            log(f"[ERROR] Error restaurando: {ex}")
-        # Recargar reproductor, metadata y resetear barra
-        try:
-            dur = _obtener_duracion_video_edicion(vp)
-            jp_meta = vp.parent / "metadata.json"
-            if jp_meta.is_file():
-                try:
-                    d_m = json.loads(jp_meta.read_text(encoding="utf-8"))
-                    if isinstance(d_m, dict) and "duracion" in d_m:
-                        d_m["duracion"] = round(float(dur), 2)
-                        jp_meta.write_text(json.dumps(d_m, indent=2, ensure_ascii=False), encoding="utf-8")
-                except Exception:
-                    pass
-            gal_duracion.value = f"Duración: {dur:.1f} s"
-            gal_range_slider.min = 0
-            gal_range_slider.max = dur if dur > 0 else 1
-            gal_range_slider.start_value = 0
-            gal_range_slider.end_value = dur if dur > 0 else 1
-            gal_range_slider.divisions = max(1, int(dur * 2)) if dur > 0 else 1
-            gal_inicio_lbl.value = "Inicio: 00:00.0"
-            gal_sel_lbl.value = f"Duración seleccionada: {dur:.1f} s"
-            gal_fin_lbl.value = f"Fin: {_fmt_seg(dur)}"
-            gal_range_slider._prev = (0.0, float(dur))
-            _recargar_video_player_galeria(vp)
-            _cargar_frame_preview_916(vp)
-        except Exception:
-            pass
-        _actualizar_restaurar_gal()
-        page.update()
+
+            _dispatch_ui(_ui_fin_restaurar)
+
+        threading.Thread(target=_worker_restaurar_gal, daemon=True).start()
 
     gal_inicio_lbl = ft.Text("Inicio: 00:00.0", size=11, color=MUTED)
     gal_sel_lbl = ft.Text("Duración seleccionada: 0.0 s", size=11, color=MUTED)
@@ -2498,7 +2583,13 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
         def _worker_frame_foco() -> None:
             ffmpeg_bin = _ubicar_binario_edicion("ffmpeg")
-            dest = Path(tempfile.gettempdir()) / f"clipslol_foco_{os.getpid()}_{int(time.time() * 1000)}.jpg"
+            tmp_dir_foco = Path(tempfile.gettempdir())
+            for viejo_f in tmp_dir_foco.glob(f"clipslol_foco_{os.getpid()}_*.jpg"):
+                try:
+                    viejo_f.unlink()
+                except OSError:
+                    pass
+            dest = tmp_dir_foco / f"clipslol_foco_{os.getpid()}_{int(time.time() * 1000)}.jpg"
             ok_ext = False
             for t_cand in (max(0.0, float(seg_obj)), 1.0, 0.2):
                 try:
@@ -3085,6 +3176,9 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 content_padding=ft.Padding.symmetric(horizontal=6, vertical=4),
             )
 
+            _vincular_foco_texto_gal(ini_tf)
+            _vincular_foco_texto_gal(fin_tf)
+
             def _on_recorte_blur(ev, i=idx, tf_i=ini_tf, tf_f=fin_tf):
                 if _comp_mod is None:
                     return
@@ -3533,6 +3627,23 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 _prev_kb_handler(e)
             except Exception:
                 pass
+        # Solo actuar si Galería está activa, hay reproductor montado y el usuario no está escribiendo ni en un modal
+        if callable(_es_vista_activa):
+            try:
+                if not _es_vista_activa():
+                    return
+            except Exception:
+                pass
+        if int(_gal_focus_state.get("count", 0)) > 0:
+            return
+        try:
+            for ov in (getattr(page, "overlay", None) or []):
+                if isinstance(ov, ft.AlertDialog) and getattr(ov, "open", False):
+                    return
+        except Exception:
+            pass
+        if not (TIENE_VIDEO and Video is not None and isinstance(player_host.content, Video)):
+            return
         key_n = str(getattr(e, "key", "") or "")
         if key_n == "Arrow Right":
             page.run_task(_seek_rel_async, 3.0)
@@ -3607,11 +3718,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
             return
         lbl_audio_gritos.value = "Limitando picos de audio (sin re-codificar video)..."
         lbl_audio_gritos.color = GOLD
-        try:
-            player_host.content = ft.Text("Limitando audio...", size=12, color=MUTED)
-        except Exception:
-            pass
-        page.update()
+        _liberar_reproductor_galeria("Limitando audio...")
 
         def _w() -> None:
             err = ""
@@ -3650,15 +3757,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         out_w = vp.with_name(f"{vp.stem}_volwarn.tmp.mp4")
         lbl_audio_gritos.value = f"Quemando warning 'BAJÁ EL VOLUMEN' en {ini_w:.1f}s..."
         lbl_audio_gritos.color = GOLD
-        try:
-            _pausar_video_async()
-        except Exception:
-            pass
-        try:
-            player_host.content = ft.Text("Aplicando warning de volumen...", size=12, color=MUTED)
-        except Exception:
-            pass
-        page.update()
+        _liberar_reproductor_galeria("Aplicando warning de volumen...")
 
         def _w() -> None:
             import gc
@@ -3878,6 +3977,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
     )
 
     vista_galeria = ft.Row([panel_lista, panel_reproductor], expand=True, spacing=0)
+    _vincular_foco_arbol_gal(vista_galeria)
 
     return {
         "vista": vista_galeria,

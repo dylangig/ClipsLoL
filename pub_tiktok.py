@@ -15,7 +15,7 @@ from pathlib import Path
 
 def _pub():
     """Referencia tardía al módulo publicador para preservar monkeypatch en tests."""
-    return sys.modules.get("publicador")
+    return sys.modules.get("publicador") or sys.modules.get("__main__")
 
 
 # ------------------------------------------------------------------ TikTok
@@ -1135,8 +1135,10 @@ def _publicar_tiktok_impl(page, fecha_programada=None, programar=None,
 
     # Freno de seguridad: en modo programado el botón final debe decir Programar/Schedule.
     if programar and fecha_norm is not None:
-        btn_text = _texto_boton_publicacion(publish_btn, publish_selector)
-        if not _es_boton_programar(btn_text):
+        _fn_txt_btn = getattr(_pub(), "_texto_boton_publicacion", _texto_boton_publicacion)
+        _fn_es_prog = getattr(_pub(), "_es_boton_programar", _es_boton_programar)
+        btn_text = _fn_txt_btn(publish_btn, publish_selector)
+        if not _fn_es_prog(btn_text):
             logs_dir = _pub().BASE_DIR / "logs"
             try:
                 logs_dir.mkdir(parents=True, exist_ok=True)

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import re
 import subprocess
 import tempfile
 import threading
+import time
 import unicodedata
 import webbrowser
 from datetime import datetime, timezone
@@ -682,6 +684,44 @@ def _construir_panel_subida_yt(
         content=ft.Text("Tocá 'Cargar preview' para revisar el MP4 antes de subir", size=11.5, color=MUTED, text_align=ft.TextAlign.CENTER),
     )
 
+    async def _pausar_preview_vl_async(player_obj) -> None:
+        try:
+            if player_obj is not None and hasattr(player_obj, "pause"):
+                await player_obj.pause()
+        except Exception:
+            pass
+        try:
+            if player_obj is not None and hasattr(player_obj, "stop"):
+                await player_obj.stop()
+        except Exception:
+            pass
+
+    def _liberar_preview_vl(mensaje: str | None = None) -> None:
+        try:
+            prev_ctrl = preview_vl_host.content
+            if prev_ctrl is not None and hasattr(prev_ctrl, "playlist"):
+                try:
+                    prev_ctrl.playlist = []
+                    prev_ctrl.update()
+                except Exception:
+                    pass
+                preview_vl_host.content = ft.Text(
+                    mensaje or "Tocá 'Cargar preview MP4' para ver el video renderizado.",
+                    size=11.5,
+                    color=MUTED,
+                    text_align=ft.TextAlign.CENTER,
+                )
+                try:
+                    page.update()
+                except Exception:
+                    pass
+                try:
+                    page.run_task(_pausar_preview_vl_async, prev_ctrl)
+                except Exception:
+                    pass
+        except Exception:
+            pass
+
     def _cargar_preview_mp4(_e=None) -> None:
         rival_sel = str(rival_fn() or "").strip()
         nom_mp4 = _nombre_mp4_partida(indice, campeon, rival_sel)
@@ -691,8 +731,9 @@ def _construir_panel_subida_yt(
             return
         try:
             from flet_video import PlaylistMode, Video, VideoMedia
+            _liberar_preview_vl()
             preview_vl_host.content = Video(
-                key=f"vl_prev_{indice}_{int(time.time() * 1000) if 'time' in globals() else 0}",
+                key=f"vl_prev_{indice}_{int(time.time() * 1000)}",
                 playlist=[VideoMedia(resource=video_mp4.resolve().as_uri())],
                 autoplay=False,
                 volume=50.0,
@@ -751,6 +792,7 @@ def _construir_panel_subida_yt(
 
     if embebido:
         return ft.Container(
+            data={"liberar_preview": _liberar_preview_vl},
             bgcolor=SURFACE_ALT,
             border=ft.Border.all(1, BORDER),
             border_radius=10,
@@ -779,6 +821,7 @@ def _construir_panel_subida_yt(
         )
 
     return ft.Container(
+        data={"liberar_preview": _liberar_preview_vl},
         bgcolor=SURFACE_ALT,
         border=ft.Border.all(1, BORDER),
         border_radius=10,
@@ -833,6 +876,7 @@ def _construir_panel_miniatura_partida(
     subtitulo_panel: str = "Elegí texto grande, recuadro inferior (KDA / FULL BUILD / CTA), skin e ítems.",
     expandido_inicial: bool = False,
     embebido: bool = False,
+    cargar_al_iniciar: bool = True,
 ) -> ft.Control:
     """Panel desplegable para armar y exportar la miniatura 1280x720 de una partida o libre (sin VOD)."""
     ruta_cfg = carpeta_salida_vod / f"{indice:02d}_{camp_slug}_miniatura.json"
@@ -1341,7 +1385,7 @@ def _construir_panel_miniatura_partida(
         if getattr(e, "data", "") in ("true", "True", True):
             _cargar_assets_si_falta()
 
-    if expandido_inicial or embebido:
+    if expandido_inicial or (embebido and cargar_al_iniciar):
         _cargar_assets_si_falta()
 
     cuerpo_miniatura = ft.Row(
@@ -1406,6 +1450,7 @@ def _construir_panel_miniatura_partida(
 
     if embebido:
         return ft.Container(
+            data={"cargar_assets": _cargar_assets_si_falta},
             bgcolor=SURFACE_ALT,
             border=ft.Border.all(1, BORDER),
             border_radius=10,
@@ -1414,6 +1459,7 @@ def _construir_panel_miniatura_partida(
         )
 
     return ft.Container(
+        data={"cargar_assets": _cargar_assets_si_falta},
         bgcolor=SURFACE_ALT,
         border=ft.Border.all(1, BORDER),
         border_radius=10,
@@ -1736,6 +1782,8 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
         def _poblar_lista_cortes(plan_dict: dict) -> None:
             estado_p["plan_base"] = plan_dict
             estado_p["cortes_checks"] = []
+            estado_p["cortes_gen"] = int(estado_p.get("cortes_gen", 0)) + 1
+            gen_actual_cortes = estado_p["cortes_gen"]
             lista_cortes_col.controls.clear()
 
             cortes = list(plan_dict.get("tramos_cortar") or [])
@@ -1787,8 +1835,29 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                 badges_fila: list[ft.Control] = [badge_estado(motivo, color_m)]
                 if es_largo:
                     badges_fila.append(badge_estado(">60s", AMBER))
+                badges_row = ft.Row(badges_fila, spacing=6, tight=True)
 
-                def _consultar_ia_tramo(_e=None, c_ref=corte, b_list=badges_fila, row_ref=None, idx_num=idx_c) -> None:
+                btn_ia_tramo = ft.IconButton(
+                    icon=ft.Icons.AUTO_AWESOME,
+                    icon_size=16,
+                    icon_color=GOLD,
+                    tooltip="Consultar a Gemini sobre este corte (1 tira = 1 request)",
+                    padding=0,
+                    width=26,
+                    height=26,
+                )
+
+                def _consultar_ia_tramo(
+                    _e=None,
+                    c_ref=corte,
+                    br_ref=badges_row,
+                    btn_ref=btn_ia_tramo,
+                    idx_num=idx_c,
+                    gen_req=gen_actual_cortes,
+                ) -> None:
+                    if getattr(btn_ref, "disabled", False):
+                        return
+                    btn_ref.disabled = True
                     lbl_estado_render.value = f"Consultando Gemini sobre corte #{idx_num:02d} (1 tira de 8 miniaturas)..."
                     lbl_estado_render.color = GOLD
                     ring_render_p.visible = True
@@ -1812,18 +1881,24 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
 
                         def _ui_ia() -> None:
                             ring_render_p.visible = False
+                            try:
+                                btn_ref.disabled = False
+                            except Exception:
+                                pass
+                            if int(estado_p.get("cortes_gen", 0)) != gen_req:
+                                try:
+                                    page.update()
+                                except Exception:
+                                    pass
+                                return
                             ver = res_ia.get("veredicto", "revisar")
                             raz = res_ia.get("razon", "")
-                            row_c = lista_cortes_col.controls[idx_num - 1] if (idx_num - 1) < len(lista_cortes_col.controls) else None
-                            if isinstance(row_c, ft.Container) and isinstance(row_c.content, ft.Row) and len(row_c.content.controls) >= 2:
-                                br = row_c.content.controls[1]
-                                if isinstance(br, ft.Row):
-                                    br.controls = [ctl for ctl in br.controls if getattr(ctl, "data", None) != "ia_badge"]
-                                    col_ia = RED if ver == "cortar" else (GREEN if ver == "conservar" else AMBER)
-                                    etq_ia = f"IA: {ver}"
-                                    b_ia = badge_estado(etq_ia, col_ia)
-                                    b_ia.data = "ia_badge"
-                                    br.controls.insert(0, b_ia)
+                            br_ref.controls = [ctl for ctl in br_ref.controls if getattr(ctl, "data", None) != "ia_badge"]
+                            col_ia = RED if ver == "cortar" else (GREEN if ver == "conservar" else AMBER)
+                            etq_ia = f"IA: {ver}"
+                            b_ia = badge_estado(etq_ia, col_ia)
+                            b_ia.data = "ia_badge"
+                            br_ref.controls.insert(0, b_ia)
                             lbl_estado_render.value = f"Corte #{idx_num:02d} → IA: {ver.upper()} — {raz}"
                             lbl_estado_render.color = GREEN if ver == "conservar" else (CYAN if ver == "cortar" else AMBER)
                             try:
@@ -1835,17 +1910,8 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
 
                     threading.Thread(target=_worker_ia, daemon=True).start()
 
-                btn_ia_tramo = ft.IconButton(
-                    icon=ft.Icons.AUTO_AWESOME,
-                    icon_size=16,
-                    icon_color=GOLD,
-                    tooltip="Consultar a Gemini sobre este corte (1 tira = 1 request)",
-                    padding=0,
-                    width=26,
-                    height=26,
-                    on_click=_consultar_ia_tramo,
-                )
-                badges_fila.append(btn_ia_tramo)
+                btn_ia_tramo.on_click = _consultar_ia_tramo
+                badges_row.controls.append(btn_ia_tramo)
                 fila_corte = ft.Container(
                     bgcolor=SURFACE,
                     border=ft.Border.all(1, AMBER if es_largo else BORDER),
@@ -1854,7 +1920,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                     content=ft.Row(
                         [
                             ft.Container(content=chk_c, expand=True),
-                            ft.Row(badges_fila, spacing=6, tight=True),
+                            badges_row,
                         ],
                         alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2076,6 +2142,14 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                 "salida_mp4": str(salida_mp4),
             }
 
+            # Liberar el preview MP4 si estuviera abierto en la pestaña '3. Subir' para evitar archivo bloqueado en Windows
+            lib_fn = estado_p.get("liberar_preview_fn")
+            if callable(lib_fn):
+                try:
+                    lib_fn("Renderizando nueva versión del video...")
+                except Exception:
+                    pass
+
             estado_vl["renderizando"] = True
             btn_renderizar.disabled = True
             btn_renderizar.content = "Renderizando..."
@@ -2092,6 +2166,8 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                 ffmpeg_bin = ubicar_binario_fn("ffmpeg")
                 err_msg = ""
                 try:
+                    time.sleep(0.25)
+                    gc.collect()
                     guardar_plan_cortes(str(ruta_plan_general), partida_meta, plan_efectivo)
                     guardar_plan_cortes(str(ruta_plan_especifico), partida_meta, plan_efectivo)
                     log_fn(
@@ -2238,6 +2314,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             camp_slug=camp_slug,
             kda_str=f"{k_val}/{d_val}/{a_val}",
             embebido=True,
+            cargar_al_iniciar=False,
         )
 
         vista_tab_subida = _construir_panel_subida_yt(
@@ -2255,6 +2332,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             on_subido_ok=_marcar_subido_header,
             embebido=True,
         )
+        estado_p["liberar_preview_fn"] = (getattr(vista_tab_subida, "data", None) or {}).get("liberar_preview")
 
         panel_tab_activo = ft.Container(content=vista_tab_cortes, expand=True)
         vistas_tabs = [vista_tab_cortes, vista_tab_miniatura, vista_tab_subida]
@@ -2263,6 +2341,13 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
         def _seleccionar_subtab(idx_t: int) -> None:
             estado_p["tab_activa"] = idx_t
             panel_tab_activo.content = vistas_tabs[idx_t]
+            if idx_t == 1:
+                cargar_mini_fn = (getattr(vista_tab_miniatura, "data", None) or {}).get("cargar_assets")
+                if callable(cargar_mini_fn):
+                    try:
+                        cargar_mini_fn()
+                    except Exception:
+                        pass
             for j, bt in enumerate(botones_subtab):
                 act = j == idx_t
                 bt.bgcolor = GOLD if act else SURFACE_ALT
@@ -2523,63 +2608,42 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             pass
 
         def _worker_srt() -> None:
-            import sys as _sys
+            def _on_progreso_whisper(vi: int, vt: int, pct: int) -> None:
+                vt_safe = max(1, int(vt))
+                prog_total = min(1.0, max(0.0, ((int(vi) - 1) + int(pct) / 100.0) / vt_safe))
 
-            re_prog = re.compile(r"@@PROGRESS\s+etapa=whisper\s+ventana=(\d+)/(\d+)\s+pct=(\d+)")
-            stdout_orig = _sys.stdout
+                def _ui_prog(v_i: int = int(vi), v_t: int = vt_safe, p_c: int = int(pct), pt: float = prog_total) -> None:
+                    barra_srt.value = pt
+                    lbl_resumen_vod.value = f"Transcribiendo Whisper — Parte {v_i}/{v_t} · {p_c}%"
+                    lbl_resumen_vod.color = GOLD
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
 
-            class _CapturadorProgreso:
-                def __init__(self) -> None:
-                    self._buf = ""
-
-                def write(self, data: str) -> int:
-                    if stdout_orig is not None:
-                        try:
-                            stdout_orig.write(data)
-                        except Exception:
-                            pass
-                    self._buf += data
-                    while "\n" in self._buf:
-                        ln, self._buf = self._buf.split("\n", 1)
-                        m = re_prog.search(ln)
-                        if m:
-                            vi, vt, pct = int(m.group(1)), max(1, int(m.group(2))), int(m.group(3))
-                            prog_total = min(1.0, max(0.0, ((vi - 1) + pct / 100.0) / vt))
-
-                            def _ui_prog(v_i: int = vi, v_t: int = vt, p_c: int = pct, pt: float = prog_total) -> None:
-                                barra_srt.value = pt
-                                lbl_resumen_vod.value = f"Transcribiendo Whisper — Parte {v_i}/{v_t} · {p_c}%"
-                                lbl_resumen_vod.color = GOLD
-                                try:
-                                    page.update()
-                                except Exception:
-                                    pass
-
-                            dispatch_ui_fn(_ui_prog)
-                    return len(data)
-
-                def flush(self) -> None:
-                    if stdout_orig is not None:
-                        try:
-                            stdout_orig.flush()
-                        except Exception:
-                            pass
+                dispatch_ui_fn(_ui_prog)
 
             srt_res: Path | None = None
             err_s = ""
             try:
                 from transcripcion import generar_srt_nativo, transcribir_ventanas
 
-                _sys.stdout = _CapturadorProgreso()  # type: ignore[assignment]
                 champs_p = list(estado_vl.get("campeones_partidas") or [])
                 if ventanas:
-                    srt_res = transcribir_ventanas(vod_path, ventanas, campeones_prompt=champs_p)
+                    srt_res = transcribir_ventanas(
+                        vod_path,
+                        ventanas,
+                        campeones_prompt=champs_p,
+                        progress_callback=_on_progreso_whisper,
+                    )
                 if srt_res is None:
-                    srt_res = generar_srt_nativo(vod_path, campeones_prompt=champs_p)
+                    srt_res = generar_srt_nativo(
+                        vod_path,
+                        campeones_prompt=champs_p,
+                        progress_callback=_on_progreso_whisper,
+                    )
             except Exception as ex:
                 err_s = str(ex)
-            finally:
-                _sys.stdout = stdout_orig
 
             def _fin_srt() -> None:
                 estado_vl["generando_srt"] = False

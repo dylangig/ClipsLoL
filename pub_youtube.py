@@ -12,7 +12,7 @@ from pathlib import Path
 
 def _pub():
     """Referencia tardía al módulo publicador para preservar monkeypatch en tests."""
-    return sys.modules.get("publicador")
+    return sys.modules.get("publicador") or sys.modules.get("__main__")
 
 
 # ------------------------------------------------------------------ YouTube Shorts
@@ -82,10 +82,18 @@ def _autenticar_youtube():
             if not _pub().CLIENT_SECRETS.exists():
                 raise FileNotFoundError(f"No se encontró {_pub().CLIENT_SECRETS}")
             flow = InstalledAppFlow.from_client_secrets_file(str(_pub().CLIENT_SECRETS), _pub().SCOPES_YOUTUBE)
-            creds = flow.run_local_server(port=0)
+            try:
+                creds = flow.run_local_server(port=0, timeout_seconds=180)
+            except TypeError:
+                creds = flow.run_local_server(port=0)
+            if not creds or not getattr(creds, "valid", True):
+                raise TimeoutError("Tiempo de espera agotado esperando autorización OAuth de YouTube en el navegador.")
         _pub().TOKEN_YOUTUBE.parent.mkdir(parents=True, exist_ok=True)
         _pub().TOKEN_YOUTUBE.write_text(creds.to_json(), encoding="utf-8")
-    youtube = build("youtube", "v3", credentials=creds)
+    try:
+        youtube = build("youtube", "v3", credentials=creds, cache_discovery=False)
+    except TypeError:
+        youtube = build("youtube", "v3", credentials=creds)
     return youtube
 
 
@@ -209,18 +217,31 @@ def _elegir_texto_comentario_youtube(metadata: dict | None = None, config: dict 
     if manual:
         return manual[:200]
 
+    _ti = getattr(_pub(), "titulos_ia", None)
+    _be = getattr(_pub(), "banco_estilo", None)
+    if _ti is None:
+        try:
+            import titulos_ia as _ti  # type: ignore[no-redef]
+        except Exception:
+            _ti = None
+    if _be is None:
+        try:
+            import banco_estilo as _be  # type: ignore[no-redef]
+        except Exception:
+            _be = None
+
     candidato = str(meta.get("cta") or meta.get("cta_overlay") or "").strip()
     low = candidato.lower()
     if candidato and not any(bad in low for bad in ("seguime", "twitch.tv", "http://", "https://", "streams en vivo")):
-        if titulos_ia is not None and hasattr(titulos_ia, "sanitizar_texto_overlay_ti"):
-            candidato = titulos_ia.sanitizar_texto_overlay_ti(candidato)
+        if _ti is not None and hasattr(_ti, "sanitizar_texto_overlay_ti"):
+            candidato = _ti.sanitizar_texto_overlay_ti(candidato)
         if len(candidato) >= 6:
             return candidato[:200]
 
     # Buscar en banco_estilo (prioriza CTAs del usuario e investigados)
-    if banco_estilo is not None and hasattr(banco_estilo, "obtener_pool_ctas_fallback"):
+    if _be is not None and hasattr(_be, "obtener_pool_ctas_fallback"):
         try:
-            pool = banco_estilo.obtener_pool_ctas_fallback()
+            pool = _be.obtener_pool_ctas_fallback()
             if pool:
                 return str(_rnd.choice(pool[:12])).strip()[:200]
         except Exception:
@@ -392,19 +413,22 @@ def subir_youtube(carpeta_clip, metadata=None, cada_horas: int = 0, indice: int 
         comentario_publicado = False
         comentario_texto = ""
         comentario_pendiente = ""
-        cfg_pub_yt = _pub()._config_publicador()
-        if video_id and bool(cfg_pub_yt.get("auto_comentar_youtube", True)):
-            texto_com = _elegir_texto_comentario_youtube(metadata=metadata, config=cfg_pub_yt)
-            if texto_com:
-                if programar:
-                    comentario_pendiente = texto_com
-                    comentario_publicado = False
-                    print(
-                        f"   [YouTube] Short programado: primer comentario guardado como pendiente ('{texto_com}')."
-                    )
-                else:
-                    comentario_publicado = _pub().publicar_comentario_youtube(youtube, video_id, texto_com)
-                    comentario_texto = texto_com
+        try:
+            cfg_pub_yt = _pub()._config_publicador()
+            if video_id and bool(cfg_pub_yt.get("auto_comentar_youtube", True)):
+                texto_com = _elegir_texto_comentario_youtube(metadata=metadata, config=cfg_pub_yt)
+                if texto_com:
+                    if programar:
+                        comentario_pendiente = texto_com
+                        comentario_publicado = False
+                        print(
+                            f"   [YouTube] Short programado: primer comentario guardado como pendiente ('{texto_com}')."
+                        )
+                    else:
+                        comentario_publicado = _pub().publicar_comentario_youtube(youtube, video_id, texto_com)
+                        comentario_texto = texto_com
+        except Exception as e_com_auto:
+            print(f"   ⚠️ [YouTube] No se pudo procesar el comentario automático: {e_com_auto}")
 
         estado = "programado" if programar else "publicado"
         programado_str = body["status"].get("publishAt") if programar else None

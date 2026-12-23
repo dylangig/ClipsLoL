@@ -1,10 +1,12 @@
 """ui/publicador.py — Vista Publicador (cola de publicación, programador, inspector de copy y portada 9:16)."""
 
+import gc
 import json
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 import webbrowser
@@ -179,8 +181,54 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
 
     # ---------------------------------------------------------- Vista Publicador
-    estado_pub = {"proceso": None, "running": False}
+    estado_pub = {"proceso": None, "running": False, "cancelado": False}
     clip_pub_actual = {"path": None}
+    _cola_dur_cache: dict[tuple[str, float, int], float] = {}
+    _cola_gen_state = {"id": 0}
+
+    def _publicador_en_ejecucion() -> bool:
+        if estado_pub.get("running") or estado_pub.get("proceso") is not None:
+            return True
+        if publicador is not None and hasattr(publicador, "_lock_activo"):
+            try:
+                return bool(publicador._lock_activo())
+            except Exception:
+                return False
+        return False
+
+    def _env_subproceso_pub() -> dict[str, str]:
+        env = os.environ.copy()
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        return env
+
+    async def _pausar_player_pub_async(player_obj) -> None:
+        try:
+            if player_obj is not None and hasattr(player_obj, "pause"):
+                await player_obj.pause()
+        except Exception:
+            pass
+
+    def _liberar_reproductor_pub() -> None:
+        try:
+            if TIENE_VIDEO and Video is not None and isinstance(player_host.content, Video):
+                player_ref = player_host.content
+                try:
+                    player_ref.playlist = []
+                    player_ref.update()
+                except Exception:
+                    pass
+                player_host.content = None
+                try:
+                    page.update()
+                except Exception:
+                    pass
+                try:
+                    page.run_task(_pausar_player_pub_async, player_ref)
+                except Exception:
+                    pass
+        except Exception:
+            pass
 
     pub_intervalo = campo(
         "Intervalo (horas)",
@@ -512,8 +560,11 @@ def construir_vista_publicador(ctx: dict) -> dict:
         except (TypeError, ValueError):
             fin = 0.0
 
+        _liberar_reproductor_pub()
+
         def worker():
             try:
+                time.sleep(0.25)
                 recortar_video_clip(vp, inicio, fin)
 
                 def _ok_pub():
@@ -560,7 +611,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
         threading.Thread(target=worker, daemon=True).start()
 
     def restaurar_original_pub(e=None) -> None:
-        vp = _video_path_pub()
+        clip = clip_pub_actual.get("path")
+        vp = _video_path_pub(clip)
         if vp is None:
             return
         backup_full = vp.with_name(vp.stem + ".full.orig" + vp.suffix)
@@ -569,35 +621,78 @@ def construir_vista_publicador(ctx: dict) -> dict:
             log("[AVISO] No hay respaldo original.")
             page.update()
             return
+        _liberar_reproductor_pub()
         try:
-            if backup_full.exists():
-                os.replace(backup_full, vp)
-                try:
-                    backup_orig.unlink(missing_ok=True)
-                except Exception:
-                    pass
-            else:
-                os.replace(backup_orig, vp)
-            log(f"Original restaurado: {vp.name}")
-        except Exception as ex:
-            log(f"[ERROR] Error restaurando: {ex}")
-        # Resetear barra
-        try:
-            dur = _obtener_duracion_video_edicion(vp)
-            pub_duracion.value = f"Duración: {dur:.1f} s"
-            pub_range_slider.min = 0
-            pub_range_slider.max = dur if dur > 0 else 1
-            pub_range_slider.start_value = 0
-            pub_range_slider.end_value = dur if dur > 0 else 1
-            pub_range_slider.divisions = max(1, int(dur * 2)) if dur > 0 else 1
-            pub_inicio_lbl.value = "Inicio: 00:00.0"
-            pub_sel_lbl.value = f"Duración seleccionada: {dur:.1f} s"
-            pub_fin_lbl.value = f"Fin: {_fmt_seg(dur)}"
-            pub_range_slider._prev = (0.0, float(dur))
+            btn_restaurar_pub.disabled = True
+            page.update()
         except Exception:
             pass
-        _actualizar_restaurar_pub()
-        page.update()
+
+        def _worker_restaurar() -> None:
+            err_msg = ""
+            try:
+                time.sleep(0.3)
+                gc.collect()
+                origen = backup_full if backup_full.exists() else backup_orig
+                es_full = origen == backup_full
+                ultimo_err: Exception | None = None
+                for intento in range(6):
+                    try:
+                        os.replace(origen, vp)
+                        ultimo_err = None
+                        break
+                    except (PermissionError, OSError) as ex_rep:
+                        ultimo_err = ex_rep
+                        if intento < 5:
+                            gc.collect()
+                            time.sleep(0.25)
+                if ultimo_err is not None:
+                    raise ultimo_err
+                if es_full:
+                    try:
+                        backup_orig.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+            except Exception as ex:
+                err_msg = str(ex)
+
+            def _fin_restaurar() -> None:
+                try:
+                    btn_restaurar_pub.disabled = False
+                except Exception:
+                    pass
+                if err_msg:
+                    log(f"[ERROR] Error restaurando: {err_msg}")
+                    try:
+                        mostrar_toast(f"Error restaurando: {err_msg}", tipo="error", page=page)
+                    except Exception:
+                        pass
+                else:
+                    log(f"Original restaurado: {vp.name}")
+                    try:
+                        dur = _obtener_duracion_video_edicion(vp)
+                        pub_duracion.value = f"Duración: {dur:.1f} s"
+                        pub_range_slider.min = 0
+                        pub_range_slider.max = dur if dur > 0 else 1
+                        pub_range_slider.start_value = 0
+                        pub_range_slider.end_value = dur if dur > 0 else 1
+                        pub_range_slider.divisions = max(1, int(dur * 2)) if dur > 0 else 1
+                        pub_inicio_lbl.value = "Inicio: 00:00.0"
+                        pub_sel_lbl.value = f"Duración seleccionada: {dur:.1f} s"
+                        pub_fin_lbl.value = f"Fin: {_fmt_seg(dur)}"
+                        pub_range_slider._prev = (0.0, float(dur))
+                    except Exception:
+                        pass
+                    try:
+                        mostrar_toast("Original restaurado", page=page)
+                    except Exception:
+                        pass
+                _actualizar_restaurar_pub()
+                page.update()
+
+            _dispatch_ui(_fin_restaurar)
+
+        threading.Thread(target=_worker_restaurar, daemon=True).start()
 
     btn_recortar_pub = boton("Recortar Video", icono=ft.Icons.CONTENT_CUT, on_click=lambda e: recortar_clip_pub())
     btn_restaurar_pub = boton("Restaurar Original", icono=ft.Icons.RESTORE, on_click=lambda e: restaurar_original_pub())
@@ -764,9 +859,34 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
     def _guardar_registro_gui(reg: dict) -> None:
         path = _registro_path()
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
-        os.replace(tmp, path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path: Path | None = None
+        try:
+            fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+            tmp_path = Path(tmp_name)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(json.dumps(reg, ensure_ascii=False, indent=2))
+                f.flush()
+                os.fsync(f.fileno())
+            ultimo_err: OSError | None = None
+            for intento in range(5):
+                try:
+                    os.replace(tmp_path, path)
+                    tmp_path = None
+                    ultimo_err = None
+                    break
+                except OSError as e_rep:
+                    ultimo_err = e_rep
+                    if intento < 4:
+                        time.sleep(0.08 * (intento + 1))
+            if ultimo_err is not None:
+                raise ultimo_err
+        finally:
+            if tmp_path is not None:
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def _cargar_registro_gui(reconciliar: bool = True) -> dict:
         """Lee publicaciones.json y pasa a 'publicado' los programados ya vencidos."""
@@ -780,7 +900,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
             reg = {}
         if reconciliar and publicador is not None and hasattr(publicador, "reconciliar_programados"):
             try:
-                if publicador.reconciliar_programados(reg) and not estado_pub.get("running"):
+                if publicador.reconciliar_programados(reg) and not _publicador_en_ejecucion():
                     _guardar_registro_gui(reg)
             except Exception:
                 pass
@@ -862,10 +982,14 @@ def construir_vista_publicador(ctx: dict) -> dict:
                     n_com_pend += 1
         if n_com_pend > 0:
             def _forzar_com_pend(_ev=None) -> None:
+                if _publicador_en_ejecucion():
+                    mostrar_toast("Esperá a que termine el publicador antes de revisar comentarios.", tipo="aviso", page=page)
+                    return
                 def _w_com() -> None:
                     n_ok = 0
                     try:
-                        publicador.reconciliar_y_guardar()
+                        if not _publicador_en_ejecucion():
+                            publicador.reconciliar_y_guardar()
                         reg_act = _cargar_registro_gui()
                         clips_act = reg_act.get("clips") if isinstance(reg_act, dict) else {}
                         rest = sum(
@@ -922,6 +1046,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
     def _lanzar_reconciliar_yt_bg() -> None:
         if publicador is None or not hasattr(publicador, "reconciliar_y_guardar"):
             return
+        if _publicador_en_ejecucion():
+            return
         ahora_t = time.time()
         if _reconciliar_state["corriendo"] or (ahora_t - float(_reconciliar_state["ts"])) < 30.0:
             return
@@ -931,7 +1057,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
         def _w_rec() -> None:
             n_camb = 0
             try:
-                n_camb = int(publicador.reconciliar_y_guardar() or 0)
+                if not _publicador_en_ejecucion():
+                    n_camb = int(publicador.reconciliar_y_guardar() or 0)
             except Exception:
                 n_camb = 0
             finally:
@@ -1000,7 +1127,10 @@ def construir_vista_publicador(ctx: dict) -> dict:
             )
             page.update()
             return
+        _cola_gen_state["id"] += 1
+        gen_actual = _cola_gen_state["id"]
         plat_obj = _plataformas_objetivo_ui()
+        pendientes_dur: list[tuple[Path, tuple[str, float, int], ft.Text]] = []
         for clip in encontrados:
             clave = (publicador._clave_clip(clip) if publicador is not None
                      else (clip.stem if clip.is_file() else clip.name))
@@ -1008,17 +1138,37 @@ def construir_vista_publicador(ctx: dict) -> dict:
             if clip_completado_en_plataformas(clave, clips_reg, plat_obj):
                 continue  # ya subido/programado en todas las redes objetivo: se ve en sus secciones propias
             dur_lbl_txt = ""
+            dur_ctrl: ft.Text | None = None
             try:
                 vp_fila = _video_path_pub(clip)
                 if vp_fila is not None and vp_fila.is_file():
-                    d_fila = float(_obtener_duracion_video_edicion(vp_fila) or 0.0)
-                    if d_fila > 0:
+                    st_f = vp_fila.stat()
+                    cache_k = (str(vp_fila), float(st_f.st_mtime), int(st_f.st_size))
+                    d_fila = _cola_dur_cache.get(cache_k)
+                    if d_fila is None:
+                        # Intentar lectura rápida de metadata.json sin lanzar ffprobe en el hilo UI
+                        jp_f = (vp_fila.parent / "metadata.json")
+                        if jp_f.is_file():
+                            try:
+                                dm_f = json.loads(jp_f.read_text(encoding="utf-8"))
+                                if isinstance(dm_f, dict) and dm_f.get("duracion"):
+                                    d_cand = float(dm_f["duracion"])
+                                    if d_cand > 0:
+                                        d_fila = d_cand
+                                        _cola_dur_cache[cache_k] = d_fila
+                            except Exception:
+                                pass
+                    if d_fila is not None and d_fila > 0:
                         dur_lbl_txt = f"{d_fila:.1f} s"
+                        dur_ctrl = ft.Text(dur_lbl_txt, size=10.5, color=MUTED)
+                    else:
+                        dur_ctrl = ft.Text("", size=10.5, color=MUTED, visible=False)
+                        pendientes_dur.append((vp_fila, cache_k, dur_ctrl))
             except Exception:
-                dur_lbl_txt = ""
+                dur_ctrl = None
             fila_meta_cola: list[ft.Control] = [_badge_elemento(clave, badge_texto, badge_color)]
-            if dur_lbl_txt:
-                fila_meta_cola.append(ft.Text(dur_lbl_txt, size=10.5, color=MUTED))
+            if dur_ctrl is not None:
+                fila_meta_cola.append(dur_ctrl)
             item = ft.Container(
                 bgcolor=SURFACE_ALT,
                 border=ft.Border.all(1, BORDER),
@@ -1098,9 +1248,44 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 )
             )
         page.update()
+        if pendientes_dur:
+            def _worker_duraciones_cola(lote=list(pendientes_dur), gen=gen_actual) -> None:
+                actualizados: list[tuple[ft.Text, str]] = []
+                for vp_f, cache_k, ctrl_f in lote:
+                    if _cola_gen_state["id"] != gen:
+                        return
+                    try:
+                        d_val = float(_obtener_duracion_video_edicion(vp_f) or 0.0)
+                        if d_val > 0:
+                            _cola_dur_cache[cache_k] = d_val
+                            actualizados.append((ctrl_f, f"{d_val:.1f} s"))
+                    except Exception:
+                        continue
+                if actualizados and _cola_gen_state["id"] == gen:
+                    def _aplicar_durs() -> None:
+                        if _cola_gen_state["id"] != gen:
+                            return
+                        for ctrl_f, txt_d in actualizados:
+                            ctrl_f.value = txt_d
+                            ctrl_f.visible = True
+                        try:
+                            page.update()
+                        except Exception:
+                            pass
+                    _dispatch_ui(_aplicar_durs)
+
+            threading.Thread(target=_worker_duraciones_cola, daemon=True).start()
 
     def reintentar_errores() -> None:
         """Pone en 'pendiente' los clips marcados en 'error' en publicaciones.json."""
+        if _publicador_en_ejecucion():
+            log("[AVISO] Detén o esperá a que termine el publicador antes de reintentar errores.")
+            try:
+                mostrar_toast("El publicador está activo; esperá a que finalice.", tipo="aviso", page=page)
+            except Exception:
+                pass
+            page.update()
+            return
         try:
             path = _registro_path()
             if not path.exists():
@@ -1123,7 +1308,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
             if not cambiados:
                 log("ℹ️ No hay clips en error.")
                 return
-            path.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+            _guardar_registro_gui(data)
             log("Clips en error marcados como pendientes de nuevo.")
             cargar_cola()
             try:
@@ -1332,11 +1517,15 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 if contexto:
                     campeon_val = contexto
                 if clip_pub_actual.get("path") == Path(clip):
-                    pub_campeon.value = campeon_val
-                    try:
-                        page.update()
-                    except Exception:
-                        pass
+                    val_final = campeon_val
+                    def _ui_ctx_cola(v=val_final, c_esperado=Path(clip)) -> None:
+                        if clip_pub_actual.get("path") == c_esperado:
+                            pub_campeon.value = v
+                            try:
+                                page.update()
+                            except Exception:
+                                pass
+                    _dispatch_ui(_ui_ctx_cola)
 
             threading.Thread(target=_cargar_contexto_cola_worker, daemon=True).start()
 
@@ -1695,154 +1884,173 @@ def construir_vista_publicador(ctx: dict) -> dict:
             log("[AVISO] generador_copy no disponible.")
             page.update()
             return
-        # feedback visual
+        if getattr(btn_regen_gancho, "disabled", False):
+            return
+        # Capturar snapshot de los campos UI en el hilo principal
+        clip_path = Path(clip)
+        raw_tags_ui = pub_hashtags.value or ""
+        cta_ui = (pub_cta.value or "").strip()
+        link_ui = (pub_link.value or "").strip()
+        estilo_ui = pub_estilo.value
+        manual_ui = (pub_campeon.value or "").strip()
+        portada_ui = (pub_texto_portada.value or "").strip()
+
+        # feedback visual inmediato
         try:
             btn_regen_gancho.disabled = True
             btn_regen_gancho.content = "Generando..."
             page.update()
         except Exception:
             pass
-        try:
-            # tomar valores actuales del Panel de Configuración
-            cfg = dict(generador_copy.config_copy())
-            raw_tags = (pub_hashtags.value or "").replace(",", " ").split()
-            tags = [t for t in raw_tags if t]
-            if not tags:
-                tags = cfg.get("hashtags_base") or []
-            cfg["cta_principal"] = (pub_cta.value or "").strip() or cfg.get("cta_principal", "")
-            cfg["link_principal"] = (pub_link.value or "").strip() or cfg.get("link_principal", "")
-            cfg["hashtags_base"] = tags
-            cfg["estilo_copy"] = pub_estilo.value or cfg.get("estilo_copy", "mixto")
-            estilo = cfg["estilo_copy"]
-            ctx = generador_copy.extraer_contexto_clip(Path(clip))
-            manual = (pub_campeon.value or "").strip()
-            if manual:
-                ctx["contexto_manual"] = manual
-                ctx["campeon"] = ctx.get("campeon") or generador_copy._detectar_campeon_en_texto(manual)
-            # transcripción y metadata.json del clip
-            meta_clip_d = {}
+
+        def _worker_regen_gancho() -> None:
+            opciones: list[dict] = []
+            err_msg = ""
             try:
-                p = Path(clip)
-                carpeta = p.parent if p.is_file() else p
-                base = p.stem if p.is_file() else p.name
-                json_path = carpeta / "metadata.json"
-                if p.is_file() and p.name.lower() != "video.mp4" and not json_path.exists():
-                    json_path = carpeta / f"{base}.json"
-                if json_path.exists():
-                    d = json.loads(json_path.read_text(encoding="utf-8"))
-                    if isinstance(d, dict):
-                        meta_clip_d = d
-                        for key in ("transcripcion", "transcript", "frases", "descripcion"):
-                            val = d.get(key)
-                            if isinstance(val, str) and val.strip():
-                                val_norm = (
-                                    titulos_ia.normalizar_transcripcion_lol(val)
-                                    if titulos_ia is not None and hasattr(titulos_ia, "normalizar_transcripcion_lol")
-                                    else val.strip()
-                                )
-                                ctx.setdefault("frases", [])
-                                if val_norm and val_norm not in ctx["frases"]:
-                                    ctx["frases"].append(val_norm)
-                            elif isinstance(val, list):
-                                ctx.setdefault("frases", [])
-                                for v in val:
-                                    vs = str(v).strip()
-                                    if vs and titulos_ia is not None and hasattr(titulos_ia, "normalizar_transcripcion_lol"):
-                                        vs = titulos_ia.normalizar_transcripcion_lol(vs)
-                                    if vs and vs not in ctx["frases"]:
-                                        ctx["frases"].append(vs)
-            except Exception:
-                pass
-            if ctx.get("frases") and titulos_ia is not None and hasattr(titulos_ia, "normalizar_transcripcion_lol"):
-                ctx["frases"] = [titulos_ia.normalizar_transcripcion_lol(f) for f in ctx["frases"] if str(f).strip()]
-            opciones = generador_copy.generar_opciones_copy(ctx, estilo=estilo, config=cfg, contexto_manual=manual)
-            cta_unica = str(meta_clip_d.get("cta") or meta_clip_d.get("cta_overlay") or cfg.get("cta_principal") or "").strip()
-            link_cfg = str(cfg.get("link_principal") or "").strip()
-            champ_op = str(ctx.get("campeon") or meta_clip_d.get("campeon") or "").strip()
-            desc_base_op = str(meta_clip_d.get("descripcion") or meta_clip_d.get("razon") or "").strip()
-            if titulos_ia is not None:
-                for op in opciones:
-                    tit_op = str(op.get("titulo_yt") or "").strip()
-                    desc_op = str(op.get("descripcion_corta") or "").strip()
-                    cta_op = str(op.get("cta_sugerido") or cta_unica).strip()
-                    cta_yt_op = cta_op
-                    cta_cfg_op = str(cfg.get("cta_principal") or "").strip()
-                    if cta_cfg_op and cta_cfg_op.lower() not in cta_yt_op.lower():
-                        cta_yt_op = f"{cta_yt_op}\n{cta_cfg_op}".strip() if cta_yt_op else cta_cfg_op
-                    gancho_tk_op = str(op.get("gancho_tiktok") or (pub_texto_portada.value or "").strip() or tit_op).strip()
-                    op["descripcion_yt"] = titulos_ia.construir_descripcion_youtube(
-                        descripcion=desc_op,
-                        cta=cta_yt_op,
-                        link_canal=link_cfg,
-                        campeon=champ_op,
-                        hashtags=tags,
-                        titulo=tit_op,
-                    )
-                    op["caption_tiktok"] = titulos_ia.construir_caption_tiktok(
-                        gancho_o_titulo=gancho_tk_op,
-                        descripcion="",
-                        cta=cta_op or cta_unica,
-                        link_canal=link_cfg,
-                        campeon=champ_op,
-                        hashtags=tags,
-                    )
-                    if publicador is not None and hasattr(publicador, "asegurar_hashtags_usuario"):
-                        op["descripcion_yt"] = publicador.asegurar_hashtags_usuario(
-                            op["descripcion_yt"], tags, champ_op, incluir_shorts=True)
-                        op["caption_tiktok"] = publicador.asegurar_hashtags_usuario(
-                            op["caption_tiktok"], tags, champ_op, incluir_shorts=False)[:2200]
-            pub_opciones_actuales.clear()
-            pub_opciones_actuales.extend(opciones)
-            # mostrar chips
-            pub_opciones_row.controls.clear()
-            for idx, op in enumerate(opciones):
-                def _make_click(i):
-                    def _cb(e=None):
-                        o = pub_opciones_actuales[i]
-                        pub_titulo.value = o.get("titulo_yt", "")
-                        pub_descripcion.value = o.get("descripcion_yt", "")
-                        pub_caption.value = o.get("caption_tiktok", "")
+                cfg = dict(generador_copy.config_copy())
+                raw_tags = raw_tags_ui.replace(",", " ").split()
+                tags = [t for t in raw_tags if t]
+                if not tags:
+                    tags = cfg.get("hashtags_base") or []
+                cfg["cta_principal"] = cta_ui or cfg.get("cta_principal", "")
+                cfg["link_principal"] = link_ui or cfg.get("link_principal", "")
+                cfg["hashtags_base"] = tags
+                cfg["estilo_copy"] = estilo_ui or cfg.get("estilo_copy", "mixto")
+                estilo = cfg["estilo_copy"]
+                ctx = generador_copy.extraer_contexto_clip(clip_path)
+                manual = manual_ui
+                if manual:
+                    ctx["contexto_manual"] = manual
+                    ctx["campeon"] = ctx.get("campeon") or generador_copy._detectar_campeon_en_texto(manual)
+                meta_clip_d = {}
+                try:
+                    p = clip_path
+                    carpeta = p.parent if p.is_file() else p
+                    base = p.stem if p.is_file() else p.name
+                    json_path = carpeta / "metadata.json"
+                    if p.is_file() and p.name.lower() != "video.mp4" and not json_path.exists():
+                        json_path = carpeta / f"{base}.json"
+                    if json_path.exists():
+                        d = json.loads(json_path.read_text(encoding="utf-8"))
+                        if isinstance(d, dict):
+                            meta_clip_d = d
+                            for key in ("transcripcion", "transcript", "frases", "descripcion"):
+                                val = d.get(key)
+                                if isinstance(val, str) and val.strip():
+                                    val_norm = (
+                                        titulos_ia.normalizar_transcripcion_lol(val)
+                                        if titulos_ia is not None and hasattr(titulos_ia, "normalizar_transcripcion_lol")
+                                        else val.strip()
+                                    )
+                                    ctx.setdefault("frases", [])
+                                    if val_norm and val_norm not in ctx["frases"]:
+                                        ctx["frases"].append(val_norm)
+                                elif isinstance(val, list):
+                                    ctx.setdefault("frases", [])
+                                    for v in val:
+                                        vs = str(v).strip()
+                                        if vs and titulos_ia is not None and hasattr(titulos_ia, "normalizar_transcripcion_lol"):
+                                            vs = titulos_ia.normalizar_transcripcion_lol(vs)
+                                        if vs and vs not in ctx["frases"]:
+                                            ctx["frases"].append(vs)
+                except Exception:
+                    pass
+                if ctx.get("frases") and titulos_ia is not None and hasattr(titulos_ia, "normalizar_transcripcion_lol"):
+                    ctx["frases"] = [titulos_ia.normalizar_transcripcion_lol(f) for f in ctx["frases"] if str(f).strip()]
+                opciones = generador_copy.generar_opciones_copy(ctx, estilo=estilo, config=cfg, contexto_manual=manual)
+                cta_unica = str(meta_clip_d.get("cta") or meta_clip_d.get("cta_overlay") or cfg.get("cta_principal") or "").strip()
+                link_cfg = str(cfg.get("link_principal") or "").strip()
+                champ_op = str(ctx.get("campeon") or meta_clip_d.get("campeon") or "").strip()
+                if titulos_ia is not None:
+                    for op in opciones:
+                        tit_op = str(op.get("titulo_yt") or "").strip()
+                        desc_op = str(op.get("descripcion_corta") or "").strip()
+                        cta_op = str(op.get("cta_sugerido") or cta_unica).strip()
+                        cta_yt_op = cta_op
+                        cta_cfg_op = str(cfg.get("cta_principal") or "").strip()
+                        if cta_cfg_op and cta_cfg_op.lower() not in cta_yt_op.lower():
+                            cta_yt_op = f"{cta_yt_op}\n{cta_cfg_op}".strip() if cta_yt_op else cta_cfg_op
+                        gancho_tk_op = str(op.get("gancho_tiktok") or portada_ui or tit_op).strip()
+                        op["descripcion_yt"] = titulos_ia.construir_descripcion_youtube(
+                            descripcion=desc_op,
+                            cta=cta_yt_op,
+                            link_canal=link_cfg,
+                            campeon=champ_op,
+                            hashtags=tags,
+                            titulo=tit_op,
+                        )
+                        op["caption_tiktok"] = titulos_ia.construir_caption_tiktok(
+                            gancho_o_titulo=gancho_tk_op,
+                            descripcion="",
+                            cta=cta_op or cta_unica,
+                            link_canal=link_cfg,
+                            campeon=champ_op,
+                            hashtags=tags,
+                        )
+                        if publicador is not None and hasattr(publicador, "asegurar_hashtags_usuario"):
+                            op["descripcion_yt"] = publicador.asegurar_hashtags_usuario(
+                                op["descripcion_yt"], tags, champ_op, incluir_shorts=True)
+                            op["caption_tiktok"] = publicador.asegurar_hashtags_usuario(
+                                op["caption_tiktok"], tags, champ_op, incluir_shorts=False)[:2200]
+            except Exception as ex:
+                err_msg = str(ex)
+
+            def _ui_fin_regen() -> None:
+                try:
+                    if err_msg:
+                        log(f"[ERROR] Error regenerando gancho: {err_msg}")
+                    elif clip_pub_actual.get("path") == clip_path:
+                        pub_opciones_actuales.clear()
+                        pub_opciones_actuales.extend(opciones)
+                        pub_opciones_row.controls.clear()
+                        for idx, op in enumerate(opciones):
+                            def _make_click(i):
+                                def _cb(e=None):
+                                    o = pub_opciones_actuales[i]
+                                    pub_titulo.value = o.get("titulo_yt", "")
+                                    pub_descripcion.value = o.get("descripcion_yt", "")
+                                    pub_caption.value = o.get("caption_tiktok", "")
+                                    actualizar_contador_pub()
+                                    guardar_texto_cola(silencioso=True)
+                                    page.update()
+                                return _cb
+                            chip = ft.Button(
+                                content=op.get("titulo_yt", op.get("enfoque", f"Opción {idx+1}")),
+                                tooltip=op.get("enfoque", ""),
+                                on_click=_make_click(idx),
+                                style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=16)),
+                            )
+                            pub_opciones_row.controls.append(chip)
+                        try:
+                            first = opciones[0] if opciones else {}
+                            if first.get("fuente_ia"):
+                                pub_badge_ia.value = f"IA activa ({first.get('proveedor_usado')})"
+                                pub_badge_ia.color = GREEN
+                                pub_badge_ia.tooltip = ""
+                            else:
+                                pub_badge_ia.value = "Modo local"
+                                pub_badge_ia.color = AMBER
+                                pub_badge_ia.tooltip = first.get("error_ia") or ""
+                        except Exception:
+                            pass
+                        if opciones:
+                            first = opciones[0]
+                            pub_titulo.value = first.get("titulo_yt", "")
+                            pub_descripcion.value = first.get("descripcion_yt", "")
+                            pub_caption.value = first.get("caption_tiktok", "")
                         actualizar_contador_pub()
-                        guardar_texto_cola(silencioso=True)
+                        log("Ganchos regenerados. Elegí una opción.")
+                finally:
+                    try:
+                        btn_regen_gancho.disabled = False
+                        btn_regen_gancho.content = "Regenerar Gancho"
                         page.update()
-                    return _cb
-                chip = ft.Button(
-                    content=op.get("titulo_yt", op.get("enfoque", f"Opción {idx+1}")),
-                    tooltip=op.get("enfoque", ""),
-                    on_click=_make_click(idx),
-                    style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=16)),
-                )
-                pub_opciones_row.controls.append(chip)
-            # badge de diagnóstico IA
-            try:
-                first = opciones[0] if opciones else {}
-                if first.get("fuente_ia"):
-                    pub_badge_ia.value = f"IA activa ({first.get('proveedor_usado')})"
-                    pub_badge_ia.color = GREEN
-                    pub_badge_ia.tooltip = ""
-                else:
-                    pub_badge_ia.value = "Modo local"
-                    pub_badge_ia.color = AMBER
-                    pub_badge_ia.tooltip = first.get("error_ia") or ""
-            except Exception:
-                pass
-            # colocar opción 1 en Título YouTube y sincronizar primera línea
-            if opciones:
-                first = opciones[0]
-                pub_titulo.value = first.get("titulo_yt", "")
-                pub_descripcion.value = first.get("descripcion_yt", "")
-                pub_caption.value = first.get("caption_tiktok", "")
-            actualizar_contador_pub()
-            log("Ganchos regenerados. Elegí una opción.")
-        except Exception as ex:
-            log(f"[ERROR] Error regenerando gancho: {ex}")
-        finally:
-            try:
-                btn_regen_gancho.disabled = False
-                btn_regen_gancho.content = "Regenerar Gancho"
-                page.update()
-            except Exception:
-                pass
+                    except Exception:
+                        pass
+
+            _dispatch_ui(_ui_fin_regen)
+
+        threading.Thread(target=_worker_regen_gancho, daemon=True).start()
         page.update()
 
     def rellenar_cta_hashtags(e=None) -> None:
@@ -2219,13 +2427,6 @@ def construir_vista_publicador(ctx: dict) -> dict:
             config["max_publicaciones_tiktok_dia"] = config["max_publicaciones_dia"]
         guardar_config(config)
         mostrar_toast("Configuración guardada")
-        for p in (SCRIPT_DIR.parent / "App" / "config.json", SCRIPT_DIR / "config.json"):
-            if p != _config_path():
-                try:
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    p.write_text(json.dumps(config, indent=2, ensure_ascii=False), encoding="utf-8")
-                except Exception:
-                    pass
         pub_estado.value = "Configuración guardada"
         log("Configuración de publicador guardada")
         try:
@@ -2240,10 +2441,12 @@ def construir_vista_publicador(ctx: dict) -> dict:
             guardar_texto_cola(silencioso=True)
         except Exception:
             pass
-        if estado_pub["proceso"] is not None:
+        if _publicador_en_ejecucion():
             log("[AVISO] El publicador ya está en ejecución.")
             page.update()
             return
+        estado_pub["running"] = True
+        estado_pub["cancelado"] = False
         # Feedback inmediato
         btn_arrancar.disabled = True
         btn_arrancar.content = "Publicando cola..."
@@ -2275,6 +2478,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
             pass
         cmd = comando_publicador(*args)
         if not cmd:
+            estado_pub["running"] = False
             msg = "[ERROR] No se pudo iniciar el publicador: motor.exe no encontrado."
             log(msg)
             try:
@@ -2297,7 +2501,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
         def _preparar_y_lanzar() -> None:
             try:
-                if clip_sel_pub:
+                if clip_sel_pub and not estado_pub.get("cancelado"):
                     png_sel = _preparar_portada_png_clip_gui(clip_sel_pub, texto_override=texto_sel_pub or None)
                     if png_sel is not None and clip_pub_actual.get("path") == clip_sel_pub:
                         def _upd_prev_sel():
@@ -2312,6 +2516,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
                         _dispatch_ui(_upd_prev_sel)
                 if publicador is not None and hasattr(publicador, "descubrir_clips"):
                     for c_cola in publicador.descubrir_clips(_cola_dir()):
+                        if estado_pub.get("cancelado"):
+                            break
                         if clip_sel_pub and Path(c_cola) == Path(clip_sel_pub):
                             continue
                         try:
@@ -2320,6 +2526,10 @@ def construir_vista_publicador(ctx: dict) -> dict:
                             pass
             except Exception:
                 pass
+
+            if estado_pub.get("cancelado"):
+                estado_pub["running"] = False
+                return
 
             try:
                 proc = subprocess.Popen(
@@ -2331,10 +2541,13 @@ def construir_vista_publicador(ctx: dict) -> dict:
                     errors="replace",
                     bufsize=1,
                     cwd=str(BASE_DIR),
+                    env=_env_subproceso_pub(),
                     creationflags=SIN_VENTANA,
                 )
             except Exception as ex:
                 def _ui_err_spawn():
+                    estado_pub["running"] = False
+                    estado_pub["proceso"] = None
                     msg = f"[ERROR] No se pudo iniciar el publicador: {ex}"
                     log(msg)
                     try:
@@ -2374,6 +2587,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
             def _fin_leer_pub():
                 estado_pub["proceso"] = None
+                estado_pub["running"] = False
                 btn_arrancar.disabled = False
                 btn_arrancar.content = "Arrancar / Programar Cola"
                 btn_detener.bgcolor = None
@@ -2383,19 +2597,20 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 pub_estado_cola.visible = False
                 pub_progress_row.visible = False
                 codigo = proc.returncode
-                if codigo != 0:
-                    msg = f"[ERROR] El publicador finalizó con código {codigo}."
-                    log(msg)
-                    try:
-                        mostrar_toast(msg, tipo="error", page=page)
-                    except Exception:
-                        pass
-                else:
-                    log(f"[PUBLICADOR] Finalizado (código {codigo}).")
-                    try:
-                        mostrar_toast("Cola de publicación finalizada", page=page)
-                    except Exception:
-                        pass
+                if not estado_pub.get("cancelado"):
+                    if codigo != 0:
+                        msg = f"[ERROR] El publicador finalizó con código {codigo}."
+                        log(msg)
+                        try:
+                            mostrar_toast(msg, tipo="error", page=page)
+                        except Exception:
+                            pass
+                    else:
+                        log(f"[PUBLICADOR] Finalizado (código {codigo}).")
+                        try:
+                            mostrar_toast("Cola de publicación finalizada", page=page)
+                        except Exception:
+                            pass
                 try:
                     cargar_cola()
                 except Exception:
@@ -2410,33 +2625,50 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
     def detener_publicador() -> None:
         proc = estado_pub.get("proceso")
+        estaba_activo = bool(estado_pub.get("running") or proc is not None)
+        if not estaba_activo:
+            return
+        estado_pub["cancelado"] = True
+        estado_pub["running"] = False
+        estado_pub["proceso"] = None
         if proc is not None:
             try:
-                proc.terminate()
+                if os.name == "nt" and getattr(proc, "pid", None):
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=5,
+                        creationflags=SIN_VENTANA,
+                    )
+                else:
+                    proc.terminate()
             except Exception:
-                pass
-            estado_pub["proceso"] = None
-            btn_arrancar.disabled = False
-            btn_arrancar.content = "Arrancar / Programar Cola"
-            btn_detener.bgcolor = None
-            btn_detener.color = TEXT
-            pub_progress_ring.visible = False
-            pub_progress_bar.visible = False
-            pub_estado_cola.visible = False
-            pub_progress_row.visible = False
-            log("[PUBLICADOR] Detenido por el usuario.")
-            try:
-                mostrar_toast("Publicación detenida", page=page)
-            except Exception:
-                pass
-            try:
-                cargar_cola()
-            except Exception:
-                pass
-            page.update()
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        btn_arrancar.disabled = False
+        btn_arrancar.content = "Arrancar / Programar Cola"
+        btn_detener.bgcolor = None
+        btn_detener.color = TEXT
+        pub_progress_ring.visible = False
+        pub_progress_bar.visible = False
+        pub_estado_cola.visible = False
+        pub_progress_row.visible = False
+        log("[PUBLICADOR] Detenido por el usuario.")
+        try:
+            mostrar_toast("Publicación detenida", page=page)
+        except Exception:
+            pass
+        try:
+            cargar_cola()
+        except Exception:
+            pass
+        page.update()
 
     def conectar_tiktok() -> None:
-        if estado_pub.get("proceso") is not None:
+        if _publicador_en_ejecucion():
             log("[AVISO] Detén el publicador antes de conectar TikTok.")
             page.update()
             return
@@ -2452,6 +2684,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 errors="replace",
                 bufsize=1,
                 cwd=str(BASE_DIR),
+                env=_env_subproceso_pub(),
                 creationflags=SIN_VENTANA,
             )
         except Exception as ex:
@@ -2483,11 +2716,11 @@ def construir_vista_publicador(ctx: dict) -> dict:
         threading.Thread(target=leer, daemon=True).start()
 
     def conectar_youtube() -> None:
-        if estado_pub.get("proceso") is not None:
-            log("[AVISO] Det?n el publicador antes de conectar YouTube.")
+        if _publicador_en_ejecucion():
+            log("[AVISO] Detén el publicador antes de conectar YouTube.")
             page.update()
             return
-        log("Abriendo navegador para iniciar sesi?n en YouTube...")
+        log("Abriendo navegador para iniciar sesión en YouTube...")
         page.update()
         try:
             proc = subprocess.Popen(
@@ -2499,6 +2732,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 errors="replace",
                 bufsize=1,
                 cwd=str(BASE_DIR),
+                env=_env_subproceso_pub(),
                 creationflags=SIN_VENTANA,
             )
         except Exception as ex:
@@ -2521,7 +2755,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
 
             def _fin_leer_yt():
                 if proc.returncode != 0:
-                    log(f"[ERROR] YouTube finaliz? con c?digo {proc.returncode}.")
+                    log(f"[ERROR] YouTube finalizó con código {proc.returncode}.")
                 else:
                     log("[YOUTUBE] Conectado correctamente.")
                 page.update()
@@ -2861,7 +3095,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                     if isinstance(tt_info, dict) and (not fecha_ref or tt_info.get("fecha") == fecha_ref):
                         hoy_tt = int(tt_info.get("cantidad", 0) or 0)
                     if publicador is not None and hasattr(publicador, "resumen_publicaciones"):
-                        if publicador.reconciliar_programados(d) and not estado_pub.get("running"):
+                        if publicador.reconciliar_programados(d) and not _publicador_en_ejecucion():
                             _guardar_registro_gui(d)
                         futuros = [i for i in publicador.resumen_publicaciones(d)["programados"] if i["dt"] is not None]
                         prog = len(futuros)

@@ -2433,6 +2433,7 @@ def main(page: ft.Page) -> None:
     globals()["_CONSOLA_ACTUAL"] = estado.get("consola")
 
     # ---------------------------------------------------------- Vista 2: Galería
+    _vista_activa_idx = {"idx": 0}
     _gal_ui = construir_vista_galeria(
         {
             "page": page,
@@ -2464,6 +2465,7 @@ def main(page: ft.Page) -> None:
             "leer_titulo_metadata_txt": _leer_titulo_metadata_txt,
             "extraer_campeon_clip_galeria": _extraer_campeon_clip_galeria,
             "formatear_clip_legible": _formatear_clip_legible,
+            "es_vista_activa_fn": lambda: _vista_activa_idx["idx"] == 1,
         }
     )
     vista_galeria = _gal_ui["vista"]
@@ -2635,6 +2637,7 @@ def main(page: ft.Page) -> None:
     botones_nav: list[ft.Button] = []
 
     def ir_a(indice: int) -> None:
+        _vista_activa_idx["idx"] = indice
         contenido.content = vistas[indice]
         if indice == IDX_PUBLICADOR:
             try:

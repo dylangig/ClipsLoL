@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+sys.modules.setdefault("publicador", sys.modules[__name__])
 import subprocess
 import tempfile
 import time
@@ -251,27 +252,47 @@ def _cargar_registro() -> dict:
 
 
 def _guardar_registro(registro: dict) -> None:
+    tmp_path: Path | None = None
     try:
         path = globals()["REGISTRO_PATH"]
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
         bak = path.with_name(path.name + ".bak")
-        with open(tmp, "w", encoding="utf-8") as f:
+        fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+        tmp_path = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(json.dumps(registro, ensure_ascii=False, indent=2))
             f.flush()
             os.fsync(f.fileno())
-        # Respaldo del archivo válido anterior
+        # Respaldo del archivo válido anterior (copia/reemplazo tolerante a locks transitorios en Windows)
         if path.exists():
             try:
                 prev = json.loads(path.read_text(encoding="utf-8"))
                 if isinstance(prev, dict):
                     os.replace(path, bak)
             except (OSError, ValueError, json.JSONDecodeError):
-                # Si no es válido, igual intentamos reemplazar sin respaldo
+                # Si no es válido o está en lectura transitoria, continuamos con el reemplazo atómico
                 pass
-        os.replace(tmp, path)
+        ultimo_err: OSError | None = None
+        for intento in range(5):
+            try:
+                os.replace(tmp_path, path)
+                tmp_path = None
+                ultimo_err = None
+                break
+            except OSError as e_rep:
+                ultimo_err = e_rep
+                if intento < 4:
+                    time.sleep(0.08 * (intento + 1))
+        if ultimo_err is not None:
+            raise ultimo_err
     except OSError as e:
         print(f"⚠️ No se pudo guardar el registro de publicaciones: {e}")
+    finally:
+        if tmp_path is not None:
+            try:
+                tmp_path.unlink(missing_ok=True)
+            except OSError:
+                pass
 
 
 def _clave_clip(carpeta_clip) -> str:
@@ -436,6 +457,18 @@ def _pid_vivo(pid) -> bool:
         return True
     except (OSError, ProcessLookupError):
         return False
+    except Exception:
+        return False
+
+
+def _lock_activo() -> bool:
+    """Devuelve True si existe un lock de publicador activo perteneciente a un PID vivo."""
+    path = _lock_path()
+    if not path.exists():
+        return False
+    try:
+        pid = int(path.read_text(encoding="utf-8").strip())
+        return _pid_vivo(pid)
     except Exception:
         return False
 

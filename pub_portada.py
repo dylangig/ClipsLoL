@@ -13,7 +13,7 @@ from pathlib import Path
 
 def _pub():
     """Referencia tardía al módulo publicador para preservar monkeypatch en tests."""
-    return sys.modules.get("publicador")
+    return sys.modules.get("publicador") or sys.modules.get("__main__")
 
 
 def __getattr__(name: str):

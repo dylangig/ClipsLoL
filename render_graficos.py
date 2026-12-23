@@ -82,6 +82,43 @@ def _detectar_encoder_video(ffmpeg_bin):
     except Exception:
         pass
     return resultado
+
+
+def _ejecutar_ffmpeg_encode_auto(
+    ffmpeg_bin: str | Path,
+    cmd_antes_enc: list[str],
+    cmd_despues_enc: list[str],
+    *,
+    crf: int = 20,
+    preset: str = "veryfast",
+    timeout: int | None = None,
+    creationflags: int | None = None,
+) -> subprocess.CompletedProcess:
+    """Ejecuta FFmpeg usando el encoder GPU detectado (NVENC/AMF/QSV) con fallback automático a libx264."""
+    flags = SUBPROCESS_CREATIONFLAGS if creationflags is None else creationflags
+    enc_det = _detectar_encoder_video(str(ffmpeg_bin))
+    candidatos = [enc_det] if enc_det == "libx264" else [enc_det, "libx264"]
+    ultimo_r = None
+    for enc in candidatos:
+        if enc == "libx264":
+            enc_args = ["-c:v", "libx264", "-preset", str(preset), "-crf", str(int(crf)), "-pix_fmt", "yuv420p"]
+        else:
+            pix_fmt = "nv12" if enc == "h264_qsv" else "yuv420p"
+            enc_args = [*_ENCODER_ARGS_MAP.get(enc, ["-c:v", enc]), "-pix_fmt", pix_fmt]
+        cmd = [str(ffmpeg_bin), *cmd_antes_enc, *enc_args, *cmd_despues_enc]
+        r = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            creationflags=flags,
+        )
+        ultimo_r = r
+        if r.returncode == 0:
+            return r
+    return ultimo_r  # type: ignore[return-value]
 # --- IA: varios proveedores gratuitos apilados con respaldo automático (ver .env.example) ---
 def _logos_plataforma_dir() -> Path:
     """Devuelve la carpeta donde viven los PNGs empaquetados de plataformas."""
@@ -681,39 +718,30 @@ def aplicar_subtitulos_e_iconos_clip(
     else:
         fc = f"[0:v]subtitles='{sub_esc}'[vout]"
 
-    cmd = [
-        str(ffmpeg_bin),
-        "-y",
-        "-i",
-        str(vin),
-        *inputs_ic,
-        "-filter_complex",
-        fc,
-        "-map",
-        "[vout]",
-        "-map",
-        "0:a?",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "20",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "copy",
-        "-movflags",
-        "+faststart",
-        str(vout),
-    ]
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
-    r = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+    r = _ejecutar_ffmpeg_encode_auto(
+        ffmpeg_bin,
+        [
+            "-y",
+            "-i",
+            str(vin),
+            *inputs_ic,
+            "-filter_complex",
+            fc,
+            "-map",
+            "[vout]",
+            "-map",
+            "0:a?",
+        ],
+        [
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(vout),
+        ],
+        crf=20,
+        preset="veryfast",
         creationflags=creationflags,
     )
     if r.returncode != 0:
@@ -812,21 +840,28 @@ def quemar_warning_volumen_clip(
         img.save(tmp_png, format="PNG")
 
         ini = max(0.0, float(inicio_s))
-        fin = ini + max(0.8, float(duracion_s))
+        dur_w = max(0.8, float(duracion_s))
+        fin = ini + dur_w
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
         fc = (
             f"[1:v]format=rgba,fade=t=in:st={ini:.2f}:d=0.10:alpha=1,"
             f"fade=t=out:st={max(ini, fin - 0.15):.2f}:d=0.15:alpha=1[warn];"
-            f"[0:v][warn]overlay=x=(W-w)/2:y=1180-h/2:enable='between(t,{ini:.2f},{fin:.2f})':format=auto[vout]"
+            f"[0:v][warn]overlay=x=(W-w)/2:y=1180-h/2:eof_action=pass:enable='between(t,{ini:.2f},{fin:.2f})':format=auto[vout]"
         )
-        cmd = [
-            str(ffmpeg_bin), "-y", "-i", str(vin),
-            "-loop", "1", "-t", f"{fin + 0.15:.2f}", "-i", str(tmp_png),
-            "-filter_complex", fc, "-map", "[vout]", "-map", "0:a?",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
-            "-c:a", "copy", "-movflags", "+faststart", str(vout),
-        ]
-        r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", creationflags=flags)
+        r = _ejecutar_ffmpeg_encode_auto(
+            ffmpeg_bin,
+            [
+                "-y", "-i", str(vin),
+                "-itsoffset", f"{ini:.2f}", "-loop", "1", "-t", f"{dur_w + 0.15:.2f}", "-i", str(tmp_png),
+                "-filter_complex", fc, "-map", "[vout]", "-map", "0:a?",
+            ],
+            [
+                "-c:a", "copy", "-movflags", "+faststart", str(vout),
+            ],
+            crf=20,
+            preset="veryfast",
+            creationflags=flags,
+        )
         if r.returncode != 0:
             raise RuntimeError(f"FFmpeg no pudo quemar warning de volumen: {(r.stderr or r.stdout or '')[-300:]}")
         return vout
@@ -860,10 +895,11 @@ def aplicar_burbujas_subtitulo_clip(
     for idx, b in enumerate(items, start=1):
         ini = max(0.0, float(b.get("inicio", 0.0)))
         fin = max(ini + 0.25, float(b.get("fin", ini)))
-        dur_in = min(float(fade_in_s), (fin - ini) * 0.35)
-        dur_out = min(float(fade_out_s), (fin - ini) * 0.35)
+        dur_b = fin - ini
+        dur_in = min(float(fade_in_s), dur_b * 0.35)
+        dur_out = min(float(fade_out_s), dur_b * 0.35)
         st_out = max(ini, fin - dur_out)
-        inputs_args.extend(["-loop", "1", "-t", f"{fin + 0.15:.3f}", "-i", str(b["png_path"])])
+        inputs_args.extend(["-itsoffset", f"{ini:.3f}", "-loop", "1", "-t", f"{dur_b + 0.15:.3f}", "-i", str(b["png_path"])])
         bf_lbl = f"[bf_{idx}]"
         out_lbl = "[vout]" if idx == len(items) else f"[bv_{idx}]"
         partes.append(
@@ -873,43 +909,34 @@ def aplicar_burbujas_subtitulo_clip(
         )
         partes.append(
             f"{actual}{bf_lbl}overlay=x=(W-w)/2:y={int(y_centro_px)}-h/2:"
-            f"enable='between(t,{ini:.3f},{fin:.3f})':format=auto{out_lbl}"
+            f"eof_action=pass:enable='between(t,{ini:.3f},{fin:.3f})':format=auto{out_lbl}"
         )
         actual = out_lbl
 
-    cmd = [
-        str(ffmpeg_bin),
-        "-y",
-        "-i",
-        str(vin),
-        *inputs_args,
-        "-filter_complex",
-        ";".join(partes),
-        "-map",
-        "[vout]",
-        "-map",
-        "0:a?",
-        "-c:v",
-        "libx264",
-        "-preset",
-        "veryfast",
-        "-crf",
-        "20",
-        "-pix_fmt",
-        "yuv420p",
-        "-c:a",
-        "copy",
-        "-movflags",
-        "+faststart",
-        str(vout),
-    ]
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
-    r = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+    r = _ejecutar_ffmpeg_encode_auto(
+        ffmpeg_bin,
+        [
+            "-y",
+            "-i",
+            str(vin),
+            *inputs_args,
+            "-filter_complex",
+            ";".join(partes),
+            "-map",
+            "[vout]",
+            "-map",
+            "0:a?",
+        ],
+        [
+            "-c:a",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(vout),
+        ],
+        crf=20,
+        preset="veryfast",
         creationflags=creationflags,
     )
     if r.returncode != 0:
@@ -2418,7 +2445,7 @@ def _construir_filtro_edicion_clip(
         ch_expr = f"trunc({gp_h}*({z_expr})/2)*2"
         partes_fc.append(
             f"[{gp_cur}]scale=w='{cw_expr}':h='{ch_expr}'"
-            f":eval=frame:flags=lanczos,"
+            f":eval=frame:flags=bilinear,"
             f"crop=w={out_w}:h={gp_h}"
             f":x='max(0\\,min(({cw_expr})-{out_w}\\,({cw_expr})*({fx_expr})-{out_w}/2))'"
             f":y='max(0\\,min(({ch_expr})-{gp_h}\\,({ch_expr})*({fy_expr})-{gp_h}/2))'[gp_z]"
@@ -2557,30 +2584,28 @@ def generar_version_editada_clip(
     tmp_out = destino_dir / "video.part.mp4"
 
     ffmpeg_bin = str(FFMPEG_PATH or "ffmpeg")
-    cmd = [
-        ffmpeg_bin, "-y",
+    cmd_antes = [
+        "-y",
         "-i", str(fuente_video),
         "-filter_complex", fc,
         "-map", vout_label,
     ]
     if aout_label is not None:
-        cmd += ["-map", aout_label, "-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+        cmd_antes += ["-map", aout_label, "-c:a", "aac", "-b:a", "192k", "-ac", "2"]
     else:
-        cmd += ["-an"]
-    cmd += [
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-        "-pix_fmt", "yuv420p",
+        cmd_antes += ["-an"]
+    cmd_despues = [
         "-movflags", "+faststart",
         "-loglevel", "error",
         str(tmp_out),
     ]
 
-    r = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+    r = _ejecutar_ffmpeg_encode_auto(
+        ffmpeg_bin,
+        cmd_antes,
+        cmd_despues,
+        crf=20,
+        preset="veryfast",
         timeout=300,
         creationflags=SUBPROCESS_CREATIONFLAGS,
     )

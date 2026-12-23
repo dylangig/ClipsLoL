@@ -128,20 +128,38 @@ ZONA_ID_X = int(1350 * ESCALA_ANALISIS)
 ZONA_ID_Y = int(680 * ESCALA_ANALISIS)
 
 
+_REGION_MASK_CACHE: dict[tuple[int, int], np.ndarray] = {}
+_KERNEL_CACHE: dict[int, np.ndarray] = {}
+
+
 def _mascara_regiones_validas(shape):
-    """Máscara bool (True = zona válida) sobre el cuadro a escala de análisis."""
-    alto, ancho = shape[:2]
+    """Máscara bool (True = zona válida) sobre el cuadro a escala de análisis (cacheada por tamaño)."""
+    alto, ancho = int(shape[0]), int(shape[1])
+    clave = (alto, ancho)
+    m = _REGION_MASK_CACHE.get(clave)
+    if m is not None:
+        return m
     m = np.ones((alto, ancho), dtype=bool)
     m[:ZONA_SUPERIOR_Y, :] = False
     m[ZONA_INFERIOR_Y:, :] = False
     m[ZONA_II_Y:, :ZONA_II_X] = False
     m[ZONA_ID_Y:, ZONA_ID_X:] = False
+    _REGION_MASK_CACHE[clave] = m
     return m
 
 
-def es_scoreboard(frame_rgb):
+def _obtener_kernel_barra(kw: int):
+    k = _KERNEL_CACHE.get(kw)
+    if k is None:
+        k = cv2.getStructuringElement(cv2.MORPH_RECT, (kw, 1))
+        _KERNEL_CACHE[kw] = k
+    return k
+
+
+def es_scoreboard(frame_rgb, hsv=None):
     """Detecta el scoreboard (Tab): gran bloque oscuro centrado."""
-    hsv = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2HSV)
+    if hsv is None:
+        hsv = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2HSV)
     v = hsv[:, :, 2]
     alto, ancho = frame_rgb.shape[:2]
     x0, x1 = ancho // 4, 3 * ancho // 4
@@ -181,7 +199,7 @@ def leer_frames(video_path: Path, fps: int, inicio: float | None = None, duracio
         FFMPEG, "-hide_banner", "-loglevel", "error",
         *input_opts,
         "-i", str(video_path),
-        "-vf", f"crop={GAME_CROP},scale={ANCHO_ANALISIS}:{ALTO_ANALISIS},fps={fps}",
+        "-vf", f"scale=1920:1080:flags=bilinear,setsar=1,crop={GAME_CROP},scale={ANCHO_ANALISIS}:{ALTO_ANALISIS}:flags=bilinear,fps={fps}",
         *output_opts,
         "-an",
         "-f", "rawvideo", "-pix_fmt", "rgb24", "pipe:1",
@@ -237,9 +255,9 @@ def _mascaras_color(hsv, region_mask=None):
 
 def detectar_barras(frame_rgb):
     """Devuelve lista de barras detectadas en el cuadro (coords a escala del cuadro)."""
-    if es_scoreboard(frame_rgb):
-        return []
     hsv = cv2.cvtColor(frame_rgb, cv2.COLOR_RGB2HSV)
+    if es_scoreboard(frame_rgb, hsv=hsv):
+        return []
     region_mask = _mascara_regiones_validas(frame_rgb.shape)
     mascaras = _mascaras_color(hsv, region_mask)
     alto, ancho = frame_rgb.shape[:2]
@@ -247,7 +265,7 @@ def detectar_barras(frame_rgb):
     for tipo, mask in mascaras.items():
         mask_u8 = (mask.astype(np.uint8)) * 255
         kw = KERNEL_CIERRE_POR_TIPO.get(tipo, 5)
-        kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (kw, 1))
+        kernel = _obtener_kernel_barra(kw)
         closed = cv2.morphologyEx(mask_u8, cv2.MORPH_CLOSE, kernel, iterations=1)
         num, _labels, stats, _cent = cv2.connectedComponentsWithStats(closed, connectivity=8)
         ancho_min = ANCHO_BAR_MIN_POR_TIPO.get(tipo, ANCHO_BAR_MIN)
@@ -271,17 +289,22 @@ def detectar_barras(frame_rgb):
             left = int(np.argmax(colored_cols))
             right = int(len(colored_cols) - 1 - np.argmax(colored_cols[::-1]))
             colored_w = right - left + 1
-            # Ancho total de la barra (incluye marco oscuro): expandir sobre pixeles
-            # que difieren del fondo.
-            def _es_barra(px):
-                return (abs(int(px[0]) - 30) + abs(int(px[1]) - 30) + abs(int(px[2]) - 50)) > 40
+            # Ancho total de la barra (incluye marco oscuro): expansión vectorizada sobre la fila central.
             row = min(alto - 1, y + h // 2)
-            li = x
-            while li > 0 and _es_barra(frame_rgb[row, li - 1]):
-                li -= 1
-            ri = x + w
-            while ri < ancho - 1 and _es_barra(frame_rgb[row, ri + 1]):
-                ri += 1
+            fila_px = frame_rgb[row].astype(np.int16)
+            es_barra_fila = (
+                np.abs(fila_px[:, 0] - 30)
+                + np.abs(fila_px[:, 1] - 30)
+                + np.abs(fila_px[:, 2] - 50)
+            ) > 40
+            li = int(x)
+            if li > 0:
+                no_izq = np.flatnonzero(~es_barra_fila[:li])
+                li = int(no_izq[-1] + 1) if no_izq.size > 0 else 0
+            ri = int(x + w)
+            if ri < ancho - 1:
+                no_der = np.flatnonzero(~es_barra_fila[ri + 1:])
+                ri = int(ri + no_der[0]) if no_der.size > 0 else (ancho - 1)
             total_w = max(colored_w, ri - li + 1)
             salud = colored_w / float(total_w) if total_w > 0 else 0.0
             salud = min(1.0, max(0.0, salud))

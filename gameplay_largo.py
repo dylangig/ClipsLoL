@@ -598,7 +598,7 @@ def _extraer_tramos_activos(tramos_conservar: list[dict | tuple]) -> list[tuple[
     return activos
 
 
-def generar_filter_complex_cortes(tramos_conservar: list[dict | tuple]) -> str:
+def generar_filter_complex_cortes(tramos_conservar: list[dict | tuple], incluir_audio: bool = True) -> str:
     """Construye el grafo filter_complex (trim/atrim + concat) para los tramos activos."""
     activos = _extraer_tramos_activos(tramos_conservar)
     if not activos:
@@ -610,12 +610,54 @@ def generar_filter_complex_cortes(tramos_conservar: list[dict | tuple]) -> str:
         s_ini = _fmt_seg_ffmpeg(ini)
         s_fin = _fmt_seg_ffmpeg(fin)
         lineas.append(f"[0:v]trim=start={s_ini}:end={s_fin},setpts=PTS-STARTPTS[v{idx}];")
-        lineas.append(f"[0:a]atrim=start={s_ini}:end={s_fin},asetpts=PTS-STARTPTS[a{idx}];")
-        entradas_concat.append(f"[v{idx}][a{idx}]")
+        if incluir_audio:
+            lineas.append(f"[0:a]atrim=start={s_ini}:end={s_fin},asetpts=PTS-STARTPTS[a{idx}];")
+            entradas_concat.append(f"[v{idx}][a{idx}]")
+        else:
+            entradas_concat.append(f"[v{idx}]")
 
     n = len(activos)
-    lineas.append(f"{''.join(entradas_concat)}concat=n={n}:v=1:a=1[outv][outa]")
+    if incluir_audio:
+        lineas.append(f"{''.join(entradas_concat)}concat=n={n}:v=1:a=1[outv][outa]")
+    else:
+        lineas.append(f"{''.join(entradas_concat)}concat=n={n}:v=1:a=0[outv]")
     return "\n".join(lineas)
+
+
+def _vod_tiene_audio(vod_path: str, ffmpeg_bin: str, creationflags: int) -> bool:
+    """Verifica con ffprobe si el VOD contiene al menos una pista de audio. Ante duda/mock devuelve True."""
+    try:
+        ff_p = Path(str(ffmpeg_bin))
+        if ff_p.name.lower().startswith("ffmpeg"):
+            cand = ff_p.with_name(ff_p.name.lower().replace("ffmpeg", "ffprobe", 1))
+            ffprobe_bin = str(cand) if cand.is_file() else "ffprobe"
+        else:
+            ffprobe_bin = "ffprobe"
+        r = subprocess.run(
+            [
+                ffprobe_bin,
+                "-v",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(vod_path),
+            ],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            creationflags=creationflags,
+        )
+        if r.returncode != 0:
+            return True
+        return bool((r.stdout or "").strip())
+    except Exception:
+        return True
 
 
 _ENCODER_CACHE: dict[str, str] = {}
@@ -684,6 +726,7 @@ def _ejecutar_ffmpeg_cortes(
     creationflags: int,
     modo_filtro: str = "script",
     encoder_nombre: str = "libx264",
+    incluir_audio: bool = True,
 ) -> subprocess.CompletedProcess:
     if modo_filtro == "script":
         filtro_args = ["-filter_complex_script", script_path]
@@ -695,22 +738,24 @@ def _ejecutar_ffmpeg_cortes(
     cmd = [
         str(ffmpeg_bin),
         "-y",
-        "-hwaccel",
-        "auto",
         "-i",
         str(vod_path),
         *filtro_args,
         "-map",
         "[outv]",
-        "-map",
-        "[outa]",
-        *_args_encoder(encoder_nombre, preset, crf),
-        "-c:a",
-        "aac",
+    ]
+    if incluir_audio:
+        cmd.extend(["-map", "[outa]"])
+    cmd.extend(_args_encoder(encoder_nombre, preset, crf))
+    if incluir_audio:
+        cmd.extend(["-c:a", "aac"])
+    else:
+        cmd.append("-an")
+    cmd.extend([
         "-movflags",
         "+faststart",
         str(salida_mp4),
-    ]
+    ])
     return subprocess.run(
         cmd,
         capture_output=True,
@@ -719,6 +764,123 @@ def _ejecutar_ffmpeg_cortes(
         errors="replace",
         creationflags=creationflags,
     )
+
+
+def _renderizar_reencode_por_tramos(
+    ffmpeg_bin: str,
+    vod_path: str,
+    tramos_conservar: list,
+    salida_mp4: str,
+    preset: str,
+    crf: int,
+    encoders_intento: list[str],
+    incluir_audio: bool,
+    creationflags: int,
+) -> bool:
+    """Re-codifica cada tramo con seek rapido (-ss antes de -i) y une con concat -c copy.
+
+    Evita decodificar horas previas del VOD y mantiene consumo de RAM constante en PCs humildes.
+    """
+    import shutil
+
+    activos = _extraer_tramos_activos(tramos_conservar)
+    if not activos:
+        return False
+
+    salida_p = Path(salida_mp4)
+    tmp_dir = Path(tempfile.mkdtemp(prefix="clipslol_seg_", dir=str(salida_p.parent)))
+    try:
+        segs: list[Path] = []
+        enc_activo_idx = 0
+        for idx, (ini, fin) in enumerate(activos):
+            dur = max(0.05, float(fin) - float(ini))
+            seg_path = tmp_dir / f"seg_{idx:04d}.mp4"
+            ok_seg = False
+            while enc_activo_idx < len(encoders_intento):
+                enc_actual = encoders_intento[enc_activo_idx]
+                cmd_seg = [
+                    str(ffmpeg_bin),
+                    "-y",
+                    "-v",
+                    "error",
+                    "-ss",
+                    _fmt_seg_ffmpeg(ini),
+                    "-i",
+                    str(vod_path),
+                    "-t",
+                    _fmt_seg_ffmpeg(dur),
+                    "-map",
+                    "0:v:0",
+                ]
+                if incluir_audio:
+                    cmd_seg.extend(["-map", "0:a:0?"])
+                cmd_seg.extend(_args_encoder(enc_actual, preset, crf))
+                cmd_seg.extend(["-pix_fmt", "yuv420p"])
+                if incluir_audio:
+                    cmd_seg.extend(["-c:a", "aac", "-ar", "48000", "-ac", "2"])
+                else:
+                    cmd_seg.append("-an")
+                cmd_seg.extend(["-avoid_negative_ts", "make_zero", "-movflags", "+faststart", str(seg_path)])
+                r = subprocess.run(
+                    cmd_seg,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    creationflags=creationflags,
+                )
+                if r.returncode == 0 and seg_path.is_file() and seg_path.stat().st_size > 0:
+                    ok_seg = True
+                    break
+                # Si fallo el encoder GPU y queda fallback (libx264), reintentar desde este tramo
+                if enc_activo_idx + 1 < len(encoders_intento):
+                    enc_activo_idx += 1
+                    continue
+                return False
+            if not ok_seg:
+                return False
+            segs.append(seg_path)
+
+        if len(segs) == 1:
+            try:
+                os.replace(str(segs[0]), str(salida_p))
+            except OSError:
+                shutil.move(str(segs[0]), str(salida_p))
+            return salida_p.is_file() and salida_p.stat().st_size > 0
+
+        lista_txt = tmp_dir / "lista.txt"
+        lineas = [f"file '{sp.resolve().as_posix().replace(chr(39), chr(39) + chr(92) + chr(39) + chr(39))}'" for sp in segs]
+        lista_txt.write_text("\n".join(lineas) + "\n", encoding="utf-8")
+        cmd_concat = [
+            str(ffmpeg_bin),
+            "-y",
+            "-v",
+            "error",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(lista_txt),
+            "-c",
+            "copy",
+            "-movflags",
+            "+faststart",
+            str(salida_p),
+        ]
+        rc = subprocess.run(
+            cmd_concat,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            creationflags=creationflags,
+        )
+        return rc.returncode == 0 and salida_p.is_file() and salida_p.stat().st_size > 0
+    except Exception:
+        return False
+    finally:
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 def _renderizar_stream_copy(
@@ -735,7 +897,8 @@ def _renderizar_stream_copy(
     if not activos:
         return False
 
-    tmp_dir = Path(tempfile.mkdtemp(prefix="clipslol_copy_"))
+    salida_p = Path(salida_mp4)
+    tmp_dir = Path(tempfile.mkdtemp(prefix="clipslol_copy_", dir=str(salida_p.parent)))
     try:
         segs: list[Path] = []
         for idx, (ini, fin) in enumerate(activos):
@@ -758,6 +921,8 @@ def _renderizar_stream_copy(
                 "0:a:0?",
                 "-c",
                 "copy",
+                "-reset_timestamps",
+                "1",
                 "-avoid_negative_ts",
                 "make_zero",
                 str(seg_path),
@@ -775,8 +940,11 @@ def _renderizar_stream_copy(
             segs.append(seg_path)
 
         if len(segs) == 1:
-            shutil.move(str(segs[0]), str(salida_mp4))
-            return True
+            try:
+                os.replace(str(segs[0]), str(salida_p))
+            except OSError:
+                shutil.move(str(segs[0]), str(salida_p))
+            return salida_p.is_file() and salida_p.stat().st_size > 0
 
         lista_txt = tmp_dir / "lista.txt"
         lineas = []
@@ -840,9 +1008,31 @@ def renderizar_partida_larga(
     ):
         return str(salida_p)
 
-    grafo = generar_filter_complex_cortes(tramos_conservar)
+    activos = _extraer_tramos_activos(tramos_conservar)
+    if not activos:
+        raise ValueError("Se requiere al menos 1 tramo activo con duración > 0 para renderizar.")
+
+    tiene_audio = _vod_tiene_audio(str(vod_path), str(ffmpeg_bin), creationflags)
     enc_sel = detectar_encoder_video_largo(str(ffmpeg_bin)) if encoder == "auto" else str(encoder)
     encoders_intento = [enc_sel] if enc_sel == "libx264" else [enc_sel, "libx264"]
+
+    # En VODs largos o con muchos tramos, re-codificar tramo a tramo evita decodificar horas previas y OOM.
+    primer_ini = activos[0][0]
+    dur_total_act = sum(max(0.0, f - i) for i, f in activos)
+    if (len(activos) >= 4 or primer_ini >= 300.0 or dur_total_act >= 600.0) and _renderizar_reencode_por_tramos(
+        ffmpeg_bin=str(ffmpeg_bin),
+        vod_path=str(vod_path),
+        tramos_conservar=activos,
+        salida_mp4=str(salida_p),
+        preset=str(preset),
+        crf=int(crf),
+        encoders_intento=encoders_intento,
+        incluir_audio=tiene_audio,
+        creationflags=creationflags,
+    ):
+        return str(salida_p)
+
+    grafo = generar_filter_complex_cortes(activos, incluir_audio=tiene_audio)
 
     fd, tmp_script = tempfile.mkstemp(prefix="clipslol_fc_", suffix=".txt")
     try:
@@ -862,6 +1052,7 @@ def renderizar_partida_larga(
                 creationflags=creationflags,
                 modo_filtro="script",
                 encoder_nombre=enc_actual,
+                incluir_audio=tiene_audio,
             )
             for modo_fb in ("slash_file", "inline"):
                 if proc.returncode == 0:
@@ -879,6 +1070,7 @@ def renderizar_partida_larga(
                         creationflags=creationflags,
                         modo_filtro=modo_fb,
                         encoder_nombre=enc_actual,
+                        incluir_audio=tiene_audio,
                     )
                 else:
                     break
@@ -890,7 +1082,7 @@ def renderizar_partida_larga(
             if len(detalle) > 600:
                 detalle = detalle[-600:]
             raise RuntimeError(
-                f"FFmpeg fall? al renderizar partida larga (c?digo {proc.returncode if proc else -1})"
+                f"FFmpeg falló al renderizar partida larga (código {proc.returncode if proc else -1})"
                 + (f": {detalle}" if detalle else ".")
             )
         return str(salida_p)
@@ -1105,7 +1297,21 @@ def evaluar_tramo_dudoso_ia(
         try:
             with urllib.request.urlopen(req, timeout=45) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
-            txt = str(data["candidates"][0]["content"]["parts"][0]["text"] or "").strip()
+            cands = data.get("candidates") if isinstance(data, dict) else None
+            partes = (
+                ((cands[0].get("content") or {}).get("parts") or [])
+                if isinstance(cands, list) and cands and isinstance(cands[0], dict)
+                else []
+            )
+            txt_partes = [
+                str(p.get("text") or "").strip()
+                for p in partes
+                if isinstance(p, dict) and not p.get("thought") and str(p.get("text") or "").strip()
+            ]
+            txt = "\n".join(txt_partes).strip()
+            if not txt:
+                ultimo_err = f"Respuesta vacía/bloqueada ({modelo})"
+                continue
             m = re.search(r"\{.*\}", txt, flags=re.S)
             if m:
                 obj = json.loads(m.group(0))
@@ -1125,8 +1331,8 @@ def evaluar_tramo_dudoso_ia(
                 continue
             return {"veredicto": "revisar", "razon": f"Error Gemini: {str(ex)[:90]}"}
         except Exception as ex:
-            ultimo_err = str(ex)[:90]
-            return {"veredicto": "revisar", "razon": f"Error Gemini: {ultimo_err}"}
+            ultimo_err = f"{type(ex).__name__} ({modelo}): {str(ex)[:70]}"
+            continue
     return {"veredicto": "revisar", "razon": f"Error Gemini: {ultimo_err or 'sin modelo disponible'}"}
 
 

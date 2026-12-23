@@ -201,7 +201,8 @@ def _whispercpp_correr(wav_path: Path, salida_base: str, modelo: Path, prefijo: 
                        ventana_idx: int | None = None,
                        ventana_total: int | None = None,
                        prompt_override: str | None = None,
-                       word_timestamps: bool = False) -> Path:
+                       word_timestamps: bool = False,
+                       progress_callback=None) -> Path:
     """Ejecuta whisper-cli sobre un wav y devuelve el .srt generado (salida_base + '.srt').
     Intenta usar --prompt con vocabulario LoL/rioplatense; si el binario no lo soporta, reintenta sin él."""
     srt_generado = Path(salida_base + ".srt")
@@ -247,6 +248,11 @@ def _whispercpp_correr(wav_path: Path, salida_base: str, modelo: Path, prefijo: 
                         f"@@PROGRESS etapa=whisper ventana={v_i}/{v_t} pct={pct}",
                         flush=True,
                     )
+                    if callable(progress_callback):
+                        try:
+                            progress_callback(int(v_i), int(v_t), int(pct))
+                        except Exception:
+                            pass
                 continue
             ultimas.append(linea)
             if len(ultimas) > 15:
@@ -307,7 +313,8 @@ def _fusionar_srt_partes(partes: list[tuple[Path, float]], destino: Path) -> int
 
 
 def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | None = None,
-                           prompt_override: str | None = None) -> Path | None:
+                           prompt_override: str | None = None,
+                           progress_callback=None) -> Path | None:
     """Transcribe con whisper-cli.exe (backend Vulkan en la GPU). Los VODs largos se procesan por partes
     (WHISPER_PARTE_S segundos) y, si algo falla, la siguiente corrida retoma desde la última parte terminada."""
     modelo = modelo or WHISPER_CPP_MODEL
@@ -343,7 +350,7 @@ def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | Non
             )
             extraccion_s += time.perf_counter() - t_ext0
             t_cpp: dict = {}
-            _whispercpp_correr(wav_path, str(srt_path.with_suffix("")), modelo, timings_out=t_cpp, ventana_idx=1, ventana_total=1, prompt_override=prompt_override)
+            _whispercpp_correr(wav_path, str(srt_path.with_suffix("")), modelo, timings_out=t_cpp, ventana_idx=1, ventana_total=1, prompt_override=prompt_override, progress_callback=progress_callback)
             carga_modelo_s += float(t_cpp.get("carga_modelo_s", 0.0))
             inferencia_s += float(t_cpp.get("inferencia_s", 0.0))
             if not srt_path.exists():
@@ -382,6 +389,11 @@ def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | Non
         if srt_parte.exists():
             print(f"⚡ Parte {i + 1}/{n_partes} ya transcrita. Reutilizando.")
             print(f"@@PROGRESS etapa=whisper ventana={i + 1}/{n_partes} pct=100", flush=True)
+            if callable(progress_callback):
+                try:
+                    progress_callback(int(i + 1), int(n_partes), 100)
+                except Exception:
+                    pass
             partes_ok.append((srt_parte, float(inicio)))
             continue
         wav = Path(base + ".wav")
@@ -395,7 +407,7 @@ def _transcribir_whispercpp(video_path: Path, srt_path: Path, modelo: Path | Non
             )
             extraccion_s += time.perf_counter() - t_ext0
             t_cpp = {}
-            _whispercpp_correr(wav, base, modelo, prefijo=etiqueta, timings_out=t_cpp, ventana_idx=i + 1, ventana_total=n_partes, prompt_override=prompt_override)
+            _whispercpp_correr(wav, base, modelo, prefijo=etiqueta, timings_out=t_cpp, ventana_idx=i + 1, ventana_total=n_partes, prompt_override=prompt_override, progress_callback=progress_callback)
             carga_modelo_s += float(t_cpp.get("carga_modelo_s", 0.0))
             inferencia_s += float(t_cpp.get("inferencia_s", 0.0))
             audio_proc_s += max(0.0, float(dur))
@@ -442,10 +454,11 @@ def _vad_disponible() -> bool:
     return any(p.is_file() for p in candidatos)
 
 
-def _transcribir_fasterwhisper(video_path: Path, srt_path: Path, prompt_override: str | None = None,
-                               word_timestamps: bool = False) -> Path | None:
-    """Transcribe con faster-whisper en CPU (fallback). Devuelve None si no es posible."""
-    # Compatibilidad: este build de PyAV no acepta metadata_errors en av.open.
+_FW_MODEL_CACHE: dict[tuple, object] = {}
+
+
+def _parchear_pyav_compat() -> None:
+    """Parchea av.open para builds de PyAV que no aceptan metadata_errors."""
     try:
         import av as _av
         if not getattr(_av, "_open_patched", False):
@@ -462,8 +475,34 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path, prompt_override
                 pass
     except Exception:
         pass
+
+
+def _obtener_faster_whisper_model():
+    """Devuelve una instancia cacheada de faster-whisper en CPU con cpu_threads acotado."""
+    _parchear_pyav_compat()
+    from faster_whisper import WhisperModel
+
+    cpu_threads = max(2, min(6, (os.cpu_count() or 4) // 2 or 2))
+    cache_key = (WhisperModel, WHISPER_MODEL_SIZE, "int8", cpu_threads)
+    modelo = _FW_MODEL_CACHE.get(cache_key)
+    if modelo is not None:
+        return modelo, 0.0
+    t_carga0 = time.perf_counter()
     try:
-        from faster_whisper import WhisperModel
+        modelo = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8", cpu_threads=cpu_threads)
+    except TypeError:
+        modelo = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
+    carga_s = time.perf_counter() - t_carga0
+    _FW_MODEL_CACHE[cache_key] = modelo
+    return modelo, carga_s
+
+
+def _transcribir_fasterwhisper(video_path: Path, srt_path: Path, prompt_override: str | None = None,
+                               word_timestamps: bool = False,
+                               progress_callback=None) -> Path | None:
+    """Transcribe con faster-whisper en CPU (fallback). Devuelve None si no es posible."""
+    try:
+        model, carga_modelo_s = _obtener_faster_whisper_model()
     except ImportError:
         print("⚠️ faster-whisper no está instalado (pip install faster-whisper).")
         return None
@@ -476,16 +515,13 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path, prompt_override
     print(f"🎙️ Transcribiendo audio con faster-whisper '{WHISPER_MODEL_SIZE}' (CPU, esto puede tardar bastante)...")
     t_total_0 = time.perf_counter()
     extraccion_s = 0.0
-    t_carga0 = time.perf_counter()
-    model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
-    carga_modelo_s = time.perf_counter() - t_carga0
     inferencia_s = 0.0
     wav_fallback: Path | None = None
     try:
         t_inf0 = time.perf_counter()
         try:
             segments, info = model.transcribe(
-                str(video_path), beam_size=5, language=WHISPER_LANGUAGE,
+                str(video_path), beam_size=2, language=WHISPER_LANGUAGE,
                 vad_filter=usar_vad, initial_prompt=(prompt_override if prompt_override else WHISPER_INITIAL_PROMPT),
                 word_timestamps=bool(word_timestamps),
             )
@@ -504,7 +540,7 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path, prompt_override
                 raise RuntimeError(f"El video no tiene pista de audio válida ({exc_dec})") from exc_dec
             t_inf0 = time.perf_counter()
             segments, info = model.transcribe(
-                str(wav_fallback), beam_size=5, language=WHISPER_LANGUAGE,
+                str(wav_fallback), beam_size=2, language=WHISPER_LANGUAGE,
                 vad_filter=usar_vad, initial_prompt=(prompt_override if prompt_override else WHISPER_INITIAL_PROMPT),
                 word_timestamps=bool(word_timestamps),
             )
@@ -520,6 +556,11 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path, prompt_override
                 if i % 10 == 0 and duracion_total > 0:
                     pct_fw = max(0, min(100, int(round(segment.start / duracion_total * 100))))
                     print(f"@@PROGRESS etapa=whisper ventana=1/1 pct={pct_fw}", flush=True)
+                    if callable(progress_callback):
+                        try:
+                            progress_callback(1, 1, int(pct_fw))
+                        except Exception:
+                            pass
         inferencia_s += time.perf_counter() - t_inf0
     finally:
         if wav_fallback is not None and wav_fallback.exists():
@@ -609,7 +650,8 @@ def _segundos_de_marca_srt(marca: str) -> float | None:
     return h * 3600 + mi * 60 + s + ms / 1000
 
 
-def generar_srt_nativo(video_path: Path, campeones_prompt: list[str] | None = None) -> Path | None:
+def generar_srt_nativo(video_path: Path, campeones_prompt: list[str] | None = None,
+                       progress_callback=None) -> Path | None:
     """Genera el .srt del VOD si no existe, usando el backend configurado."""
     srt_path = video_path.with_suffix(".srt")
     if srt_path.exists():
@@ -639,9 +681,9 @@ def generar_srt_nativo(video_path: Path, campeones_prompt: list[str] | None = No
         etiqueta = nombre if modelo is None else f"{nombre} [{modelo.name}]"
         try:
             if nombre == "whispercpp":
-                resultado = _transcribir_whispercpp(video_path, srt_path, modelo=modelo, prompt_override=prompt_cpp)
+                resultado = _transcribir_whispercpp(video_path, srt_path, modelo=modelo, prompt_override=prompt_cpp, progress_callback=progress_callback)
             else:
-                resultado = _transcribir_fasterwhisper(video_path, srt_path, prompt_override=prompt_fw)
+                resultado = _transcribir_fasterwhisper(video_path, srt_path, prompt_override=prompt_fw, progress_callback=progress_callback)
             if resultado is not None and resultado.exists():
                 repetidos = depurar_repeticiones_srt(resultado)
                 if repetidos:
@@ -697,7 +739,8 @@ def _srt_ventana_valido(path: Path) -> bool:
         return False
 
 
-def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], campeones_prompt: list[str] | None = None) -> Path | None:
+def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], campeones_prompt: list[str] | None = None,
+                         progress_callback=None) -> Path | None:
     """Transcribe SOLO las ventanas de los clips (no las 8 horas) y devuelve un .srt 'ralo' con tiempos del VOD.
     Usa whisper.cpp si está disponible y cae automáticamente a faster-whisper ('small' en CPU) si no lo está.
     Se guarda en <vod>.ventanas/ventanas.srt para que no se confunda con una transcripción completa."""
@@ -718,33 +761,24 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], 
     fw_model = None
     usar_vad = False
 
-    if not usar_cpp:
+    def _cargar_fw_ventanas() -> bool:
+        nonlocal fw_model, usar_vad, carga_modelo_s
+        if fw_model is not None:
+            return True
         try:
-            import av as _av
-            if not getattr(_av, "_open_patched", False):
-                _orig_av_open = _av.open
-                def _av_open_compat(*args, **kwargs):
-                    kwargs.pop("metadata_errors", None)
-                    return _orig_av_open(*args, **kwargs)
-                _av.open = _av_open_compat
-                _av._open_patched = True
-                try:
-                    import faster_whisper.audio as _fw_audio
-                    _fw_audio.av.open = _av_open_compat
-                except Exception:
-                    pass
-        except Exception:
-            pass
-        try:
-            from faster_whisper import WhisperModel
             usar_vad = _vad_disponible()
             if not usar_vad:
                 print("⚠️ No se encontró silero_vad_v6.onnx; desactivando vad_filter en ventanas.")
-            t_carga0 = time.perf_counter()
-            fw_model = WhisperModel(WHISPER_MODEL_SIZE, device="cpu", compute_type="int8")
-            carga_modelo_s += time.perf_counter() - t_carga0
+            fw_model, c_s = _obtener_faster_whisper_model()
+            carga_modelo_s += c_s
+            return True
         except Exception as e:
-            print(f"ℹ️ whisper.cpp y faster-whisper no están disponibles ({e}): los clips saldrán sin diálogo para los títulos.")
+            print(f"ℹ️ faster-whisper no está disponible ({e}).")
+            return False
+
+    if not usar_cpp:
+        if not _cargar_fw_ventanas():
+            print("ℹ️ whisper.cpp y faster-whisper no están disponibles: los clips saldrán sin diálogo para los títulos.")
             return None
 
     carpeta = video_path.with_suffix(".ventanas")
@@ -775,6 +809,11 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], 
                 srt_tmp = Path(base_tmp + ".srt")
                 dur_v = max(1.0, float(fin) - float(ini))
                 print(f"@@PROGRESS etapa=whisper ventana={n}/{total_v} pct=0", flush=True)
+                if callable(progress_callback):
+                    try:
+                        progress_callback(int(n), int(total_v), 0)
+                    except Exception:
+                        pass
                 try:
                     t_ext0 = time.perf_counter()
                     subprocess.run(
@@ -785,24 +824,36 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], 
                     )
                     extraccion_s += time.perf_counter() - t_ext0
                     if usar_cpp:
-                        t_cpp: dict = {}
-                        _whispercpp_correr(
-                            wav, base_tmp, modelo_cpp,
-                            prefijo=f" [ventana {n}/{total_v}]",
-                            timings_out=t_cpp,
-                            ventana_idx=n,
-                            ventana_total=total_v,
-                            prompt_override=prompt_cpp,
-                        )
-                        carga_modelo_s += float(t_cpp.get("carga_modelo_s", 0.0))
-                        inferencia_s += float(t_cpp.get("inferencia_s", 0.0))
-                        if not _srt_ventana_valido(srt_tmp):
-                            srt_tmp.write_text("\n", encoding="utf-8")
-                        os.replace(srt_tmp, srt_v)
-                    else:
+                        try:
+                            t_cpp: dict = {}
+                            _whispercpp_correr(
+                                wav, base_tmp, modelo_cpp,
+                                prefijo=f" [ventana {n}/{total_v}]",
+                                timings_out=t_cpp,
+                                ventana_idx=n,
+                                ventana_total=total_v,
+                                prompt_override=prompt_cpp,
+                                progress_callback=progress_callback,
+                            )
+                            carga_modelo_s += float(t_cpp.get("carga_modelo_s", 0.0))
+                            inferencia_s += float(t_cpp.get("inferencia_s", 0.0))
+                            if not _srt_ventana_valido(srt_tmp):
+                                srt_tmp.write_text("\n", encoding="utf-8")
+                            os.replace(srt_tmp, srt_v)
+                        except Exception as e_cpp:
+                            # Si Vulkan/whisper-cli falla (iGPU antigua/driver), caer automáticamente a faster-whisper CPU.
+                            if _cargar_fw_ventanas():
+                                print(
+                                    f"⚠️ whisper.cpp falló en ventana {n}/{total_v} ({e_cpp}); "
+                                    f"cambiando automáticamente a faster-whisper '{WHISPER_MODEL_SIZE}' (CPU)."
+                                )
+                                usar_cpp = False
+                            else:
+                                raise
+                    if not usar_cpp:
                         t_inf0 = time.perf_counter()
                         segments, _info = fw_model.transcribe(
-                            str(wav), beam_size=5, language=WHISPER_LANGUAGE,
+                            str(wav), beam_size=2, language=WHISPER_LANGUAGE,
                             vad_filter=usar_vad, initial_prompt=prompt_fw,
                         )
                         bloques_v = []
@@ -819,6 +870,11 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], 
                     audio_proc_s += dur_v
                     ventanas_proc += 1
                     print(f"@@PROGRESS etapa=whisper ventana={n}/{total_v} pct=100", flush=True)
+                    if callable(progress_callback):
+                        try:
+                            progress_callback(int(n), int(total_v), 100)
+                        except Exception:
+                            pass
                 except Exception as e:
                     ventanas_fallidas += 1
                     print(f"⚠️ No se pudo transcribir la ventana {n}/{total_v} ({e}).")

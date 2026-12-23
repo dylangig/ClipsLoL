@@ -8,14 +8,19 @@ tzdata_datas = collect_data_files('tzdata')
 
 a = Analysis(
     ['main.py'],
-    pathex=[],
+    pathex=['.'],
     binaries=playwright_binaries,
     datas=playwright_datas + tzdata_datas + collect_data_files('faster_whisper') + [('assets/logos', 'assets/logos'), ('assets/logos', 'fuente/assets/logos')],
     hiddenimports=[
         'publicador',
+        'pub_metadata',
+        'pub_portada',
+        'pub_youtube',
+        'pub_tiktok',
         'generador_copy',
         'generador_portada',
         'titulos_ia',
+        'banco_estilo',
         'radar_camara',
         'subtitulos_ass',
         'compilador',

@@ -139,7 +139,12 @@ def autenticar_youtube_largos(
                 "Descargalo desde Google Cloud Console (OAuth Desktop App)."
             )
         flow = InstalledAppFlow.from_client_secrets_file(str(secrets), SCOPES_YOUTUBE_LARGOS)
-        creds = flow.run_local_server(port=0)
+        try:
+            creds = flow.run_local_server(port=0, timeout_seconds=180)
+        except TypeError:
+            creds = flow.run_local_server(port=0)
+        if not creds or not getattr(creds, "valid", True):
+            raise TimeoutError("Tiempo de espera agotado (3 min) esperando autorización OAuth de YouTube en el navegador.")
 
     _escribir_bytes_atomico(tok, creds.to_json().encode("utf-8"))
     return build("youtube", "v3", credentials=creds, cache_discovery=False)
@@ -254,26 +259,34 @@ def subir_video_largo(
 
     response = None
     reintentos = 0
-    while response is None:
+    try:
+        while response is None:
+            try:
+                status, response = request.next_chunk()
+                if status is not None:
+                    pct = float(status.progress())
+                    _avisar(0.05 + pct * 0.85, f"Subiendo video... {int(round(pct * 100))}%")
+                reintentos = 0
+            except HttpError as ex:
+                status_code = getattr(getattr(ex, "resp", None), "status", 0)
+                if status_code in (500, 502, 503, 504) and reintentos < 3:
+                    reintentos += 1
+                    time.sleep(2 ** reintentos)
+                    continue
+                raise
+            except OSError:
+                if reintentos < 3:
+                    reintentos += 1
+                    time.sleep(2 ** reintentos)
+                    continue
+                raise
+    finally:
         try:
-            status, response = request.next_chunk()
-            if status is not None:
-                pct = float(status.progress())
-                _avisar(0.05 + pct * 0.85, f"Subiendo video... {int(round(pct * 100))}%")
-            reintentos = 0
-        except HttpError as ex:
-            status_code = getattr(getattr(ex, "resp", None), "status", 0)
-            if status_code in (500, 502, 503, 504) and reintentos < 3:
-                reintentos += 1
-                time.sleep(2 ** reintentos)
-                continue
-            raise
-        except OSError:
-            if reintentos < 3:
-                reintentos += 1
-                time.sleep(2 ** reintentos)
-                continue
-            raise
+            fd_m = getattr(media, "_fd", None)
+            if fd_m is not None and not fd_m.closed:
+                fd_m.close()
+        except Exception:
+            pass
 
     video_id = str((response or {}).get("id") or "").strip()
     if not video_id:
@@ -287,6 +300,7 @@ def subir_video_largo(
         if mp.is_file():
             _avisar(0.93, "Subiendo miniatura personalizada...")
             ruta_thumb, es_tmp = _preparar_miniatura_yt(mp)
+            media_thumb = None
             try:
                 mime = "image/png" if ruta_thumb.suffix.lower() == ".png" else "image/jpeg"
                 media_thumb = MediaFileUpload(str(ruta_thumb), mimetype=mime, resumable=False)
@@ -295,8 +309,17 @@ def subir_video_largo(
             except Exception as ex_th:
                 miniatura_error = str(ex_th)
             finally:
+                try:
+                    fd_t = getattr(media_thumb, "_fd", None) if media_thumb is not None else None
+                    if fd_t is not None and not fd_t.closed:
+                        fd_t.close()
+                except Exception:
+                    pass
                 if es_tmp:
-                    ruta_thumb.unlink(missing_ok=True)
+                    try:
+                        ruta_thumb.unlink(missing_ok=True)
+                    except OSError:
+                        pass
 
     registro: dict[str, Any] = {
         "video_id": video_id,
