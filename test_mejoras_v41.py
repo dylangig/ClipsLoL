@@ -187,3 +187,43 @@ def test_perfil_retencion_y_pools_debate(tmp_path, monkeypatch):
         low = txt.lower()
         assert "seguime para" not in low
         assert " vs " not in low
+
+
+def test_aprender_de_mejores_clips_promueve_ganchos_y_ctas(tmp_path):
+    banco_p = tmp_path / "banco_estilo.json"
+    clip_dir = tmp_path / "Clips_Publicados" / "Clip_Top_Aatrox"
+    clip_dir.mkdir(parents=True)
+    (clip_dir / "metadata.json").write_text(
+        json.dumps(
+            {
+                "gancho_overlay": "1v3 bajo torre con 50 de vida",
+                "cta_overlay": "¿Qué elo le das a este jungla?",
+                "campeon": "Aatrox",
+                "duracion": 19.5,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    reg_pub = {
+        "clips": {
+            "Clip_Top_Aatrox": {"youtube": {"estado": "publicado", "video_id": "VID_TOP_1"}},
+        }
+    }
+    videos_yt = [
+        {"id": "VID_TOP_1", "titulo": "Aatrox 1v3 imposible | LoL", "vistas": 12500, "likes": 800, "comentarios": 45},
+    ]
+    res = banco_estilo.aprender_de_mejores_clips(
+        videos_yt,
+        registro_pub=reg_pub,
+        base_dir=tmp_path,
+        top_n=5,
+        path=banco_p,
+    )
+    assert res["ganchos_nuevos"] == 1
+    assert res["ctas_nuevos"] == 1
+    assert res["campeon_top"] == "Aatrox"
+    assert res["duracion_prom_s"] == 19.5
+    cargado = banco_estilo.cargar_banco_estilo(banco_p)
+    assert "1v3 bajo torre con 50 de vida" in cargado["ejemplos_usuario"]["ganchos"]
+    assert "¿Qué elo le das a este jungla?" in cargado["ejemplos_usuario"]["ctas"]

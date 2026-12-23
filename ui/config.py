@@ -176,6 +176,12 @@ def construir_vista_config(ctx: dict) -> dict:
         active_color=GOLD,
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
     )
+    normalizar_audio_switch = ft.Switch(
+        label="Normalizar volumen de clips (-14 LUFS para Shorts/TikTok)",
+        value=bool(config.get("normalizar_audio_clips", False)),
+        active_color=GOLD,
+        active_track_color=ft.Colors.with_opacity(0.4, GOLD),
+    )
     ab_layout_dropdown = ft.Dropdown(
         label="Variante de diseño A/B",
         value=config.get("ab_layout", "off"),
@@ -235,6 +241,7 @@ def construir_vista_config(ctx: dict) -> dict:
         config["quemar_gancho_video"] = bool(quemar_gancho_switch.value)
         config["quemar_cta_cierre"] = bool(quemar_cta_switch.value)
         config["modo_margen_manual"] = bool(modo_margen_manual_switch.value)
+        config["normalizar_audio_clips"] = bool(normalizar_audio_switch.value)
         config["ab_layout"] = ab_layout_dropdown.value or "off"
         config["separacion_minima"] = round(float(separacion_slider.value), 1)
         config["modo_analisis"] = modo_dropdown.value
@@ -458,6 +465,7 @@ def construir_vista_config(ctx: dict) -> dict:
         vision_switch,
         ft.Row([quemar_gancho_switch, quemar_cta_switch], spacing=10),
         modo_margen_manual_switch,
+        normalizar_audio_switch,
         ab_layout_dropdown,
         btn_perfil_retencion,
         max_width=880,
@@ -1527,7 +1535,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 pass
 
     for _c in (score_slider, separacion_slider, modo_dropdown, vision_switch, max_clips_field,
-               quemar_gancho_switch, quemar_cta_switch, ab_layout_dropdown,
+               quemar_gancho_switch, quemar_cta_switch, modo_margen_manual_switch, normalizar_audio_switch, ab_layout_dropdown,
                preset_dropdown, cam_switch, kda_switch, watermark_switch, watermark_platform,
                watermark_name, cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
         _wrap_on_change(_c)
@@ -1659,10 +1667,124 @@ def construir_vista_config(ctx: dict) -> dict:
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    diag_texto_estado = ft.Text("", size=11.5, color=MUTED, selectable=True)
+
+    def _copiar_diagnostico_click(_e=None) -> None:
+        btn_diagnostico.disabled = True
+        diag_texto_estado.value = "Recolectando diagnóstico (sin claves)..."
+        diag_texto_estado.color = GOLD
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_diag() -> None:
+            import platform
+            import shutil as _sh
+            import subprocess as _sp
+            import sys as _sys
+
+            lineas: list[str] = []
+            try:
+                base_p = Path(base_dir_fn())
+                lineas.append(f"ClipsLoL v{_ver_actual} | frozen={bool(getattr(_sys, 'frozen', False))}")
+                lineas.append(f"OS: {platform.platform()} | Python: {platform.python_version()} | CPUs: {os.cpu_count()}")
+                try:
+                    uso_d = _sh.disk_usage(str(base_p))
+                    lineas.append(f"Disco libre ({base_p.drive or base_p}): {uso_d.free / (1024**3):.1f} GB")
+                except Exception:
+                    pass
+                # FFmpeg + GPU encoder
+                try:
+                    import render_graficos as _rg_d
+                    from config_utils import FFMPEG_PATH as _FFP
+                    ff_b = str(_FFP or "ffmpeg")
+                    enc_d = _rg_d._detectar_encoder_video(ff_b)
+                    lineas.append(f"FFmpeg: {Path(ff_b).name} | Encoder GPU/CPU: {enc_d}")
+                except Exception as ex_ff:
+                    lineas.append(f"FFmpeg/Encoder: error ({ex_ff})")
+                # Whisper
+                try:
+                    from config_utils import WHISPER_CPP_CLI as _WCLI, WHISPER_CPP_DIR as _WDIR
+                    modelos_bin = sorted(p.name for p in Path(_WDIR).glob("ggml-*.bin")) if Path(_WDIR).is_dir() else []
+                    fw_ok = False
+                    try:
+                        import faster_whisper  # noqa: F401
+                        fw_ok = True
+                    except Exception:
+                        fw_ok = False
+                    lineas.append(
+                        f"Whisper: cli={'OK' if Path(_WCLI).is_file() else 'NO'} | "
+                        f"modelos={modelos_bin or 'ninguno'} | faster-whisper={'OK' if fw_ok else 'NO'}"
+                    )
+                except Exception as ex_w:
+                    lineas.append(f"Whisper: error ({ex_w})")
+                # Proveedores (SOLO nombres configurados, NUNCA valores/claves)
+                provs_cfg = config.get("proveedores") if isinstance(config.get("proveedores"), dict) else {}
+                provs_ok = [str(k) for k, v in provs_cfg.items() if str(v or "").strip()]
+                lineas.append(f"Proveedores IA activos: {', '.join(provs_ok) if provs_ok else 'ninguno'}")
+                # Tokens y logger (solo existencia)
+                ev_dir = Path(eventos_dir_fn())
+                n_jsonl = len(list(ev_dir.glob("partida_*.jsonl"))) if ev_dir.is_dir() else 0
+                lineas.append(
+                    f"Eventos_LoL: {n_jsonl} partidas | "
+                    f"YT Shorts token={'OK' if (base_p / 'token_youtube.json').is_file() else 'NO'} | "
+                    f"YT Largos token={'OK' if (base_p / 'token_youtube_largos.json').is_file() else 'NO'} | "
+                    f"TikTok perfil={'OK' if (base_p / 'perfil_tiktok').is_dir() else 'NO'}"
+                )
+            except Exception as ex_d:
+                lineas.append(f"Error diagnóstico: {ex_d}")
+
+            reporte = "\n".join(lineas)
+            copiado = False
+            if os.name == "nt":
+                try:
+                    flags_nw = getattr(_sp, "CREATE_NO_WINDOW", 0x08000000)
+                    _sp.run(
+                        ["clip"],
+                        input=reporte,
+                        text=True,
+                        encoding="utf-8",
+                        check=False,
+                        creationflags=flags_nw,
+                    )
+                    copiado = True
+                except Exception:
+                    copiado = False
+
+            def _ui_diag() -> None:
+                nonlocal copiado
+                if not copiado:
+                    try:
+                        page.set_clipboard(reporte)
+                        copiado = True
+                    except Exception:
+                        pass
+                btn_diagnostico.disabled = False
+                diag_texto_estado.value = reporte
+                diag_texto_estado.color = GREEN if copiado else CYAN
+                mostrar_toast(
+                    "Diagnóstico copiado al portapapeles (sin claves)" if copiado else "Diagnóstico generado abajo",
+                    page=page,
+                )
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_ui_diag)
+
+        threading.Thread(target=_worker_diag, daemon=True).start()
+
     btn_buscar_update = ft.OutlinedButton(
         content="Buscar actualizaciones",
         icon=ft.Icons.REFRESH,
         on_click=_buscar_actualizaciones_click,
+    )
+    btn_diagnostico = ft.OutlinedButton(
+        content="Diagnóstico (copiar reporte)",
+        icon=ft.Icons.BUG_REPORT_OUTLINED,
+        on_click=_copiar_diagnostico_click,
     )
     btn_descargar_update = ft.Button(
         content="Descargar e instalar",
@@ -1679,10 +1801,11 @@ def construir_vista_config(ctx: dict) -> dict:
         padding=16,
         content=ft.Column(
             [
-                ft.Text("Actualizaciones", size=14, weight=ft.FontWeight.BOLD, color=TEXT),
+                ft.Text("Actualizaciones y diagnóstico", size=14, weight=ft.FontWeight.BOLD, color=TEXT),
                 upd_texto_estado,
                 upd_progreso,
-                ft.Row([btn_buscar_update, btn_descargar_update], spacing=10, wrap=True),
+                ft.Row([btn_buscar_update, btn_descargar_update, btn_diagnostico], spacing=10, wrap=True),
+                diag_texto_estado,
             ],
             spacing=8,
             tight=True,

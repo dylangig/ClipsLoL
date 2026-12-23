@@ -330,8 +330,22 @@ def construir_paquete_tester(app_dir, salida_zip) -> Path:
                     zf.write(src, arcname)
 
         # (b) Ejecutables y recursos en la raiz del zip.
-        for nombre in ("motor.exe", "logger.exe", "ffmpeg.exe", "ffprobe.exe", "icono.ico",
-                       "wm_render_Kick.png", "wm_render_Twitch.png", "wm_render_YouTube.png"):
+        # Si ClipsLoL/motor.exe ya existe (build unificado compartiendo _internal/) y App/motor.exe es un
+        # onefile legado (>20 MB) o falta, copiar el ejecutable liviano ClipsLoL/motor.exe como motor.exe
+        # en raíz para mantener 100% compatibilidad con updaters v4.3.x ahorrando ~225 MB en el ZIP.
+        motor_interno = clipslol_dir / "motor.exe"
+        motor_raiz = app_dir / "motor.exe"
+        usar_motor_liviano_raiz = (
+            motor_interno.is_file()
+            and (not motor_raiz.is_file() or motor_raiz.stat().st_size > 20 * 1024 * 1024)
+        )
+        if usar_motor_liviano_raiz:
+            zf.write(motor_interno, "motor.exe")
+        nombres_raiz = ("logger.exe", "ffmpeg.exe", "ffprobe.exe", "icono.ico",
+                        "wm_render_Kick.png", "wm_render_Twitch.png", "wm_render_YouTube.png")
+        if not usar_motor_liviano_raiz:
+            nombres_raiz = ("motor.exe",) + nombres_raiz
+        for nombre in nombres_raiz:
             src = app_dir / nombre
             if src.is_file() and not _ruta_excluida(Path(nombre)):
                 zf.write(src, nombre)

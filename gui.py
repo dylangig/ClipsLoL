@@ -382,32 +382,41 @@ def enviar_clip_a_cola(carpeta, page=None) -> None:
                 pass
 
 
+def _resolver_motor_exe() -> Path | None:
+    """Busca motor.exe primero junto a ClipsLoL.exe (compartiendo _internal/) y luego en BASE_DIR."""
+    candidatos = (
+        Path(sys.executable).resolve().parent / "motor.exe",
+        BASE_DIR / "motor.exe",
+        BASE_DIR.parent / "motor.exe",
+    )
+    for candidato in candidatos:
+        try:
+            if candidato.exists():
+                return candidato
+        except Exception:
+            pass
+    return None
+
+
 def comando_motor(*args: str) -> list[str]:
     """Cómo lanzar main.py (empaquetado usa motor.exe; en desarrollo usa python main.py)."""
     if FROZEN:
-        return [str(BASE_DIR / "motor.exe"), *args]
+        motor_path = _resolver_motor_exe() or (BASE_DIR / "motor.exe")
+        return [str(motor_path), *args]
     return [sys.executable, str(SCRIPT_DIR / "main.py"), *args]
 
 
 def comando_publicador(*args: str) -> list[str]:
     """Cómo lanzar el publicador (empaquetado usa motor.exe --publicar; en desarrollo usa python publicador.py).
 
-    En modo congelado busca motor.exe tanto en BASE_DIR como en BASE_DIR.parent
-    (ClipsLoL.exe puede vivir en App/ClipsLoL/ mientras motor.exe está en App/).
+    En modo congelado busca motor.exe junto a ClipsLoL.exe, en BASE_DIR y en BASE_DIR.parent.
     Si no lo encuentra, registra el error en el log y muestra un SnackBar rojo.
     """
     if FROZEN:
-        motor_path = None
-        for candidato in (BASE_DIR / "motor.exe", BASE_DIR.parent / "motor.exe"):
-            try:
-                if candidato.exists():
-                    motor_path = candidato
-                    break
-            except Exception:
-                pass
+        motor_path = _resolver_motor_exe()
         if motor_path is None:
-            buscado = str(BASE_DIR / "motor.exe")
-            msg = f"[ERROR] No se encontró motor.exe. Ruta buscada: {buscado} (ni en {BASE_DIR.parent / 'motor.exe'})"
+            buscado = str(Path(sys.executable).resolve().parent / "motor.exe")
+            msg = f"[ERROR] No se encontró motor.exe. Ruta buscada: {buscado} (ni en {BASE_DIR / 'motor.exe'})"
             try:
                 print(msg)
             except Exception:
@@ -431,14 +440,7 @@ def comando_publicador(*args: str) -> list[str]:
 def comando_logger() -> list[str]:
     """Cómo lanzar el Logger (empaquetado usa motor.exe --logger; en desarrollo usa python main.py --logger)."""
     if FROZEN:
-        motor_exe = None
-        for candidato in (Path(sys.executable).resolve().parent / "motor.exe", BASE_DIR / "motor.exe"):
-            try:
-                if candidato.exists():
-                    motor_exe = candidato
-                    break
-            except Exception:
-                pass
+        motor_exe = _resolver_motor_exe()
         if motor_exe is None:
             buscado = str(Path(sys.executable).resolve().parent / "motor.exe")
             msg = f"[ERROR] No se encontró motor.exe. Ruta buscada: {buscado} (ni en {BASE_DIR / 'motor.exe'})"

@@ -75,7 +75,7 @@ BASE_CTAS_CURADOS = [
 
 def _limpiar_frase(texto: str, max_len: int = 36) -> str:
     s = re.sub(r"#\S+", "", str(texto or "")).strip().strip("\"'«»“”‘’")
-    s = re.sub(r"^\s*(?:\d+[\.\)\-:]?|[-*•])\s*", "", s)
+    s = re.sub(r"^\s*(?:\d+[\.\)\-:]\s+|[-*•]\s+)", "", s)
     s = re.sub(r"\s+", " ", s).strip()
     # Quitar emojis Unicode básicos
     s = "".join(ch for ch in s if ord(ch) < 0x1F000)
@@ -583,6 +583,136 @@ def sincronizar_top_shorts_propios(
     data["actualizado"] = ahora
     guardar_banco_estilo(data, path)
     return top
+
+
+def aprender_de_mejores_clips(
+    videos: list[dict],
+    registro_pub: dict | None = None,
+    base_dir: Path | str | None = None,
+    top_n: int = 10,
+    path: Path | None = None,
+) -> dict:
+    """Cruza los mejores Shorts de YouTube con publicaciones.json y metadata.json locales.
+
+    Promueve ganchos y CTAs de los clips con mejor rendimiento (vistas + likes*8 + comentarios*25)
+    a ``ejemplos_usuario`` en ``banco_estilo.json`` y guarda insights de campeón y duración ganadora.
+    """
+    raiz = Path(base_dir) if base_dir is not None else BASE_DIR
+    top_tit = sincronizar_top_shorts_propios(videos, top_n=top_n, min_vistas=1, path=path)
+
+    ordenados = [v for v in (videos or []) if isinstance(v, dict)]
+    ordenados.sort(
+        key=lambda v: (
+            int(v.get("vistas") or 0)
+            + int(v.get("likes") or 0) * 8
+            + int(v.get("comentarios") or 0) * 25
+        ),
+        reverse=True,
+    )
+    mejores = ordenados[: max(1, int(top_n))]
+
+    # Mapear video_id -> clave_clip desde publicaciones.json
+    vid_a_clave: dict[str, str] = {}
+    clips_reg = (registro_pub or {}).get("clips") if isinstance(registro_pub, dict) else None
+    if isinstance(clips_reg, dict):
+        for clave, ent in clips_reg.items():
+            if not isinstance(ent, dict):
+                continue
+            yt = ent.get("youtube") if isinstance(ent.get("youtube"), dict) else {}
+            vid = str(yt.get("youtube_id") or yt.get("video_id") or ent.get("youtube_id") or "").strip()
+            if vid:
+                vid_a_clave[vid] = str(clave)
+
+    # Índice rápido clave -> metadata.json en carpetas locales de clips
+    meta_por_clave: dict[str, Path] = {}
+    for sub_nom in ("Clips_Publicados", "Clips_Para_Publicar", "Clips_Listos"):
+        sub_dir = raiz / sub_nom
+        if not sub_dir.is_dir():
+            continue
+        try:
+            for mp in sub_dir.rglob("metadata.json"):
+                meta_por_clave.setdefault(mp.parent.name, mp)
+        except OSError:
+            continue
+
+    data = cargar_banco_estilo(path)
+    ganchos_exist = {x.lower() for x in data["ejemplos_usuario"]["ganchos"]}
+    ctas_exist = {x.lower() for x in data["ejemplos_usuario"]["ctas"]}
+    ganchos_nuevos = 0
+    ctas_nuevos = 0
+    campeones_count: dict[str, int] = {}
+    duraciones: list[float] = []
+
+    for v in mejores:
+        vid = str(v.get("id") or "").strip()
+        clave = vid_a_clave.get(vid, "")
+        meta_p = meta_por_clave.get(clave) if clave else None
+        meta_d: dict = {}
+        if meta_p is not None and meta_p.is_file():
+            try:
+                raw = json.loads(meta_p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    meta_d = raw
+            except Exception:
+                meta_d = {}
+
+        g_raw = str(
+            meta_d.get("gancho_overlay")
+            or meta_d.get("gancho")
+            or meta_d.get("texto_portada")
+            or v.get("titulo")
+            or ""
+        ).strip()
+        g_raw = re.sub(r"\s*\|\s*LoL\s*$", "", g_raw, flags=re.IGNORECASE).strip()
+        g = _limpiar_frase(g_raw, max_len=34)
+        if g and len(g) >= 6 and not _es_gancho_plano_o_pasivo(g) and g.lower() not in ganchos_exist:
+            data["ejemplos_usuario"]["ganchos"].insert(0, g)
+            ganchos_exist.add(g.lower())
+            ganchos_nuevos += 1
+
+        c_raw = str(
+            meta_d.get("cta_overlay")
+            or meta_d.get("cta")
+            or meta_d.get("comentario_youtube")
+            or ""
+        ).strip()
+        c = _limpiar_frase(c_raw, max_len=40)
+        if c and len(c) >= 6 and not _es_cta_encuesta_generica(c) and c.lower() not in ctas_exist:
+            data["ejemplos_usuario"]["ctas"].insert(0, c)
+            ctas_exist.add(c.lower())
+            ctas_nuevos += 1
+
+        camp = str(meta_d.get("campeon") or meta_d.get("champion") or "").strip()
+        if camp:
+            campeones_count[camp] = campeones_count.get(camp, 0) + 1
+        try:
+            dur = float(meta_d.get("duracion") or 0.0)
+            if 5.0 <= dur <= 120.0:
+                duraciones.append(dur)
+        except (TypeError, ValueError):
+            pass
+
+    data["ejemplos_usuario"]["ganchos"] = data["ejemplos_usuario"]["ganchos"][:60]
+    data["ejemplos_usuario"]["ctas"] = data["ejemplos_usuario"]["ctas"][:60]
+    campeon_top = max(campeones_count.items(), key=lambda kv: kv[1])[0] if campeones_count else ""
+    dur_prom = round(sum(duraciones) / len(duraciones), 1) if duraciones else None
+
+    rp = data.setdefault("rendimiento_propio", {"actualizado": "", "top_titulos": []})
+    rp["insights"] = {
+        "campeon_top": campeon_top,
+        "duracion_prom_s": dur_prom,
+        "muestra": len(mejores),
+    }
+    data["actualizado"] = datetime.now().isoformat(timespec="seconds")
+    guardar_banco_estilo(data, path)
+
+    return {
+        "ganchos_nuevos": ganchos_nuevos,
+        "ctas_nuevos": ctas_nuevos,
+        "top_titulos": len(top_tit),
+        "campeon_top": campeon_top,
+        "duracion_prom_s": dur_prom,
+    }
 
 
 def construir_bloque_estilo_prompt(

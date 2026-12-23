@@ -397,6 +397,77 @@ def construir_vista_estadisticas(
         on_select=_on_orden_change,
     )
 
+    def aprender_de_top_click(e=None) -> None:
+        if _banco_estilo is None or not hasattr(_banco_estilo, "aprender_de_mejores_clips"):
+            est_estado.value = "Módulo banco_estilo no disponible."
+            est_estado.color = RED
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+        videos_actuales = list((estado_cache.get("data") or {}).get("videos") or [])
+        if not videos_actuales:
+            est_estado.value = "Primero pulsá 'Actualizar métricas' para traer tus videos de YouTube."
+            est_estado.color = GOLD
+            try:
+                page.update()
+            except Exception:
+                pass
+            return
+        btn_est_aprender.disabled = True
+        est_estado.value = "Analizando tus mejores clips para actualizar la Biblioteca de Estilo..."
+        est_estado.color = GOLD
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_aprender() -> None:
+            res = None
+            err = ""
+            try:
+                reg = cargar_registro_fn(reconciliar=False)
+                res = _banco_estilo.aprender_de_mejores_clips(
+                    videos_actuales,
+                    registro_pub=reg,
+                    base_dir=analytics_base_dir,
+                    top_n=10,
+                )
+            except Exception as ex:
+                err = str(ex)
+
+            def _ui_fin() -> None:
+                btn_est_aprender.disabled = False
+                if err:
+                    est_estado.value = f"No se pudo aprender de los clips: {err}"
+                    est_estado.color = RED
+                elif isinstance(res, dict):
+                    partes = [
+                        f"+{res.get('ganchos_nuevos', 0)} ganchos",
+                        f"+{res.get('ctas_nuevos', 0)} CTAs",
+                        f"Top {res.get('top_titulos', 0)} títulos",
+                    ]
+                    if res.get("campeon_top"):
+                        partes.append(f"champ top: {res['campeon_top']}")
+                    if res.get("duracion_prom_s"):
+                        partes.append(f"dur. ganadora: {res['duracion_prom_s']}s")
+                    est_estado.value = "Biblioteca actualizada ✓ (" + " · ".join(partes) + ")"
+                    est_estado.color = GREEN
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_ui_fin)
+
+        threading.Thread(target=_worker_aprender, daemon=True).start()
+
+    btn_est_aprender = boton(
+        "Aprender de top clips",
+        icono=ft.Icons.AUTO_AWESOME,
+        on_click=aprender_de_top_click,
+    )
     btn_est_actualizar = boton(
         "Actualizar métricas",
         icono=ft.Icons.REFRESH,
@@ -425,6 +496,7 @@ def construir_vista_estadisticas(
             ft.Row(
                 [
                     orden_dropdown,
+                    btn_est_aprender,
                     btn_tiktok_studio,
                     btn_est_actualizar,
                 ],

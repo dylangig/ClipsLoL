@@ -405,3 +405,36 @@ def test_renderizar_partida_larga_usa_filter_complex_script_y_limpia_temporal(mo
     with pytest.raises(RuntimeError, match="Error simulado de FFmpeg"):
         renderizar_partida_larga(str(vod), tramos, str(salida))
     assert not captura["fail_script_path"].exists()
+
+
+def test_generar_capitulos_youtube_mapea_timeline_y_reglas_oficiales():
+    # Dos tramos conservados: [100..220] (120s) y [300..420] (120s) -> duracion final 240s
+    tramos = [
+        {"inicio": 100.0, "fin": 220.0},
+        {"inicio": 300.0, "fin": 420.0},
+    ]
+    eventos = [
+        {"vod_s": 140.0, "EventName": "FirstBlood"},        # -> ~37s en final
+        {"vod_s": 250.0, "EventName": "DragonKill"},        # en tramo cortado -> se ignora
+        {"vod_s": 330.0, "EventName": "DragonKill"},        # -> 120 + 30 - 3 = 147s
+        {"vod_s": 395.0, "EventName": "BaronKill"},         # -> 120 + 95 - 3 = 212s
+    ]
+    caps, desc = gameplay_largo.generar_capitulos_youtube(
+        tramos,
+        eventos,
+        campeon="Aatrox",
+        rival="Darius",
+        kda_str="8/2/5",
+    )
+    assert len(caps) == 4
+    assert caps[0]["marca"] == "00:00"
+    titulos = [c["titulo"] for c in caps]
+    assert "First Blood" in titulos
+    assert "Dragón" in titulos
+    assert "Barón Nashor" in titulos
+    # Separación >= 10s entre capítulos consecutivos
+    for prev, nxt in zip(caps, caps[1:]):
+        assert nxt["tiempo_s"] - prev["tiempo_s"] >= 10.0
+    assert "Capítulos:" in desc
+    assert "00:00 Inicio / Fase de líneas" in desc
+    assert "Aatrox vs Darius" in desc

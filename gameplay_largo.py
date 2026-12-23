@@ -1336,11 +1336,179 @@ def evaluar_tramo_dudoso_ia(
     return {"veredicto": "revisar", "razon": f"Error Gemini: {ultimo_err or 'sin modelo disponible'}"}
 
 
+def _fmt_capitulo_yt(segundos: float, usar_horas: bool = False) -> str:
+    total = max(0, int(round(float(segundos))))
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    if usar_horas or h > 0:
+        return f"{h}:{m:02d}:{s:02d}"
+    return f"{m:02d}:{s:02d}"
+
+
+def _etiqueta_y_prioridad_evento_yt(ev: dict) -> tuple[str, int] | None:
+    """Traduce un evento de LoL a (etiqueta_capitulo, prioridad) o None si no aporta capítulo."""
+    if not isinstance(ev, dict):
+        return None
+    nombre = str(ev.get("EventName") or ev.get("tipo") or "").strip()
+    if not nombre:
+        return None
+    if nombre == "FirstBlood":
+        return ("First Blood", 10)
+    if nombre == "Ace":
+        return ("ACE / Exterminio", 9)
+    if nombre == "Multikill":
+        ks = int(ev.get("KillStreak") or 2)
+        mapa = {2: "Double Kill", 3: "Triple Kill", 4: "Quadra Kill"}
+        return (mapa.get(ks, "Pentakill" if ks >= 5 else "Multikill"), 10 if ks >= 3 else 9)
+    if nombre == "BaronKill":
+        return ("Barón Nashor", 9)
+    if nombre == "DragonKill":
+        return ("Dragón", 8)
+    if nombre == "HeraldKill":
+        return ("Heraldo de la Grieta", 7)
+    if nombre == "HordeKill":
+        return ("Larvas del Vacío", 6)
+    if nombre == "InhibKilled":
+        return ("Inhibidor", 7)
+    if nombre == "TurretKilled":
+        return ("Torre destruida", 5)
+    if nombre == "ChampionKill":
+        return ("Pelea / Kill", 4)
+    if nombre == "GameEnd":
+        return ("Final de partida", 8)
+    return None
+
+
+def generar_capitulos_youtube(
+    tramos_conservar: list[dict | tuple],
+    eventos_vod_s: list[dict],
+    *,
+    campeon: str = "",
+    rival: str = "",
+    kda_str: str = "",
+    min_separacion_s: float = 35.0,
+    max_capitulos: int = 14,
+) -> tuple[list[dict[str, Any]], str]:
+    """Genera capítulos de YouTube mapeados al timeline final tras los cortes.
+
+    Cumple las reglas oficiales de YouTube:
+      - Primer capítulo siempre en 00:00.
+      - Separación mínima >= 10s entre capítulos consecutivos.
+      - Bloque 'Capítulos:' en la descripción cuando hay al menos 3 capítulos.
+    """
+    activos = _extraer_tramos_activos(tramos_conservar)
+    if not activos:
+        return [], ""
+
+    dur_final = sum(fin - ini for ini, fin in activos)
+    usar_horas = dur_final >= 3600.0
+    sep_min = max(10.0, float(min_separacion_s))
+
+    def _mapear_a_timeline_final(t_vod: float) -> float | None:
+        acum = 0.0
+        for ini, fin in activos:
+            if ini - 1.5 <= t_vod <= fin + 1.5:
+                offset = min(max(0.0, t_vod - ini), fin - ini)
+                return acum + offset
+            acum += (fin - ini)
+        return None
+
+    candidatos: list[tuple[float, int, str]] = []
+    for ev in (eventos_vod_s or []):
+        if not isinstance(ev, dict):
+            continue
+        t_raw = ev.get("vod_s")
+        if t_raw is None:
+            continue
+        try:
+            t_vod = float(t_raw)
+        except (TypeError, ValueError):
+            continue
+        etq_prio = _etiqueta_y_prioridad_evento_yt(ev)
+        if etq_prio is None:
+            continue
+        t_out = _mapear_a_timeline_final(t_vod)
+        if t_out is None:
+            continue
+        # Evitar chocar con el capítulo obligatorio 00:00 (mínimo 10s después)
+        if t_out < 12.0:
+            continue
+        etq, prio = etq_prio
+        candidatos.append((t_out, prio, etq))
+
+    candidatos.sort(key=lambda x: x[0])
+
+    # Agrupar eventos cercanos quedando con el de mayor prioridad del cluster
+    clusters: list[tuple[float, int, str]] = []
+    for t_out, prio, etq in candidatos:
+        if not clusters or (t_out - clusters[-1][0]) >= sep_min:
+            clusters.append((t_out, prio, etq))
+        else:
+            prev_t, prev_p, prev_e = clusters[-1]
+            if prio > prev_p:
+                clusters[-1] = (max(prev_t, t_out - 4.0), prio, etq)
+
+    # Si excede max_capitulos, priorizar los eventos más importantes preservando orden temporal
+    limite_extra = max(2, int(max_capitulos) - 1)
+    if len(clusters) > limite_extra:
+        top_idx = set(
+            idx
+            for idx, _ in sorted(
+                enumerate(clusters),
+                key=lambda pair: (-pair[1][1], pair[1][0]),
+            )[:limite_extra]
+        )
+        clusters = [c for i, c in enumerate(clusters) if i in top_idx]
+
+    capitulos: list[dict[str, Any]] = [
+        {"tiempo_s": 0.0, "marca": _fmt_capitulo_yt(0.0, usar_horas), "titulo": "Inicio / Fase de líneas"}
+    ]
+    ultimo_t = 0.0
+    for t_out, _prio, etq in clusters:
+        t_cap = max(ultimo_t + 10.0, max(0.0, t_out - 3.0))
+        if t_cap >= dur_final - 5.0 and etq != "Final de partida":
+            continue
+        if t_cap - ultimo_t < 10.0:
+            continue
+        capitulos.append({
+            "tiempo_s": round(t_cap, 1),
+            "marca": _fmt_capitulo_yt(t_cap, usar_horas),
+            "titulo": etq,
+        })
+        ultimo_t = t_cap
+
+    # Construir descripción lista para YouTube
+    partes_cab: list[str] = []
+    camp_s = str(campeon or "").strip()
+    riv_s = str(rival or "").strip()
+    kda_s = str(kda_str or "").strip()
+    if camp_s and riv_s:
+        partes_cab.append(f"Gameplay completo de {camp_s} vs {riv_s}" + (f" ({kda_s})" if kda_s else "") + " en League of Legends.")
+    elif camp_s:
+        partes_cab.append(f"Gameplay completo de {camp_s}" + (f" ({kda_s})" if kda_s else "") + " en League of Legends.")
+    else:
+        partes_cab.append("Gameplay completo de League of Legends.")
+
+    lineas_desc = ["\n".join(partes_cab)]
+    if len(capitulos) >= 3:
+        bloque_caps = "\n".join(f"{c['marca']} {c['titulo']}" for c in capitulos)
+        lineas_desc.append(f"Capítulos:\n{bloque_caps}")
+
+    tags_base = ["#LeagueOfLegends", "#LoL", "#Gameplay"]
+    if camp_s:
+        slug_c = re.sub(r"[^A-Za-z0-9]", "", camp_s)
+        if slug_c:
+            tags_base.insert(0, f"#{slug_c}")
+    lineas_desc.append(" ".join(tags_base))
+    return capitulos, "\n\n".join(lineas_desc).strip()
+
+
 __all__ = [
     "analizar_actividad_tramos",
     "detectar_encoder_video_largo",
     "evaluar_tramo_dudoso_ia",
     "detectar_partidas_vod",
+    "generar_capitulos_youtube",
     "generar_plan_cortes",
     "guardar_plan_cortes",
     "cargar_plan_cortes",

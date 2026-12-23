@@ -29,6 +29,7 @@ from gameplay_largo import (
     cargar_plan_cortes,
     detectar_partidas_vod,
     evaluar_tramo_dudoso_ia,
+    generar_capitulos_youtube,
     generar_plan_cortes,
     guardar_plan_cortes,
     renderizar_partida_larga,
@@ -477,14 +478,21 @@ def _construir_panel_subida_yt(
     rival_fn: Any,
     kda_str: str,
     on_subido_ok: Any,
+    descripcion_fn: Any = None,
     embebido: bool = False,
 ) -> ft.Control:
     """Panel aislado para subir únicamente el video largo renderizado a YouTube."""
     ultima_prev = obtener_ultima_subida(ruta_plan_especifico)
-    estado_s: dict[str, Any] = {"subiendo": False}
+    estado_s: dict[str, Any] = {"subiendo": False, "desc_editada": False}
 
     riv_ini = str(rival_fn() or "").strip()
     titulo_default = f"{campeon} vs {riv_ini} ({kda_str}) | Gameplay LoL" if riv_ini else f"{campeon} ({kda_str}) | Gameplay LoL"
+    desc_inicial = ""
+    if callable(descripcion_fn):
+        try:
+            desc_inicial = str(descripcion_fn() or "").strip()
+        except Exception:
+            desc_inicial = ""
 
     txt_yt_titulo = ft.TextField(
         label="Título de YouTube",
@@ -500,6 +508,52 @@ def _construir_panel_subida_yt(
         label_style=ft.TextStyle(size=11.5, color=MUTED),
         dense=True,
         expand=True,
+    )
+
+    def _on_desc_change(_e=None) -> None:
+        estado_s["desc_editada"] = True
+
+    txt_yt_descripcion = ft.TextField(
+        label="Descripción y capítulos automáticos de YouTube",
+        value=desc_inicial,
+        multiline=True,
+        min_lines=4,
+        max_lines=7,
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+        border_color=BORDER,
+        focused_border_color=GOLD,
+        border_radius=8,
+        text_size=11.5,
+        label_style=ft.TextStyle(size=11, color=MUTED),
+        dense=True,
+        expand=True,
+        on_change=_on_desc_change,
+    )
+
+    def _refrescar_capitulos_desc(forzar: bool = False) -> None:
+        if not callable(descripcion_fn):
+            return
+        if not forzar and estado_s.get("desc_editada") and str(txt_yt_descripcion.value or "").strip():
+            return
+        try:
+            nueva_desc = str(descripcion_fn() or "").strip()
+        except Exception:
+            nueva_desc = ""
+        if nueva_desc:
+            txt_yt_descripcion.value = nueva_desc
+            if forzar:
+                estado_s["desc_editada"] = False
+                mostrar_toast("Capítulos actualizados según los cortes activos", page=page)
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    btn_refrescar_caps = ft.TextButton(
+        content="Actualizar capítulos",
+        on_click=lambda _e: _refrescar_capitulos_desc(forzar=True),
     )
 
     dd_privacidad = ft.Dropdown(
@@ -596,6 +650,12 @@ def _construir_panel_subida_yt(
         secrets_arg = base_dir / "client_secrets.json"
 
         titulo_sub = str(txt_yt_titulo.value or titulo_default).strip()
+        desc_sub = str(txt_yt_descripcion.value or "").strip()
+        if not desc_sub and callable(descripcion_fn):
+            try:
+                desc_sub = str(descripcion_fn() or "").strip()
+            except Exception:
+                desc_sub = ""
         priv_sub = str(dd_privacidad.value or "private")
         pub_at_sub = str(txt_publish_at.value or "").strip() or None
 
@@ -630,6 +690,7 @@ def _construir_panel_subida_yt(
                 reg = subir_video_largo(
                     video_mp4,
                     titulo=titulo_sub,
+                    descripcion=desc_sub,
                     privacy_status=priv_sub,
                     publish_at=pub_at_sub,
                     miniatura_path=thumb_arg,
@@ -767,7 +828,8 @@ def _construir_panel_subida_yt(
                 content=ft.Column(
                     [
                         ft.Row([txt_yt_titulo], spacing=8),
-                        ft.Row([dd_privacidad, txt_publish_at], spacing=8, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        ft.Row([txt_yt_descripcion], spacing=8),
+                        ft.Row([dd_privacidad, txt_publish_at, btn_refrescar_caps], spacing=8, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                         ft.Row([txt_token_path], spacing=8),
                         barra_subida,
                         ft.Row(
@@ -792,7 +854,7 @@ def _construir_panel_subida_yt(
 
     if embebido:
         return ft.Container(
-            data={"liberar_preview": _liberar_preview_vl},
+            data={"liberar_preview": _liberar_preview_vl, "refrescar_capitulos": _refrescar_capitulos_desc},
             bgcolor=SURFACE_ALT,
             border=ft.Border.all(1, BORDER),
             border_radius=10,
@@ -2128,11 +2190,19 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                 }
                 for c, chk in estado_p["cortes_checks"]
             ]
+            caps_yt_eff, _desc_yt_eff = generar_capitulos_youtube(
+                tramos_conservar_eff,
+                eventos_partida,
+                campeon=campeon,
+                rival=rival_sel,
+                kda_str=f"{k_val}/{d_val}/{a_val}",
+            )
             plan_efectivo = {
                 "duracion_original_s": dur_orig,
                 "duracion_estimada_s": dur_est,
                 "tramos_conservar": tramos_conservar_eff,
                 "tramos_cortar": cortes_serializados,
+                "capitulos_youtube": caps_yt_eff,
                 "cortes_aplicados_count": len(cortes_activos_eff),
             }
             partida_meta = {
@@ -2317,6 +2387,18 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             cargar_al_iniciar=False,
         )
 
+        def _generar_desc_yt_partida() -> str:
+            tramos_act = _obtener_tramos_conservar_efectivos()
+            riv_act = str(dd_rival.value or "").strip()
+            _caps, desc_txt = generar_capitulos_youtube(
+                tramos_act,
+                eventos_partida,
+                campeon=campeon,
+                rival=riv_act,
+                kda_str=f"{k_val}/{d_val}/{a_val}",
+            )
+            return desc_txt
+
         vista_tab_subida = _construir_panel_subida_yt(
             page=page,
             dispatch_ui_fn=dispatch_ui_fn,
@@ -2330,9 +2412,11 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             rival_fn=lambda: dd_rival.value,
             kda_str=f"{k_val}/{d_val}/{a_val}",
             on_subido_ok=_marcar_subido_header,
+            descripcion_fn=_generar_desc_yt_partida,
             embebido=True,
         )
         estado_p["liberar_preview_fn"] = (getattr(vista_tab_subida, "data", None) or {}).get("liberar_preview")
+        estado_p["refrescar_caps_fn"] = (getattr(vista_tab_subida, "data", None) or {}).get("refrescar_capitulos")
 
         panel_tab_activo = ft.Container(content=vista_tab_cortes, expand=True)
         vistas_tabs = [vista_tab_cortes, vista_tab_miniatura, vista_tab_subida]
@@ -2346,6 +2430,13 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                 if callable(cargar_mini_fn):
                     try:
                         cargar_mini_fn()
+                    except Exception:
+                        pass
+            elif idx_t == 2:
+                ref_caps_fn = estado_p.get("refrescar_caps_fn")
+                if callable(ref_caps_fn):
+                    try:
+                        ref_caps_fn(False)
                     except Exception:
                         pass
             for j, bt in enumerate(botones_subtab):

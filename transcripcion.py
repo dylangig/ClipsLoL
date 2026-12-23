@@ -793,11 +793,123 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], 
           f"con {etiqueta_backend}...")
     ventanas_cacheadas = 0
     ventanas_fallidas = 0
+    resueltas_batch: set[Path] = set()
+
+    # Optimización: cuando usar_cpp está activo y hay >=2 ventanas pendientes (<=25 min total),
+    # concatenar los WAV con 1.5s de silencio separador y correr whisper-cli UNA SOLA VEZ
+    # (carga el modelo de ~1.5 GB 1 sola vez en lugar de N veces).
+    pendientes_batch = [
+        (n, float(ini), float(fin), carpeta / f"v_{int(ini):06d}_{int(fin):06d}.srt")
+        for n, (ini, fin) in enumerate(ventanas, start=1)
+        if not _srt_ventana_valido(carpeta / f"v_{int(ini):06d}_{int(fin):06d}.srt")
+    ]
+    dur_pend_total = sum(max(1.0, fin - ini) for _, ini, fin, _ in pendientes_batch)
+    if usar_cpp and len(pendientes_batch) >= 2 and dur_pend_total <= 1500.0:
+        import wave
+        batch_wav = carpeta / f"_batch_{os.getpid()}.wav"
+        batch_base = str(carpeta / f"_batch_{os.getpid()}.tmp")
+        batch_srt = Path(batch_base + ".srt")
+        wavs_tmp: list[Path] = []
+        mapa_batch: list[tuple[float, float, float, Path]] = []
+        try:
+            silencio_s = 1.5
+            silencio_frames = int(16000 * silencio_s)
+            silencio_bytes = b"\x00" * (silencio_frames * 2)
+            offset_frames = 0
+            with wave.open(str(batch_wav), "wb") as wf_out:
+                wf_out.setnchannels(1)
+                wf_out.setsampwidth(2)
+                wf_out.setframerate(16000)
+                for n_b, ini_b, fin_b, srt_v_b in pendientes_batch:
+                    esperar_si_pausado(f"Whisper extracción batch {n_b}/{total_v}")
+                    dur_b = max(1.0, fin_b - ini_b)
+                    w_seg = carpeta / f"_bseg_{n_b:04d}.wav"
+                    wavs_tmp.append(w_seg)
+                    t_ext0 = time.perf_counter()
+                    subprocess.run(
+                        [str(FFMPEG_PATH or "ffmpeg"), "-y", "-ss", f"{ini_b:.3f}", "-t", f"{dur_b:.3f}",
+                         "-i", str(video_path), "-vn", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le",
+                         "-loglevel", "error", str(w_seg)],
+                        check=True,
+                        creationflags=SUBPROCESS_CREATIONFLAGS,
+                    )
+                    extraccion_s += time.perf_counter() - t_ext0
+                    with wave.open(str(w_seg), "rb") as wf_in:
+                        pcm = wf_in.readframes(wf_in.getnframes())
+                        n_fr = len(pcm) // 2
+                    if n_fr <= 0:
+                        continue
+                    ini_off_s = offset_frames / 16000.0
+                    dur_real_s = n_fr / 16000.0
+                    wf_out.writeframes(pcm)
+                    wf_out.writeframes(silencio_bytes)
+                    offset_frames += n_fr + silencio_frames
+                    mapa_batch.append((ini_off_s, ini_off_s + dur_real_s, dur_real_s, srt_v_b))
+                    try:
+                        w_seg.unlink(missing_ok=True)
+                    except OSError:
+                        pass
+
+            if len(mapa_batch) >= 2:
+                print(
+                    f"⚡ Modo batch whisper.cpp: transcribiendo {len(mapa_batch)} ventanas en 1 sola carga de modelo "
+                    f"({_fmt_dur(sum(m[2] for m in mapa_batch))} de audio)..."
+                )
+                t_cpp_b: dict = {}
+                _whispercpp_correr(
+                    batch_wav, batch_base, modelo_cpp,
+                    prefijo=f" [batch {len(mapa_batch)} ventanas]",
+                    timings_out=t_cpp_b,
+                    ventana_idx=1,
+                    ventana_total=1,
+                    prompt_override=prompt_cpp,
+                    progress_callback=progress_callback,
+                )
+                carga_modelo_s += float(t_cpp_b.get("carga_modelo_s", 0.0))
+                inferencia_s += float(t_cpp_b.get("inferencia_s", 0.0))
+                bloques_batch = _parsear_srt(batch_srt.read_text(encoding="utf-8-sig")) if batch_srt.exists() else []
+                por_ventana: list[list[dict]] = [[] for _ in mapa_batch]
+                for blk in bloques_batch:
+                    mid = 0.5 * (float(blk["inicio"]) + float(blk["fin"]))
+                    for idx_m, (o_ini, o_fin, d_real, _sv) in enumerate(mapa_batch):
+                        if (o_ini - 0.35) <= mid <= (o_fin + 0.35):
+                            s_rel = max(0.0, min(d_real, float(blk["inicio"]) - o_ini))
+                            e_rel = max(s_rel + 0.05, min(d_real, float(blk["fin"]) - o_ini))
+                            por_ventana[idx_m].append({"inicio": s_rel, "fin": e_rel, "texto": blk["texto"]})
+                            break
+                for idx_m, (_o_ini, _o_fin, d_real, srt_v_b) in enumerate(mapa_batch):
+                    srt_tmp_b = srt_v_b.with_suffix(".tmp.srt")
+                    blks_v = por_ventana[idx_m]
+                    if blks_v:
+                        txt_v = "\n\n".join(
+                            f"{i_b}\n{formato_tiempo_srt(b['inicio'])} --> {formato_tiempo_srt(b['fin'])}\n{b['texto']}"
+                            for i_b, b in enumerate(blks_v, start=1)
+                        ) + "\n"
+                    else:
+                        txt_v = "\n"
+                    srt_tmp_b.write_text(txt_v, encoding="utf-8")
+                    os.replace(srt_tmp_b, srt_v_b)
+                    resueltas_batch.add(srt_v_b)
+                    audio_proc_s += d_real
+                    ventanas_proc += 1
+        except Exception as e_batch:
+            print(f"⚠️ Batch whisper.cpp no completó ({e_batch}); reintentando ventana por ventana.")
+        finally:
+            for _f_b in [batch_wav, batch_srt, *wavs_tmp]:
+                try:
+                    if _f_b.exists():
+                        _f_b.unlink()
+                except OSError:
+                    pass
+
     try:
         for n, (ini, fin) in enumerate(ventanas, start=1):
             esperar_si_pausado(f"Whisper ventana {n}/{total_v}")
             base = str(carpeta / f"v_{int(ini):06d}_{int(fin):06d}")
             srt_v = Path(base + ".srt")
+            if srt_v in resueltas_batch:
+                partes.append((srt_v, float(ini)))
+                continue
             if not _srt_ventana_valido(srt_v):
                 if srt_v.exists():
                     try:

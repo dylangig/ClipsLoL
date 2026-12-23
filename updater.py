@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.3.9"
+APP_VERSION = "4.4.0"
 GITHUB_REPO = "dylangig/ClipsLoL"
 
 
@@ -153,7 +153,10 @@ def _encontrar_origen_actualizacion(carpeta_extraida: Path) -> Path:
     while cola:
         actual = cola.pop(0)
         visitados.append(actual)
-        if (actual / "motor.exe").is_file() and (actual / "ClipsLoL").is_dir():
+        if (actual / "ClipsLoL").is_dir() and (
+            (actual / "motor.exe").is_file()
+            or ((actual / "ClipsLoL" / "ClipsLoL.exe").is_file() and (actual / "ClipsLoL" / "motor.exe").is_file())
+        ):
             return actual
         try:
             subdirs = sorted(
@@ -219,7 +222,9 @@ def descargar_e_instalar_actualizacion(
         zf.extractall(extraido_dir)
 
     origen = _encontrar_origen_actualizacion(extraido_dir)
-    if not ((origen / "ClipsLoL").is_dir() and (origen / "motor.exe").is_file()):
+    tiene_motor_raiz = (origen / "motor.exe").is_file()
+    tiene_motor_interno = (origen / "ClipsLoL" / "motor.exe").is_file()
+    if not ((origen / "ClipsLoL").is_dir() and (tiene_motor_raiz or tiene_motor_interno)):
         raise FileNotFoundError(
             f"El paquete de actualizaciÃ³n no contiene 'ClipsLoL/' y 'motor.exe' (origen: {origen})."
         )
@@ -249,9 +254,13 @@ def descargar_e_instalar_actualizacion(
         'robocopy "%ORIGEN%\\ClipsLoL" "%DESTINO%\\ClipsLoL" /MIR /R:5 /W:1 /LOG:"%TEMP%\\clipslol_update.log"\r\n'
         "if errorlevel 8 goto :error\r\n"
         "echo [3/3] Actualizando motor.exe e iniciando ClipsLoL...\r\n"
-        'copy /Y "%ORIGEN%\\motor.exe" "%DESTINO%\\motor.exe" >>"%TEMP%\\clipslol_update.log" 2>&1\r\n'
-        "if errorlevel 1 goto :error\r\n"
-        'if exist "%DESTINO%\\ClipsLoL\\ClipsLoL.exe" (\r\n'
+        + (
+            'copy /Y "%ORIGEN%\\motor.exe" "%DESTINO%\\motor.exe" >>"%TEMP%\\clipslol_update.log" 2>&1\r\n'
+            "if errorlevel 1 goto :error\r\n"
+            if tiene_motor_raiz
+            else ""
+        )
+        + 'if exist "%DESTINO%\\ClipsLoL\\ClipsLoL.exe" (\r\n'
         '    cd /d "%DESTINO%" >nul 2>&1\r\n'
         '    start "" "%DESTINO%\\ClipsLoL\\ClipsLoL.exe"\r\n'
         ")\r\n"

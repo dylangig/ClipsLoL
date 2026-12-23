@@ -504,11 +504,14 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
     else:
         vout_map = '[vout]'
 
+    normalizar_audio = bool(cfg_render.get('normalizar_audio_clips', False))
+
     def _armar_cmd_clip(args_enc: list[str], nombre_enc: str) -> list[str]:
         pix_fmt_out = 'nv12' if nombre_enc == 'h264_qsv' else 'yuv420p'
         # IMPORTANTE: -ss y -t ANTES de -i video_path acotan la decodificación de la entrada 0
         # (y nunca quedan pegados a extra_inputs como el PNG de watermark), y el segundo -t
         # antes de la salida blinda la duración final del muxer.
+        af_args = ['-af', 'loudnorm=I=-14:TP=-1.5:LRA=11'] if normalizar_audio else []
         return [
             ffmpeg_bin, '-y',
             '-ss', f'{inicio:.3f}',
@@ -520,6 +523,7 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
             '-map', '0:a:0?',
             '-t', f'{duracion:.3f}',
             '-ac', '2',
+            *af_args,
             '-loglevel', 'error',
             *args_enc,
             '-pix_fmt', pix_fmt_out,
