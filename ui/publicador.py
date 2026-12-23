@@ -490,8 +490,9 @@ def construir_vista_publicador(ctx: dict) -> dict:
         if vp is None:
             btn_restaurar_pub.visible = False
             return
-        backup = vp.with_name(vp.stem + ".orig" + vp.suffix)
-        btn_restaurar_pub.visible = bool(backup.exists())
+        backup_full = vp.with_name(vp.stem + ".full.orig" + vp.suffix)
+        backup_orig = vp.with_name(vp.stem + ".orig" + vp.suffix)
+        btn_restaurar_pub.visible = bool(backup_full.exists() or backup_orig.exists())
 
     def recortar_clip_pub(e=None) -> None:
         clip = clip_pub_actual.get("path")
@@ -562,13 +563,21 @@ def construir_vista_publicador(ctx: dict) -> dict:
         vp = _video_path_pub()
         if vp is None:
             return
-        backup = vp.with_name(vp.stem + ".orig" + vp.suffix)
-        if not backup.exists():
+        backup_full = vp.with_name(vp.stem + ".full.orig" + vp.suffix)
+        backup_orig = vp.with_name(vp.stem + ".orig" + vp.suffix)
+        if not backup_full.exists() and not backup_orig.exists():
             log("[AVISO] No hay respaldo original.")
             page.update()
             return
         try:
-            os.replace(backup, vp)
+            if backup_full.exists():
+                os.replace(backup_full, vp)
+                try:
+                    backup_orig.unlink(missing_ok=True)
+                except Exception:
+                    pass
+            else:
+                os.replace(backup_orig, vp)
             log(f"Original restaurado: {vp.name}")
         except Exception as ex:
             log(f"[ERROR] Error restaurando: {ex}")
@@ -843,6 +852,54 @@ def construir_vista_publicador(ctx: dict) -> dict:
             ))
         if not lista_prog.controls:
             lista_prog.controls.append(ft.Text("Sin programados próximos.", size=11, color=MUTED, italic=True))
+        # Aviso de comentarios pendientes de YouTube (Shorts programados esperando publicación)
+        clips_map = reg.get("clips") if isinstance(reg, dict) else {}
+        n_com_pend = 0
+        if isinstance(clips_map, dict):
+            for _ent in clips_map.values():
+                _yt = _ent.get("youtube") if isinstance(_ent, dict) else None
+                if isinstance(_yt, dict) and not _yt.get("comentario_publicado") and str(_yt.get("comentario_pendiente") or "").strip():
+                    n_com_pend += 1
+        if n_com_pend > 0:
+            def _forzar_com_pend(_ev=None) -> None:
+                def _w_com() -> None:
+                    n_ok = 0
+                    try:
+                        publicador.reconciliar_y_guardar()
+                        reg_act = _cargar_registro_gui()
+                        clips_act = reg_act.get("clips") if isinstance(reg_act, dict) else {}
+                        rest = sum(
+                            1 for _e in (clips_act or {}).values()
+                            if isinstance(_e, dict)
+                            and isinstance(_e.get("youtube"), dict)
+                            and not _e["youtube"].get("comentario_publicado")
+                            and str(_e["youtube"].get("comentario_pendiente") or "").strip()
+                        )
+                        n_ok = max(0, n_com_pend - rest)
+                    except Exception:
+                        n_ok = 0
+                    def _ui_com() -> None:
+                        try:
+                            _refrescar_listas_pub(_cargar_registro_gui())
+                            msg = (
+                                f"Se publicaron {n_ok} comentario(s) en YouTube ✓"
+                                if n_ok > 0
+                                else "Aún no venció ningún Short programado con comentario pendiente."
+                            )
+                            mostrar_toast(msg, page=page)
+                            page.update()
+                        except Exception:
+                            pass
+                    _dispatch_ui(_ui_com)
+                threading.Thread(target=_w_com, daemon=True).start()
+
+            lista_prog.controls.append(ft.Row(
+                [
+                    ft.Text(f"💬 {n_com_pend} comentario(s) YT pendiente(s)", size=11, color=GOLD, expand=True),
+                    ft.TextButton("Revisar ahora", on_click=_forzar_com_pend),
+                ],
+                spacing=4,
+            ))
         for it in res["historial"][:60]:
             fila = [ft.Text(f"{_fmt_dt(it['dt'])} · {nombre_plat.get(it['plataforma'], '')} · {it['clave']}",
                             size=11, color=MUTED, expand=True, max_lines=2, overflow=ft.TextOverflow.ELLIPSIS)]
@@ -950,6 +1007,18 @@ def construir_vista_publicador(ctx: dict) -> dict:
             badge_texto, badge_color = _estado_badge(clave, clips_reg, plat_obj)
             if clip_completado_en_plataformas(clave, clips_reg, plat_obj):
                 continue  # ya subido/programado en todas las redes objetivo: se ve en sus secciones propias
+            dur_lbl_txt = ""
+            try:
+                vp_fila = _video_path_pub(clip)
+                if vp_fila is not None and vp_fila.is_file():
+                    d_fila = float(_obtener_duracion_video_edicion(vp_fila) or 0.0)
+                    if d_fila > 0:
+                        dur_lbl_txt = f"{d_fila:.1f} s"
+            except Exception:
+                dur_lbl_txt = ""
+            fila_meta_cola: list[ft.Control] = [_badge_elemento(clave, badge_texto, badge_color)]
+            if dur_lbl_txt:
+                fila_meta_cola.append(ft.Text(dur_lbl_txt, size=10.5, color=MUTED))
             item = ft.Container(
                 bgcolor=SURFACE_ALT,
                 border=ft.Border.all(1, BORDER),
@@ -978,7 +1047,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                                     max_lines=2,
                                     overflow=ft.TextOverflow.ELLIPSIS,
                                 ),
-                                _badge_elemento(clave, badge_texto, badge_color),
+                                ft.Row(fila_meta_cola, spacing=6, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
                             ],
                             spacing=4,
                             tight=True,

@@ -849,7 +849,7 @@ def _grilla_es_gris(ruta):
     try:
         from PIL import Image
         im = Image.open(ruta).convert("RGB")
-        pix = list(im.getdata())
+        pix = list(im.get_flattened_data() if hasattr(im, "get_flattened_data") else im.getdata())
         if not pix:
             return False
         means = [sum(p[ch] for p in pix) / len(pix) for ch in (0, 1, 2)]

@@ -1,4 +1,4 @@
-﻿"""Módulo de verificación, descarga e instalación de actualizaciones vía GitHub Releases."""
+"""Módulo de verificación, descarga e instalación de actualizaciones vía GitHub Releases."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.3.6"
+APP_VERSION = "4.3.7"
 GITHUB_REPO = "dylangig/ClipsLoL"
 
 

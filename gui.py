@@ -1,4 +1,4 @@
-﻿"""gui.py — Interfaz gráfica (Flet) del Automatizador de Clips de LoL.
+"""gui.py — Interfaz gráfica (Flet) del Automatizador de Clips de LoL.
 
 Vistas:
   1. Procesar  → control del logger en vivo + recorte de VODs con consola en vivo.
@@ -1240,8 +1240,22 @@ def recortar_video_clip(video_path, inicio_seg=0.0, fin_seg=None):
     tmp = video_path.with_suffix(".tmp.mp4")
     _recortar_archivo(video_path, tmp)
 
+    def _replace_con_reintento(src_tmp: Path, dst: Path) -> None:
+        import gc
+        ultimo_err: Exception | None = None
+        for _ in range(10):
+            try:
+                os.replace(src_tmp, dst)
+                return
+            except PermissionError as ex_p:
+                ultimo_err = ex_p
+                gc.collect()
+                time.sleep(0.25)
+        if ultimo_err is not None:
+            raise ultimo_err
+
     try:
-        os.replace(tmp, video_path)
+        _replace_con_reintento(tmp, video_path)
     except Exception as ex:
         try:
             if tmp.exists():
@@ -1257,7 +1271,7 @@ def recortar_video_clip(video_path, inicio_seg=0.0, fin_seg=None):
             tmp_orig = orig_path.with_name(orig_path.stem + ".tmp" + orig_path.suffix)
             try:
                 _recortar_archivo(orig_path, tmp_orig)
-                os.replace(tmp_orig, orig_path)
+                _replace_con_reintento(tmp_orig, orig_path)
             except Exception:
                 try:
                     tmp_orig.unlink(missing_ok=True)

@@ -1595,7 +1595,7 @@ def generar_portada_png(ruta_video, texto, salida_png=None, gameplay_y=None, con
                 try:
                     iw, ih = im_rgba.size
                     zona = im_rgba.crop((int(iw * 0.08), int(ih * 0.48), int(iw * 0.92), int(ih * 0.74))).resize((96, 48)).convert("RGB")
-                    pix = list(zona.getdata())
+                    pix = list(zona.get_flattened_data() if hasattr(zona, "get_flattened_data") else zona.getdata())
                     if not pix:
                         return False
                     oscuros = sum(1 for r, g, b in pix if r < 38 and g < 48 and b < 62)

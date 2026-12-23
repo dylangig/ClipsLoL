@@ -350,6 +350,20 @@ def _extraer_eventos_y_muertes_partida(
     return eventos_vod, muertes_vod_s
 
 
+_ALUCINACIONES_WHISPER_RE = re.compile(
+    r"(?i)(?:cc\s+por\s+antarctica|amara\.org|subt[íi]tulos\s+(?:realizados|por|de)|"
+    r"gracias\s+por\s+ver|suscr[íi]bete\s+al\s+canal|transcripci[óo]n\s+por|"
+    r"^\s*(?:gracias|muchas\s+gracias|suscr[íi]bete|m[úu]sica|aplausos|risas)\.?\s*$)"
+)
+
+
+def _es_alucinacion_whisper(texto: str) -> bool:
+    t = str(texto or "").strip()
+    if not t:
+        return True
+    return bool(_ALUCINACIONES_WHISPER_RE.search(t))
+
+
 def _parsear_srt_texto(contenido: str) -> list[dict]:
     segmentos: list[dict] = []
     bloques = re.split(r"\r?\n\s*\r?\n", str(contenido or "").strip())
@@ -368,7 +382,7 @@ def _parsear_srt_texto(contenido: str) -> list[dict]:
         ini = int(h1) * 3600 + int(m1) * 60 + int(s1) + int(ms1.ljust(3, "0")[:3]) / 1000.0
         fin = int(h2) * 3600 + int(m2) * 60 + int(s2) + int(ms2.ljust(3, "0")[:3]) / 1000.0
         texto = " ".join(lineas[idx_t + 1 :]).strip()
-        if texto and fin > ini:
+        if texto and fin > ini and not _es_alucinacion_whisper(texto):
             segmentos.append({"inicio": round(ini, 3), "fin": round(fin, 3), "texto": texto})
     return segmentos
 

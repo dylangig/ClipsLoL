@@ -49,7 +49,8 @@ def obtener_repo() -> str:
 
 def regenerar_paquete() -> Path:
     print("[publicar_release] Regenerando ClipsLoL_Tester.zip...")
-    subprocess.run([sys.executable, str(CREAR_PAQUETE_PATH)], check=True)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
+    subprocess.run([sys.executable, str(CREAR_PAQUETE_PATH)], check=True, creationflags=flags)
     if not ZIP_PATH.exists():
         raise FileNotFoundError(f"No se generó {ZIP_PATH}")
     return ZIP_PATH
@@ -69,7 +70,8 @@ def publicar_con_gh(tag: str, notas: str, zip_path: Path, repo: str) -> None:
         "--notes",
         notas,
     ]
-    subprocess.run(cmd, check=True)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
+    subprocess.run(cmd, check=True, creationflags=flags)
 
 
 def publicar_con_api(tag: str, notas: str, zip_path: Path, repo: str, token: str) -> None:
