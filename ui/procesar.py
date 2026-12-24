@@ -917,11 +917,11 @@ def construir_vista_procesar(ctx: dict) -> dict:
         filtro_consola["modo"] = modo
         try:
             btn_filtro_todo.bgcolor = GOLD if modo == "todo" else None
-            btn_filtro_todo.color = "#0A1018" if modo == "todo" else MUTED
+            btn_filtro_todo.color = "#FFFFFF" if modo == "todo" else MUTED
             btn_filtro_avisos.bgcolor = GOLD if modo == "aviso" else None
-            btn_filtro_avisos.color = "#0A1018" if modo == "aviso" else MUTED
+            btn_filtro_avisos.color = "#FFFFFF" if modo == "aviso" else MUTED
             btn_filtro_errores.bgcolor = GOLD if modo == "error" else None
-            btn_filtro_errores.color = "#0A1018" if modo == "error" else MUTED
+            btn_filtro_errores.color = "#FFFFFF" if modo == "error" else MUTED
         except Exception:
             pass
         _renderizar_consola()
@@ -1033,9 +1033,9 @@ def construir_vista_procesar(ctx: dict) -> dict:
                     try:
                         btn_logger.content = "Iniciar logger"
                         btn_logger.icon = ft.Icons.PLAY_ARROW
-                        btn_logger.icon_color = "#0A1018"
+                        btn_logger.icon_color = "#FFFFFF"
                         btn_logger.bgcolor = GOLD
-                        btn_logger.color = "#0A1018"
+                        btn_logger.color = "#FFFFFF"
                         refrescar_chip_fn(False)
                     except Exception:
                         pass
@@ -1051,9 +1051,9 @@ def construir_vista_procesar(ctx: dict) -> dict:
             estado["logger"] = None
             btn_logger.content = "Iniciar logger"
             btn_logger.icon = ft.Icons.PLAY_ARROW
-            btn_logger.icon_color = "#0A1018"
+            btn_logger.icon_color = "#FFFFFF"
             btn_logger.bgcolor = GOLD
-            btn_logger.color = "#0A1018"
+            btn_logger.color = "#FFFFFF"
             refrescar_chip_fn(False)
             log_fn("[LOGGER] Detenido por el usuario.")
         page.update()
@@ -2024,7 +2024,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
             elif est == "activo":
                 step_icons[idx].bgcolor = GOLD
                 step_icons[idx].border = ft.Border.all(1, GOLD)
-                step_icons[idx].content = ft.Icon(icono_base, size=16, color="#0A1018")
+                step_icons[idx].content = ft.Icon(icono_base, size=16, color="#FFFFFF")
                 step_labels[idx].color = GOLD
             elif est == "error":
                 step_icons[idx].bgcolor = RED

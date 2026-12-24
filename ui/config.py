@@ -973,7 +973,7 @@ def construir_vista_config(ctx: dict) -> dict:
             content=ft.Column([ft.Text("Nombre del preset", size=12, color=MUTED), campo_nombre], spacing=8, tight=True),
             actions=[
                 ft.TextButton("Cancelar", on_click=lambda ev: cerrar_dialogo(dlg, page)),
-                ft.Button(content="Guardar", bgcolor=GOLD, color="#0A1018", on_click=confirmar),
+                ft.Button(content="Guardar", bgcolor=GOLD, color="#FFFFFF", on_click=confirmar),
             ],
         )
         abrir_dialogo(dlg, page)
@@ -1393,7 +1393,7 @@ def construir_vista_config(ctx: dict) -> dict:
             )
 
             btn_render = ft.Button(content="Actualizar vista", on_click=lambda ev: _render_preview())
-            btn_aplicar = ft.Button(content="Aplicar y Guardar", bgcolor=GOLD, color="#0A1018", on_click=_aplicar_guardar)
+            btn_aplicar = ft.Button(content="Aplicar y Guardar", bgcolor=GOLD, color="#FFFFFF", on_click=_aplicar_guardar)
 
             modal_container = ft.Container(
                 bgcolor=ft.Colors.with_opacity(0.55, "#000000"),
@@ -1841,7 +1841,7 @@ def construir_vista_config(ctx: dict) -> dict:
         content="Descargar e instalar",
         icon=ft.Icons.DOWNLOAD,
         bgcolor=GOLD,
-        color=BG,
+        color="#FFFFFF",
         visible=False,
         on_click=_descargar_e_instalar_click,
     )
@@ -2036,7 +2036,7 @@ def construir_vista_config(ctx: dict) -> dict:
     dd_fuente_texto = ft.Dropdown(
         label="Fuente de ganchos y subtítulos",
         value=_est_txt_ini["fuente"],
-        options=[ft.dropdown.Option(k, lbl) for k, lbl in _rg_cfg.listar_fuentes_texto()],
+        options=[ft.DropdownOption(key=k, text=lbl) for k, lbl in _rg_cfg.listar_fuentes_texto()],
         width=270,
         dense=True,
     )
@@ -2051,14 +2051,14 @@ def construir_vista_config(ctx: dict) -> dict:
     dd_estilo_tarjeta = ft.Dropdown(
         label="Estilo visual del texto",
         value=_est_txt_ini["estilo_tarjeta"],
-        options=[ft.dropdown.Option(k, lbl) for k, lbl in _rg_cfg.listar_estilos_tarjeta()],
+        options=[ft.DropdownOption(key=k, text=lbl) for k, lbl in _rg_cfg.listar_estilos_tarjeta()],
         width=310,
         dense=True,
     )
     dd_color_acento_texto = ft.Dropdown(
         label="Color de acento / borde",
         value=_est_txt_ini["color_acento"],
-        options=[ft.dropdown.Option(hx, f"{nom} ({hx})") for hx, nom in _rg_cfg.COLORES_ACENTO_TEXTO],
+        options=[ft.DropdownOption(key=hx, text=f"{nom} ({hx})") for hx, nom in _rg_cfg.COLORES_ACENTO_TEXTO],
         width=220,
         dense=True,
     )
@@ -2066,8 +2066,8 @@ def construir_vista_config(ctx: dict) -> dict:
         label="Ritmo de subtítulos (todos los juegos)",
         value=_est_txt_ini["ritmo_subtitulos"],
         options=[
-            ft.dropdown.Option("normal", "Normal (4–6 palabras por golpe)"),
-            ft.dropdown.Option("rapido", "Rápido estilo Shooter (2–3 palabras)"),
+            ft.DropdownOption(key="normal", text="Normal (4–6 palabras por golpe)"),
+            ft.DropdownOption(key="rapido", text="Rápido estilo Shooter (2–3 palabras)"),
         ],
         width=270,
         dense=True,
@@ -2123,6 +2123,14 @@ def construir_vista_config(ctx: dict) -> dict:
         return (str(watermark_platform.value or "Twitch"), nom_w, str(watermark_estilo.value or "original"))
 
     def _actualizar_preview_estilo_texto(_e=None) -> None:
+        if _e is not None:
+            ctrl_e = getattr(_e, "control", None)
+            data_e = getattr(_e, "data", None)
+            if ctrl_e in (dd_fuente_texto, dd_estilo_tarjeta, dd_color_acento_texto, dd_ritmo_subtitulos) and data_e:
+                try:
+                    ctrl_e.value = str(data_e)
+                except Exception:
+                    pass
         est_now = _estilo_texto_actual()
         es_custom = est_now["fuente"] == "custom"
         txt_fuente_custom.visible = es_custom
@@ -2295,7 +2303,7 @@ def construir_vista_config(ctx: dict) -> dict:
                     content="Guardar configuración",
                     icon=ft.Icons.SAVE,
                     bgcolor=GOLD,
-                    color="#0A1018",
+                    color="#FFFFFF",
                     height=36,
                     style=ft.ButtonStyle(
                         shape=ft.RoundedRectangleBorder(radius=8),

@@ -1755,26 +1755,26 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             label=f"Cortar muertes sin voz ({len(muertes_partida)})",
             value=True,
             active_color=GOLD,
-            check_color="#0A1018",
+            check_color="#FFFFFF",
         )
         chk_cortar_silencios = ft.Checkbox(
             label=f"Cortar tiempos muertos (>{int(MIN_CORTE_DEFAULT_S)}s)" if tiene_srt else "Cortar tiempos muertos largos (>35s)",
             value=True,
             active_color=GOLD,
-            check_color="#0A1018",
+            check_color="#FFFFFF",
         )
         chk_ignorar_voz = ft.Checkbox(
             label="Ignorar voz (partida en call)",
             value=False,
             active_color=GOLD,
-            check_color="#0A1018",
+            check_color="#FFFFFF",
             visible=tiene_srt,
         )
         chk_muertes_completas = ft.Checkbox(
             label="Cortar pantalla gris completa",
             value=False,
             active_color=GOLD,
-            check_color="#0A1018",
+            check_color="#FFFFFF",
             visible=tiene_srt,
         )
 
@@ -1879,7 +1879,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                     ),
                     value=bool(corte.get("activo", True)),
                     active_color=GOLD,
-                    check_color="#0A1018",
+                    check_color="#FFFFFF",
                 )
 
                 def _on_toggle_corte(ev=None) -> None:
@@ -2442,7 +2442,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             for j, bt in enumerate(botones_subtab):
                 act = j == idx_t
                 bt.bgcolor = GOLD if act else SURFACE_ALT
-                bt.color = "#0A1018" if act else MUTED
+                bt.color = "#FFFFFF" if act else MUTED
             try:
                 page.update()
             except Exception:
@@ -2462,7 +2462,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                     icon=ico_t,
                     height=34,
                     bgcolor=GOLD if act_ini else SURFACE_ALT,
-                    color="#0A1018" if act_ini else MUTED,
+                    color="#FFFFFF" if act_ini else MUTED,
                     on_click=lambda _e, j=idx_t: _seleccionar_subtab(j),
                     style=ft.ButtonStyle(
                         shape=ft.RoundedRectangleBorder(radius=9),
@@ -2634,7 +2634,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                         for k, bp in enumerate(botones_partidas):
                             act = k == idx_p
                             bp.bgcolor = GOLD if act else SURFACE_ALT
-                            bp.color = "#0A1018" if act else TEXT
+                            bp.color = "#FFFFFF" if act else TEXT
                         try:
                             page.update()
                         except Exception:
@@ -2649,7 +2649,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                             content=etq_p,
                             height=32,
                             bgcolor=GOLD if act_p else SURFACE_ALT,
-                            color="#0A1018" if act_p else TEXT,
+                            color="#FFFFFF" if act_p else TEXT,
                             on_click=lambda _e, j=idx_p: _activar_partida(j),
                             style=ft.ButtonStyle(
                                 shape=ft.RoundedRectangleBorder(radius=9),

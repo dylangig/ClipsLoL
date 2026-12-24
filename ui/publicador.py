@@ -437,7 +437,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
         label="Auto-comentar en YT",
         value=True,
         active_color=GOLD,
-        check_color="#0A1018",
+        check_color="#FFFFFF",
     )
     _clipboard_pub = ft.Clipboard()
     try:
@@ -2243,7 +2243,7 @@ def construir_vista_publicador(ctx: dict) -> dict:
                 ft.Button(
                     content="Devolver",
                     bgcolor=GOLD,
-                    color="#0A1018",
+                    color="#FFFFFF",
                     on_click=confirmar,
                 ),
             ],
@@ -2770,8 +2770,8 @@ def construir_vista_publicador(ctx: dict) -> dict:
         on_click=lambda e: lanzar_publicador(),
     )
     btn_arrancar.bgcolor = GOLD
-    btn_arrancar.color = "#0A1018"
-    btn_arrancar.icon_color = "#0A1018"
+    btn_arrancar.color = "#FFFFFF"
+    btn_arrancar.icon_color = "#FFFFFF"
     btn_detener = boton(
         "Detener",
         icono=ft.Icons.STOP,

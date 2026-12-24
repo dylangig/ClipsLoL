@@ -2794,7 +2794,7 @@ def main(page: ft.Page) -> None:
             ),
             actions=[
                 ft.TextButton("Cancelar", on_click=lambda ev: cerrar_dialogo(dlg, page)),
-                ft.Button(content="Reiniciar", bgcolor=GOLD, color="#0A1018", on_click=_confirmar_reinicio),
+                ft.Button(content="Reiniciar", bgcolor=GOLD, color="#FFFFFF", on_click=_confirmar_reinicio),
             ],
         )
         abrir_dialogo(dlg, page)
