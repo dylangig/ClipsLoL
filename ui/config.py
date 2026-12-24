@@ -1874,10 +1874,23 @@ def construir_vista_config(ctx: dict) -> dict:
         except Exception as ex_ob:
             log_fn(f"[ERROR] No se pudo abrir el asistente inicial: {ex_ob}")
 
+    def _ver_novedades_click(_e=None) -> None:
+        try:
+            from ui.onboarding import abrir_dialogo_novedades
+            ver_act = str(getattr(updater, "APP_VERSION", "4.5.2") if updater is not None else "4.5.2")
+            abrir_dialogo_novedades(page, config, ver_act, guardar_config_fn)
+        except Exception as ex_nv:
+            log_fn(f"[ERROR] No se pudieron abrir las novedades: {ex_nv}")
+
     btn_reabrir_onboarding = ft.OutlinedButton(
         content="Asistente inicial",
         icon=ft.Icons.WAVING_HAND_OUTLINED,
         on_click=_reabrir_onboarding_click,
+    )
+    btn_ver_novedades = ft.OutlinedButton(
+        content="Ver novedades",
+        icon=ft.Icons.NEW_RELEASES_OUTLINED,
+        on_click=_ver_novedades_click,
     )
     tarjeta_actualizaciones = ft.Container(
         bgcolor=SURFACE,
@@ -1889,7 +1902,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 ft.Text("Actualizaciones y diagnóstico", size=14, weight=ft.FontWeight.BOLD, color=TEXT),
                 upd_texto_estado,
                 upd_progreso,
-                ft.Row([btn_buscar_update, btn_descargar_update, btn_diagnostico, btn_reabrir_onboarding], spacing=10, wrap=True),
+                ft.Row([btn_buscar_update, btn_descargar_update, btn_diagnostico, btn_reabrir_onboarding, btn_ver_novedades], spacing=10, wrap=True),
                 diag_texto_estado,
             ],
             spacing=8,

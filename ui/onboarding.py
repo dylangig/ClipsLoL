@@ -268,6 +268,11 @@ def abrir_asistente_bienvenida(
     def _saltar(_e=None) -> None:
         config["onboarding_completado"] = True
         try:
+            import updater as _upd_ob
+            config["ultima_version_vista"] = str(getattr(_upd_ob, "APP_VERSION", "") or "").strip()
+        except Exception:
+            pass
+        try:
             guardar_config_fn(config)
         except Exception:
             pass
@@ -289,6 +294,11 @@ def abrir_asistente_bienvenida(
         })
         config["estilo_texto"] = est_final
         config["onboarding_completado"] = True
+        try:
+            import updater as _upd_ob
+            config["ultima_version_vista"] = str(getattr(_upd_ob, "APP_VERSION", "") or "").strip()
+        except Exception:
+            pass
         try:
             guardar_config_fn(config)
         except Exception:
@@ -363,4 +373,107 @@ def abrir_asistente_bienvenida(
     return dlg
 
 
-__all__ = ["abrir_asistente_bienvenida", "debe_mostrar_onboarding"]
+def debe_mostrar_novedades(config: dict[str, Any] | None, version_actual: str) -> bool:
+    """Devuelve True solo una vez por cada versión nueva instalada."""
+    ver = str(version_actual or "").strip().lstrip("vV")
+    if not ver:
+        return False
+    cfg = config if isinstance(config, dict) else {}
+    vista = str(cfg.get("ultima_version_vista") or "").strip().lstrip("vV")
+    return vista != ver
+
+
+def abrir_dialogo_novedades(
+    page: ft.Page,
+    config: dict[str, Any],
+    version_actual: str,
+    guardar_config_fn: Callable[[dict[str, Any]], Any],
+) -> ft.AlertDialog:
+    """Muestra un cartel breve y claro con las novedades de la actualización recién instalada."""
+    ver = str(version_actual or "").strip().lstrip("vV")
+    try:
+        import updater as _upd_nov
+        sub_nov, bullets = _upd_nov.obtener_novedades_version(ver)
+    except Exception:
+        sub_nov = "Mejoras y novedades"
+        bullets = ["Mejoras visuales, nuevos estilos y correcciones generales."]
+
+    def _cerrar_y_marcar(_e=None) -> None:
+        if ver:
+            config["ultima_version_vista"] = ver
+            try:
+                guardar_config_fn(config)
+            except Exception:
+                pass
+        cerrar_dialogo(dlg, page)
+
+    filas_bullets: list[ft.Control] = []
+    for item in bullets:
+        filas_bullets.append(
+            ft.Row(
+                [
+                    ft.Icon(ft.Icons.CHECK_CIRCLE_OUTLINE, size=16, color="#B1A9FF"),
+                    ft.Text(str(item), size=12.5, color=TEXT, expand=True),
+                ],
+                spacing=9,
+                vertical_alignment=ft.CrossAxisAlignment.START,
+            )
+        )
+
+    logo_p = _resolver_logo_kira()
+    icono_hdr: ft.Control = (
+        ft.Image(src=logo_p, width=28, height=28, border_radius=7)
+        if logo_p
+        else ft.Icon(ft.Icons.NEW_RELEASES_OUTLINED, size=24, color=GOLD)
+    )
+
+    dlg = ft.AlertDialog(
+        modal=False,
+        bgcolor=SURFACE,
+        title=ft.Column(
+            [
+                ft.Row(
+                    [
+                        icono_hdr,
+                        ft.Text("Novedades en Kira Clips", size=16.5, weight=ft.FontWeight.BOLD, color=TEXT),
+                        ft.Container(
+                            bgcolor=ft.Colors.with_opacity(0.16, GOLD),
+                            border_radius=6,
+                            padding=ft.Padding.symmetric(horizontal=7, vertical=2),
+                            content=ft.Text(f"v{ver}", size=11, color="#B1A9FF", weight=ft.FontWeight.W_600),
+                        ),
+                    ],
+                    spacing=9,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Text(sub_nov, size=12, color=MUTED),
+            ],
+            spacing=4,
+            tight=True,
+        ),
+        content=ft.Container(
+            width=470,
+            content=ft.Column(filas_bullets, spacing=10, tight=True),
+        ),
+        actions=[
+            ft.Button(
+                content="¡Entendido!",
+                bgcolor=PRIMARY_BTN_BG,
+                color=PRIMARY_BTN_TEXT,
+                style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=9), elevation=0),
+                on_click=_cerrar_y_marcar,
+            ),
+        ],
+        actions_alignment=ft.MainAxisAlignment.END,
+        on_dismiss=_cerrar_y_marcar,
+    )
+    abrir_dialogo(dlg, page)
+    return dlg
+
+
+__all__ = [
+    "abrir_asistente_bienvenida",
+    "abrir_dialogo_novedades",
+    "debe_mostrar_novedades",
+    "debe_mostrar_onboarding",
+]

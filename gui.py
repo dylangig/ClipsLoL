@@ -3077,7 +3077,12 @@ def main(page: ft.Page) -> None:
     ir_a(0)
     cargar_galeria()
     try:
-        from ui.onboarding import abrir_asistente_bienvenida, debe_mostrar_onboarding
+        from ui.onboarding import (
+            abrir_asistente_bienvenida,
+            abrir_dialogo_novedades,
+            debe_mostrar_novedades,
+            debe_mostrar_onboarding,
+        )
         if debe_mostrar_onboarding(config):
             abrir_asistente_bienvenida(
                 page,
@@ -3086,6 +3091,8 @@ def main(page: ft.Page) -> None:
                 aplicar_perfil_fn=_aplicar_perfil_header,
                 log_fn=log,
             )
+        elif debe_mostrar_novedades(config, _app_ver_lbl):
+            abrir_dialogo_novedades(page, config, _app_ver_lbl, guardar_config)
     except Exception:
         pass
     try:

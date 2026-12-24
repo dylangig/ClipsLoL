@@ -178,5 +178,13 @@ def test_onboarding_condicion_y_construccion(monkeypatch):
     dlg = onboarding.abrir_asistente_bienvenida(p, cfg, lambda _c: None)
     assert dlg is not None and getattr(p, "dlg", None) is dlg
 
+    # Novedades tras actualizar: solo se muestra si cambia la versión
+    assert onboarding.debe_mostrar_novedades({}, "4.6.0") is True
+    assert onboarding.debe_mostrar_novedades({"ultima_version_vista": "4.5.2"}, "4.6.0") is True
+    assert onboarding.debe_mostrar_novedades({"ultima_version_vista": "4.6.0"}, "4.6.0") is False
+    dlg_nov = onboarding.abrir_dialogo_novedades(p, cfg, "4.6.0", lambda _c: None)
+    assert dlg_nov is not None and getattr(p, "dlg", None) is dlg_nov
+
+
 
 

@@ -15,8 +15,33 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.5.2"
+APP_VERSION = "4.6.0"
 GITHUB_REPO = "dylangig/ClipsLoL"
+
+# Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
+NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.6.0": (
+        "Bienvenida a Kira Clips — Rediseño completo y mejoras visuales",
+        [
+            "Nueva identidad Kira Clips con diseño Deep Indigo, barra lateral izquierda más cómoda y logo propio en Windows.",
+            "Miniaturas reales en la lista de Galería y entrada/salida suave en los ganchos y carteles finales.",
+            "5 fuentes nuevas + carga de fuentes propias, modo sin fondo sobre el juego con halo legible y vista previa en vivo.",
+            "Palabras clave resaltadas en subtítulos, ritmo rápido (2–3 palabras), barra de progreso opcional y micro-zoom 1.15x.",
+            "Soporte para League of Legends, Valorant (con Agentes y Killfeed) y TFT, más asistente inicial de 3 pasos para empezar fácil.",
+        ],
+    ),
+}
+
+
+def obtener_novedades_version(version: str | None = None) -> tuple[str, list[str]]:
+    """Devuelve (subtitulo, lista_de_bullets) en lenguaje claro para la versión indicada."""
+    v = str(version or APP_VERSION).strip().lstrip("vV")
+    if v in NOVEDADES_VERSION:
+        return NOVEDADES_VERSION[v]
+    if NOVEDADES_VERSION:
+        ultimo_k = list(NOVEDADES_VERSION.keys())[-1]
+        return NOVEDADES_VERSION[ultimo_k]
+    return ("Mejoras generales y correcciones", ["Mejoras de estabilidad y rendimiento en toda la app."])
 
 
 def _normalizar_repo(repo: str | None) -> str:
