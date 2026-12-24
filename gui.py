@@ -2561,6 +2561,7 @@ def main(page: ft.Page) -> None:
             "generar_imagen_ref_lol_base64": _generar_imagen_ref_lol_base64,
             "renderizar_preview_encuadre_base64": _renderizar_preview_encuadre_base64,
             "seleccionar_imagen_nativa_windows": seleccionar_imagen_nativa_windows,
+            "seleccionar_archivo_nativo_windows": seleccionar_archivo_nativo_windows,
         }
     )
     vista_config = _cfg_ui["vista"]
@@ -2784,6 +2785,7 @@ def main(page: ft.Page) -> None:
     _PERFILES_HEADER = [
         ("lol", "LoL", "League of Legends", ft.Icons.SPORTS_ESPORTS, GOLD),
         ("valorant", "Valorant", "Valorant", ft.Icons.GPS_FIXED, CYAN),
+        ("tft", "TFT", "Teamfight Tactics (TFT)", ft.Icons.GRID_VIEW, "#A855F7"),
         ("generico", "Otro", "Otro juego (genérico)", ft.Icons.VIDEOGAME_ASSET, MUTED),
     ]
     _perfiles_map = {k: (corto, largo, ico, col) for k, corto, largo, ico, col in _PERFILES_HEADER}

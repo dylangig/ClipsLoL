@@ -313,6 +313,25 @@ ganchos_usados_lote = set()
 
 GANCHO_PALABRAS_PROHIBIDAS = {"carrió", "carrileó", "carrio", "carrileo"}
 
+GANCHO_CLICHES_GENERICOS = (
+    "mira esta jugada",
+    "mirá esta jugada",
+    "ronda épica",
+    "ronda epica",
+    "no vas a creer",
+    "increíble jugada",
+    "increible jugada",
+    "la mejor jugada",
+    "jugada de valorant",
+    "partida de valorant",
+    "ronda normal en valorant",
+)
+
+
+def _gancho_es_cliche_generico(t):
+    low = str(t or "").strip().lower()
+    return any(cl in low for cl in GANCHO_CLICHES_GENERICOS)
+
 
 def _gancho_inventa_palabra(t):
     low = str(t or "").lower()
@@ -335,6 +354,8 @@ def validar_texto_overlay(texto, min_len=12, max_len=MAX_TEXTO_PORTADA, cta=None
         return False
     low = t.lower()
     if any(inv in low for inv in ("opiná", "opina", "contame", "contá", "votá", "vota", "comentá", "comenta", "decime", "decíme", "abajo", "seguime para", "suscribite")):
+        return False
+    if _gancho_es_cliche_generico(t):
         return False
     if re.fullmatch(r"[a-záéíóúñ'\s]{2,20}\s+vs\.?\s+[a-záéíóúñ'\s]{2,24}(?:\s+en\s+\w+)?\.?", low):
         return False

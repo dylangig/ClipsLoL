@@ -1230,7 +1230,13 @@ def inyectar_overlays_clip(video, gancho_texto=None, cta_texto=None, config=None
     except Exception as e_bak:
         print(f"[Overlay] Aviso gestionando respaldo .orig.mp4: {e_bak}")
 
-    if not quemar_gancho and not quemar_cta:
+    est_txt_ov = render_graficos.obtener_estilo_texto_activo(cfg)
+    usar_barra_ov = bool(est_txt_ov.get("barra_progreso", False))
+    usar_zoom_ov = bool(est_txt_ov.get("micro_zoom_auto", False))
+    col_acento_ov = str(est_txt_ov.get("color_acento") or "#C8AA6E")
+    momento_clave_s = kw.get("momento_clave_s")
+
+    if not quemar_gancho and not quemar_cta and not usar_barra_ov and not usar_zoom_ov:
         return video
 
     ffprobe_bin = str(FFPROBE_PATH or "ffprobe")
@@ -1274,12 +1280,17 @@ def inyectar_overlays_clip(video, gancho_texto=None, cta_texto=None, config=None
             if not res_c or not cta_png.exists():
                 quemar_cta = False
 
-        if not quemar_gancho and not quemar_cta:
+        if not quemar_gancho and not quemar_cta and not usar_barra_ov and not usar_zoom_ov:
             return video
 
         hook_fin = min(dur, 3.2 if forzar else 2.5)
         cta_dur = 2.8 if forzar else 2.2
         cta_ini = max(0.0, round(dur - cta_dur, 2))
+        filtro_zoom_ov = None
+        if usar_zoom_ov:
+            t_clave_z = float(momento_clave_s) if momento_clave_s is not None else round(dur * 0.55, 2)
+            filtro_zoom_ov = render_graficos.construir_filtro_micro_zoom(t_clave_z, dur, factor=1.15)
+        filtro_barra_ov = render_graficos.construir_filtro_barra_progreso(dur, col_acento_ov) if usar_barra_ov else None
 
         ffmpeg_bin = str(FFMPEG_PATH or "ffmpeg")
         try:
@@ -1294,9 +1305,13 @@ def inyectar_overlays_clip(video, gancho_texto=None, cta_texto=None, config=None
             partes = []
             last = "0:v"
             idx = 1
+            if filtro_zoom_ov:
+                out_z = "vz" if (quemar_gancho or quemar_cta or filtro_barra_ov) else "vout"
+                partes.append(f"[{last}]{filtro_zoom_ov}[{out_z}]")
+                last = out_z
             if quemar_gancho:
                 cmd += ["-i", str(hook_png)]
-                out_lbl = "v1" if quemar_cta else "vout"
+                out_lbl = "v1" if (quemar_cta or filtro_barra_ov) else "vout"
                 partes.append(
                     f"[{last}][{idx}:v]overlay=0:0:enable='between(t,0,{_fmt_tiempo_overlay(hook_fin)})':format=auto[{out_lbl}]"
                 )
@@ -1304,11 +1319,15 @@ def inyectar_overlays_clip(video, gancho_texto=None, cta_texto=None, config=None
                 idx += 1
             if quemar_cta:
                 cmd += ["-i", str(cta_png)]
+                out_c = "v2" if filtro_barra_ov else "vout"
                 partes.append(
-                    f"[{last}][{idx}:v]overlay=0:0:enable='between(t,{_fmt_tiempo_overlay(cta_ini)},{_fmt_tiempo_overlay(dur)})':format=auto[vout]"
+                    f"[{last}][{idx}:v]overlay=0:0:enable='between(t,{_fmt_tiempo_overlay(cta_ini)},{_fmt_tiempo_overlay(dur)})':format=auto[{out_c}]"
                 )
-                last = "vout"
+                last = out_c
                 idx += 1
+            if filtro_barra_ov:
+                partes.append(f"[{last}]{filtro_barra_ov}[vout]")
+                last = "vout"
             fc = ";".join(partes)
             return cmd + [
                 "-filter_complex", fc,
@@ -1896,17 +1915,36 @@ def procesar_vod(entry: dict) -> list:
                     corte_final['gancho_overlay'] = sanitizar_texto_overlay(gancho_auto)
                 if cta_auto:
                     corte_final['cta_overlay'] = sanitizar_texto_overlay(cta_auto)
+                _dur_clip_loop = max(0.0, float(corte_final.get('fin', 0.0)) - float(corte_final.get('inicio', 0.0)))
+                _cta_para_video = corte_final.get('cta_overlay')
+                if _cta_para_video and 0.0 < _dur_clip_loop < 14.0:
+                    print(f"🔁 Clip corto ({_dur_clip_loop:.1f}s < 14s): omitiendo CTA para mantener loop limpio.")
+                    _cta_para_video = None
+                _est_ov_chk = render_graficos.obtener_estilo_texto_activo(cfg_ov)
+                _tiene_efecto_ret = bool(_est_ov_chk.get('barra_progreso')) or bool(_est_ov_chk.get('micro_zoom_auto'))
+                _mom_clave_rel = None
+                try:
+                    _moms = corte_final.get('momentos_rel') or []
+                    if isinstance(_moms, list) and _moms:
+                        _m0 = _moms[0]
+                        _mom_clave_rel = float(_m0.get('t') if isinstance(_m0, dict) else _m0)
+                except Exception:
+                    _mom_clave_rel = None
                 if (
                     output_path.exists()
                     and output_path.stat().st_size > 1024
-                    and (bool(cfg_ov.get('quemar_gancho_video', True)) or bool(cfg_ov.get('quemar_cta_cierre', True)))
-                    and (corte_final.get('gancho_overlay') or corte_final.get('cta_overlay'))
+                    and (
+                        ((bool(cfg_ov.get('quemar_gancho_video', True)) or bool(cfg_ov.get('quemar_cta_cierre', True)))
+                         and (corte_final.get('gancho_overlay') or _cta_para_video))
+                        or _tiene_efecto_ret
+                    )
                 ):
                     inyectar_overlays_clip(
                         output_path,
                         gancho_texto=corte_final.get('gancho_overlay'),
-                        cta_texto=corte_final.get('cta_overlay'),
+                        cta_texto=_cta_para_video,
                         config=cfg_ov,
+                        momento_clave_s=_mom_clave_rel,
                     )
             except Exception as e_ov:
                 print(f"⚠️ Aviso aplicando overlay PNG en '{titulo_clip}': {e_ov}")

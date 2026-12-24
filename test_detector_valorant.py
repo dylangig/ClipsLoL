@@ -133,3 +133,40 @@ def test_burbujas_subtitulo_no_se_solapan_en_ffmpeg(tmp_path: Path, monkeypatch)
     # La primera burbuja debe haberse recortado a 2.2 - 0.04 = 2.160s
     assert "between(t,0.000,2.160)" in filtro
     assert "between(t,2.200,4.000)" in filtro
+
+
+def test_iconos_agentes_valorant_y_entidad_por_perfil(tmp_path: Path):
+    import subtitulos_ass
+
+    assert subtitulos_ass._normalizar_clave_agente_valorant("KAY/O") == "kayo"
+    assert "jett" in subtitulos_ass._AGENTES_VALORANT_UUID_FALLBACK
+
+    # Caché local sin descarga de red
+    val_png = tmp_path / "val_jett.png"
+    val_png.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+    lol_png = tmp_path / "Sylas.png"
+    lol_png.write_bytes(b"\x89PNG\r\n\x1a\nfake")
+
+    assert subtitulos_ass.obtener_icono_entidad_png("Jett", perfil_juego="valorant", cache_dir=tmp_path, permitir_descarga=False) == val_png
+    assert subtitulos_ass.obtener_icono_entidad_png("Sylas", perfil_juego="lol", cache_dir=tmp_path, permitir_descarga=False) == lol_png
+    assert subtitulos_ass.obtener_icono_entidad_png("Jett", perfil_juego="generico", cache_dir=tmp_path, permitir_descarga=False) is None
+
+
+def test_presets_valorant_killfeed_y_puro():
+    presets = render_graficos.DEFAULT_LAYOUT_PRESETS
+    assert "Valorant (Killfeed + Cámara)" in presets
+    assert "Valorant (Solo Killfeed + Gameplay)" in presets
+    assert "Valorant Puro (Solo Gameplay)" in presets
+    p_kf = presets["Valorant (Killfeed + Cámara)"]
+    assert p_kf["mostrar_kda"] is True
+    assert p_kf["kda"]["x"] == 1460
+    assert p_kf["kda"]["w"] == 440
+
+
+def test_filtro_anti_cliches_en_ganchos():
+    import titulos_ia
+
+    assert titulos_ia.validar_texto_overlay("Mira esta jugada en Valorant!", comparar_fallback=False, historial=[]) is False
+    assert titulos_ia.validar_texto_overlay("Ronda épica en site C!", comparar_fallback=False, historial=[]) is False
+    assert titulos_ia.validar_texto_overlay("¿Cómo entra ese one tap en Haven?", comparar_fallback=False, historial=[]) is True
+

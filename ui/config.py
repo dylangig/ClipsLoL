@@ -290,6 +290,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 "ancho": _int_or(kda_w.value, 372), "alto": _int_or(kda_h.value, 22),
                 "width": _int_or(kda_w.value, 372), "height": _int_or(kda_h.value, 22),
             }
+            config["estilo_texto"] = _estilo_texto_actual()
             if not isinstance(config.get("layout_presets"), dict):
                 config["layout_presets"] = presets_cfg
             try:
@@ -855,12 +856,21 @@ def construir_vista_config(ctx: dict) -> dict:
         value=str(config.get("nombre_watermark", "") or ""),
         width=220,
     )
+    import render_graficos as _rg_wm_init
+    watermark_estilo = ft.Dropdown(
+        label="Estilo del logo / marca",
+        width=260,
+        height=40,
+        options=[ft.DropdownOption(k, lbl) for k, lbl in _rg_wm_init.listar_estilos_watermark()],
+        value=_rg_wm_init.obtener_estilo_watermark_activo(config),
+    )
 
     def _watermark_to_config():
         try:
             config["mostrar_watermark"] = bool(watermark_switch.value)
             config["plataforma_watermark"] = str(watermark_platform.value or "Twitch")
             config["nombre_watermark"] = str(watermark_name.value or "")
+            config["estilo_watermark"] = str(watermark_estilo.value or "original")
         except Exception:
             pass
 
@@ -869,14 +879,22 @@ def construir_vista_config(ctx: dict) -> dict:
             val_p = getattr(e, "data", None) or getattr(watermark_platform, "value", None)
             if val_p:
                 watermark_platform.value = str(val_p)
+        if e is not None and getattr(e, "control", None) is watermark_estilo:
+            val_e = getattr(e, "data", None) or getattr(watermark_estilo, "value", None)
+            if val_e:
+                watermark_estilo.value = str(val_e)
         _watermark_to_config()
         _actualizar_preview_encuadre()
+        try:
+            _actualizar_preview_estilo_texto()
+        except Exception:
+            pass
         try:
             marcar_cambios_sin_guardar()
         except Exception:
             pass
 
-    for _c in (watermark_switch, watermark_platform, watermark_name):
+    for _c in (watermark_switch, watermark_platform, watermark_name, watermark_estilo):
         try:
             _c.on_change = _on_watermark_change
         except Exception:
@@ -1454,7 +1472,7 @@ def construir_vista_config(ctx: dict) -> dict:
         subtitulo("Preset de pantalla, toggles de cámara/KDA y coordenadas editables."),
         preset_dropdown,
         ft.Row([cam_switch, kda_switch, watermark_switch], spacing=16),
-        ft.Row([watermark_platform, watermark_name], spacing=12),
+        ft.Row([watermark_platform, watermark_name, watermark_estilo], spacing=12, wrap=True),
         ft.Row(
             [
                 ft.Column(
@@ -2010,10 +2028,199 @@ def construir_vista_config(ctx: dict) -> dict:
         lbl_whisper_estado,
     )
 
+    # ---------------------------------------------------------- Estilo de textos (Ganchos, CTA y Subtítulos)
+    import render_graficos as _rg_cfg
+    _est_txt_ini = _rg_cfg.obtener_estilo_texto_activo(config)
+    seleccionar_archivo_nativo_windows = ctx.get("seleccionar_archivo_nativo_windows")
+
+    dd_fuente_texto = ft.Dropdown(
+        label="Fuente de ganchos y subtítulos",
+        value=_est_txt_ini["fuente"],
+        options=[ft.dropdown.Option(k, lbl) for k, lbl in _rg_cfg.listar_fuentes_texto()],
+        width=270,
+        dense=True,
+    )
+    txt_fuente_custom = ft.TextField(
+        label="Ruta fuente personalizada (.ttf / .otf)",
+        value=_est_txt_ini["fuente_custom_path"],
+        hint_text="Elegí un archivo .ttf o .otf",
+        expand=True,
+        dense=True,
+        visible=(_est_txt_ini["fuente"] == "custom"),
+    )
+    dd_estilo_tarjeta = ft.Dropdown(
+        label="Estilo visual del texto",
+        value=_est_txt_ini["estilo_tarjeta"],
+        options=[ft.dropdown.Option(k, lbl) for k, lbl in _rg_cfg.listar_estilos_tarjeta()],
+        width=310,
+        dense=True,
+    )
+    dd_color_acento_texto = ft.Dropdown(
+        label="Color de acento / borde",
+        value=_est_txt_ini["color_acento"],
+        options=[ft.dropdown.Option(hx, f"{nom} ({hx})") for hx, nom in _rg_cfg.COLORES_ACENTO_TEXTO],
+        width=220,
+        dense=True,
+    )
+    dd_ritmo_subtitulos = ft.Dropdown(
+        label="Ritmo de subtítulos (todos los juegos)",
+        value=_est_txt_ini["ritmo_subtitulos"],
+        options=[
+            ft.dropdown.Option("normal", "Normal (4–6 palabras por golpe)"),
+            ft.dropdown.Option("rapido", "Rápido estilo Shooter (2–3 palabras)"),
+        ],
+        width=270,
+        dense=True,
+    )
+    sw_resaltar_kw = ft.Switch(
+        label="Resaltar palabras clave",
+        value=bool(_est_txt_ini["resaltar_keywords"]),
+        active_color=GOLD,
+    )
+    sw_barra_progreso = ft.Switch(
+        label="Barra de progreso (0%→100%)",
+        value=bool(_est_txt_ini["barra_progreso"]),
+        active_color=GOLD,
+    )
+    sw_micro_zoom_auto = ft.Switch(
+        label="Micro-zoom 1.15x en momento clave",
+        value=bool(_est_txt_ini["micro_zoom_auto"]),
+        active_color=GOLD,
+    )
+    lbl_escala_texto = ft.Text(f"Tamaño del texto: {int(round(_est_txt_ini['escala'] * 100))}%", size=12, color=TEXT)
+    slider_escala_texto = ft.Slider(
+        min=0.70,
+        max=1.40,
+        divisions=14,
+        value=float(_est_txt_ini["escala"]),
+        width=240,
+    )
+    img_preview_estilo_texto = ft.Image(
+        src="",
+        width=480,
+        height=284,
+        fit=ft.BoxFit.CONTAIN,
+        border_radius=10,
+    )
+
+    def _estilo_texto_actual() -> dict[str, Any]:
+        return _rg_cfg.normalizar_estilo_texto({
+            "fuente": dd_fuente_texto.value,
+            "fuente_custom_path": txt_fuente_custom.value,
+            "escala": slider_escala_texto.value,
+            "estilo_tarjeta": dd_estilo_tarjeta.value,
+            "color_acento": dd_color_acento_texto.value,
+            "ritmo_subtitulos": dd_ritmo_subtitulos.value,
+            "barra_progreso": bool(sw_barra_progreso.value),
+            "resaltar_keywords": bool(sw_resaltar_kw.value),
+            "micro_zoom_auto": bool(sw_micro_zoom_auto.value),
+        })
+
+    def _wm_preview_tuple() -> tuple[str, str, str] | None:
+        if not bool(watermark_switch.value):
+            return None
+        nom_w = str(watermark_name.value or "").strip() or "@TuCanal"
+        return (str(watermark_platform.value or "Twitch"), nom_w, str(watermark_estilo.value or "original"))
+
+    def _actualizar_preview_estilo_texto(_e=None) -> None:
+        est_now = _estilo_texto_actual()
+        es_custom = est_now["fuente"] == "custom"
+        txt_fuente_custom.visible = es_custom
+        btn_elegir_fuente_custom.visible = es_custom
+        lbl_escala_texto.value = f"Tamaño del texto: {int(round(est_now['escala'] * 100))}%"
+        try:
+            b64_txt = _rg_cfg.generar_preview_estilo_texto_base64(
+                est_now, watermark_preview=_wm_preview_tuple()
+            )
+            if b64_txt:
+                img_preview_estilo_texto.src = f"data:image/png;base64,{b64_txt}"
+        except Exception:
+            pass
+        try:
+            unsaved_indicator.visible = True
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _elegir_fuente_custom_click(_e=None) -> None:
+        if not callable(seleccionar_archivo_nativo_windows):
+            mostrar_toast("Pegá la ruta del archivo .ttf o .otf en el campo.", tipo="info", page=page)
+            return
+        try:
+            ruta_f = seleccionar_archivo_nativo_windows(
+                filtro="Fuentes (*.ttf;*.otf;*.ttc)|*.ttf;*.otf;*.ttc|Todos (*.*)|*.*"
+            )
+        except Exception:
+            ruta_f = None
+        if ruta_f:
+            txt_fuente_custom.value = str(ruta_f)
+            dd_fuente_texto.value = "custom"
+            _actualizar_preview_estilo_texto()
+
+    btn_elegir_fuente_custom = boton(
+        "Cargar .ttf/.otf",
+        icono=ft.Icons.UPLOAD_FILE,
+        on_click=_elegir_fuente_custom_click,
+    )
+    btn_elegir_fuente_custom.visible = (_est_txt_ini["fuente"] == "custom")
+
+    dd_fuente_texto.on_select = _actualizar_preview_estilo_texto
+    dd_estilo_tarjeta.on_select = _actualizar_preview_estilo_texto
+    dd_color_acento_texto.on_select = _actualizar_preview_estilo_texto
+    dd_ritmo_subtitulos.on_select = _actualizar_preview_estilo_texto
+    sw_resaltar_kw.on_change = _actualizar_preview_estilo_texto
+    sw_barra_progreso.on_change = _actualizar_preview_estilo_texto
+    sw_micro_zoom_auto.on_change = _actualizar_preview_estilo_texto
+    slider_escala_texto.on_change = _actualizar_preview_estilo_texto
+    txt_fuente_custom.on_change = _actualizar_preview_estilo_texto
+
+    try:
+        _b64_ini_txt = _rg_cfg.generar_preview_estilo_texto_base64(
+            _est_txt_ini, watermark_preview=_wm_preview_tuple()
+        )
+        if _b64_ini_txt:
+            img_preview_estilo_texto.src = f"data:image/png;base64,{_b64_ini_txt}"
+    except Exception:
+        pass
+
+    tarjeta_estilo_texto = tarjeta(
+        titulo_seccion("Estilo de textos, fuentes y subtítulos", ft.Icons.FONT_DOWNLOAD),
+        subtitulo("Personalizá fuentes (también se usa en miniaturas de Videos Largos), estilos sin fondo, ritmo de subtítulos y extras de retención."),
+        ft.Row([dd_fuente_texto, dd_estilo_tarjeta], spacing=10, wrap=True),
+        ft.Row([txt_fuente_custom, btn_elegir_fuente_custom], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        ft.Row(
+            [
+                dd_color_acento_texto,
+                dd_ritmo_subtitulos,
+                ft.Column([lbl_escala_texto, slider_escala_texto], spacing=2, tight=True),
+            ],
+            spacing=14,
+            wrap=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        ft.Row(
+            [sw_resaltar_kw, sw_barra_progreso, sw_micro_zoom_auto],
+            spacing=16,
+            wrap=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+        ft.Container(
+            bgcolor="#0B111A",
+            border=ft.Border.all(1, BORDER),
+            border_radius=12,
+            padding=8,
+            alignment=ft.Alignment.CENTER,
+            content=img_preview_estilo_texto,
+        ),
+    )
+
     # Secciones de contenido
     sec_proveedores = ft.Column([tarjeta_proveedores], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
     sec_parametros = ft.Column([tarjeta_parametros], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
-    sec_encuadre = ft.Column([tarjeta_encuadre], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
+    sec_encuadre = ft.Column([tarjeta_encuadre, tarjeta_estilo_texto], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
     sec_avanzado = ft.Column([tarjeta_avanzado_general, tarjeta_whisper_modelo, tarjeta_respaldos, tarjeta_actualizaciones], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
 
     config_content = ft.Container(expand=True, content=sec_proveedores)

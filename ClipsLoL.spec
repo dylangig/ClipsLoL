@@ -31,6 +31,8 @@ a = Analysis(
         (str(Path(flet_video.__file__).resolve().parent), 'flet_video'),
         ('assets/logos', 'assets/logos'),
         ('assets/logos', 'fuente/assets/logos'),
+        ('assets/fonts', 'assets/fonts'),
+        ('assets/fonts', 'fuente/assets/fonts'),
     ] + fw_datas + tzdata_datas + flet_datas + flet_desktop_datas,
     hiddenimports=_COMMON_HIDDEN + [
         'ui', 'ui.tema', 'ui.procesar', 'ui.galeria', 'ui.publicador', 'ui.videos_largos', 'ui.biblioteca',
@@ -72,6 +74,8 @@ a_motor = Analysis(
     datas=playwright_datas + tzdata_datas + fw_datas + [
         ('assets/logos', 'assets/logos'),
         ('assets/logos', 'fuente/assets/logos'),
+        ('assets/fonts', 'assets/fonts'),
+        ('assets/fonts', 'fuente/assets/fonts'),
     ],
     hiddenimports=_COMMON_HIDDEN + playwright_hiddenimports,
     hookspath=[],

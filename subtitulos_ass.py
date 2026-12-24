@@ -300,6 +300,129 @@ def obtener_icono_campeon_png(
         return None
 
 
+_AGENTES_VALORANT_UUID_FALLBACK: dict[str, str] = {
+    "jett": "add6443a-41bd-e414-f6ad-e58d267f4e95",
+    "reyna": "a3bfb853-43b2-7238-a4f1-ad90e9e46bcc",
+    "omen": "8e253930-4c05-31dd-1b6c-968525494517",
+    "sova": "320b2a48-4d9b-a075-30f1-1f93a9b638fa",
+    "sage": "569fdd95-4d10-43ab-ca70-79becc718b46",
+    "raze": "f94c3b30-42be-e959-889c-5aa313dba261",
+    "clove": "1dbf2edd-4729-0984-3115-daa5eed44993",
+    "iso": "0e38b510-41a8-5780-5e8f-568b2a4f2d6c",
+    "cypher": "117ed9e3-49f3-6512-3ccf-0cada7e3823b",
+    "killjoy": "1e58de9c-4950-5125-93e9-a0aee9f98746",
+    "chamber": "22697a3d-45bf-8dd7-4fec-84a9e28c69d7",
+    "neon": "bb2a4828-46eb-8cd1-e765-15848195d751",
+    "viper": "707eab51-4836-f488-046a-cda6bf494859",
+    "phoenix": "eb93336a-449b-9c1b-0a54-a891f7921d69",
+    "brimstone": "9f0d8ba9-4140-b941-57d3-a7ad57c6b417",
+    "breach": "5f8d3a7f-467b-97f3-062c-13acf203c006",
+    "skye": "6f2a04ca-43e0-be17-7f36-b3908627744d",
+    "fade": "dade69b4-4f5a-8528-247b-219e5a1facd6",
+    "gekko": "e370fa57-4757-3604-3648-499e1f642d3f",
+    "deadlock": "cc8b64c8-4b25-4ff9-6e7f-37b4da43d235",
+    "vyse": "efba5359-4016-a1e5-7626-b1ae76895940",
+    "yoru": "7f94d92c-4234-0a36-9646-3a87eb8b5c89",
+    "astra": "41fb69c1-4189-7b37-f117-bcaf1e96f1bf",
+    "harbor": "95b78ed7-4637-86d9-7e41-71ba8c293152",
+    "kayo": "601dbbe7-43ce-be57-2a40-4abd24953621",
+}
+
+
+def _normalizar_clave_agente_valorant(agente: str) -> str:
+    return re.sub(r"[^a-z0-9]", "", str(agente or "").strip().lower())
+
+
+def _cargar_mapa_agentes_valorant(carpeta: Path, permitir_descarga: bool = True) -> dict[str, str]:
+    """Devuelve {clave_normalizada: url_icono_png} usando caché JSON + valorant-api.com + fallback."""
+    cache_json = carpeta / "_valorant_agents.json"
+    mapa: dict[str, str] = {}
+    if cache_json.is_file():
+        try:
+            data = json.loads(cache_json.read_text(encoding="utf-8"))
+            if isinstance(data, dict) and data:
+                mapa.update({str(k): str(v) for k, v in data.items() if v})
+        except Exception:
+            pass
+    if not mapa and permitir_descarga:
+        try:
+            req = urllib.request.Request(
+                "https://valorant-api.com/v1/agents?isPlayableCharacter=true",
+                headers={"User-Agent": "ClipsLoL/4.4"},
+            )
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+            for item in (payload.get("data") or []):
+                nom = _normalizar_clave_agente_valorant(item.get("displayName", ""))
+                ico = str(item.get("displayIcon") or "").strip()
+                if nom and ico:
+                    mapa[nom] = ico
+            if mapa:
+                try:
+                    cache_json.write_text(json.dumps(mapa, ensure_ascii=False, indent=2), encoding="utf-8")
+                except Exception:
+                    pass
+        except Exception:
+            pass
+    for k, uid in _AGENTES_VALORANT_UUID_FALLBACK.items():
+        mapa.setdefault(k, f"https://media.valorant-api.com/agents/{uid}/displayicon.png")
+    return mapa
+
+
+def obtener_icono_agente_valorant_png(
+    agente: str,
+    cache_dir: str | Path | None = None,
+    permitir_descarga: bool = True,
+) -> Path | None:
+    """Obtiene y cachea el icono cuadrado PNG de un agente de Valorant (valorant-api.com, sin API key)."""
+    clave = _normalizar_clave_agente_valorant(agente)
+    if not clave:
+        return None
+    carpeta = Path(cache_dir) if cache_dir else _cache_iconos_default()
+    carpeta.mkdir(parents=True, exist_ok=True)
+    local = carpeta / f"val_{clave}.png"
+    if local.is_file() and local.stat().st_size > 0:
+        return local
+    if not permitir_descarga:
+        return None
+    mapa = _cargar_mapa_agentes_valorant(carpeta, permitir_descarga=True)
+    url = mapa.get(clave)
+    if not url:
+        return None
+    try:
+        req = urllib.request.Request(url, headers={"User-Agent": "ClipsLoL/4.4"})
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            raw = resp.read()
+        if not raw or not raw.startswith(b"\x89PNG"):
+            return None
+        fd, tmp_name = tempfile.mkstemp(prefix=f"val_{clave}_", suffix=".tmp", dir=str(carpeta))
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+            os.replace(tmp_name, local)
+        except Exception:
+            Path(tmp_name).unlink(missing_ok=True)
+            raise
+        return local
+    except Exception:
+        return None
+
+
+def obtener_icono_entidad_png(
+    nombre: str,
+    perfil_juego: str = "lol",
+    cache_dir: str | Path | None = None,
+    permitir_descarga: bool = True,
+) -> Path | None:
+    """Resuelve el icono cuadrado PNG según el perfil activo (Campeón en LoL/TFT, Agente en Valorant)."""
+    pid = str(perfil_juego or "lol").strip().lower()
+    if pid in ("valorant", "val"):
+        return obtener_icono_agente_valorant_png(nombre, cache_dir=cache_dir, permitir_descarga=permitir_descarga)
+    if pid in ("lol", "tft"):
+        return obtener_icono_campeon_png(nombre, cache_dir=cache_dir, permitir_descarga=permitir_descarga)
+    return None
+
+
 def detectar_campeon_en_texto(texto: str, nombres_campeones: list[str] | None = None) -> str | None:
     """Detecta la primera mencion a un campeon en un bloque de subtitulo."""
     t = str(texto or "")
@@ -545,14 +668,22 @@ def generar_ass(
     return ruta
 
 
-def _cargar_fuente_burbuja(size: int):
+def _cargar_fuente_burbuja(size: int, estilo_texto: dict | None = None):
     from PIL import ImageFont
+
+    try:
+        import render_graficos as _rg
+        f_ov = _rg._cargar_fuente_overlay(int(size), estilo_texto=estilo_texto)
+        if f_ov is not None:
+            return f_ov
+    except Exception:
+        pass
 
     candidatos: list[str] = []
     try:
         from config_utils import BASE_DIR
         fonts_dir = Path(BASE_DIR) / "assets" / "fonts"
-        for nom in ("Montserrat-ExtraBold.ttf", "Poppins-Bold.ttf", "Anton-Regular.ttf"):
+        for nom in ("Montserrat-ExtraBold.ttf", "Poppins-ExtraBold.ttf", "Anton-Regular.ttf"):
             fp = fonts_dir / nom
             if fp.is_file():
                 candidatos.append(str(fp))
@@ -561,7 +692,7 @@ def _cargar_fuente_burbuja(size: int):
 
     candidatos.extend([
         "Montserrat-ExtraBold.ttf",
-        "Poppins-Bold.ttf",
+        "Poppins-ExtraBold.ttf",
         "C:/Windows/Fonts/segoeuib.ttf",
         "C:/Windows/Fonts/arialbd.ttf",
         "arialbd.ttf",
@@ -1053,6 +1184,21 @@ def _partir_dos_lineas_sintagma(palabras: list[str], dummy, font, max_ancho: int
     return mejor_par if mejor_par is not None else [" ".join(palabras)]
 
 
+KEYWORDS_HYPE_SUBTITULOS: set[str] = {
+    "ace", "clutch", "1v2", "1v3", "1v4", "1v5", "2v1", "3v1", "2k", "3k", "4k", "5k",
+    "one", "tap", "onetap", "headshot", "flick", "vandal", "operator", "spike", "defuse",
+    "solokill", "pentakill", "penta", "quadra", "cuadra", "triple", "double", "doble",
+    "baron", "nashor", "dragon", "dragón", "ulti", "flash", "outplay", "dive", "gank",
+    "rolldown", "estrellas", "top1", "top", "emblema", "augment", "espatula", "espátula",
+    "vamos", "nooo", "imposible", "locura", "increible", "increíble", "insano", "god", "diff", "gap", "gg",
+}
+
+
+def _es_keyword_hype(palabra: str) -> bool:
+    limpia = re.sub(r"[^a-zA-Z0-9áéíóúñÁÉÍÓÚÑ]", "", str(palabra or "")).lower()
+    return limpia in KEYWORDS_HYPE_SUBTITULOS
+
+
 def renderizar_burbuja_subtitulo_png(
     texto: str,
     ruta_png: str | Path,
@@ -1063,15 +1209,33 @@ def renderizar_burbuja_subtitulo_png(
     max_ancho_texto: int = 740,
     color_texto: str = "#FFFFFF",
     color_acento: str = COLOR_DORADO_MARCA,
+    estilo_texto: dict | None = None,
 ) -> Path:
-    """Genera un PNG RGBA estilo burbuja moderna con avatar circular de campeon y texto nitido."""
+    """Genera un PNG RGBA de subtítulo (burbuja o sin fondo transparente) con avatar circular opcional."""
     from PIL import Image, ImageDraw, ImageFilter
+
+    est_txt = None
+    try:
+        import render_graficos as _rg
+        est_txt = _rg.normalizar_estilo_texto(estilo_texto) if isinstance(estilo_texto, dict) else _rg.obtener_estilo_texto_activo()
+    except Exception:
+        est_txt = {"fuente": "sistema", "escala": 1.0, "estilo_tarjeta": "clasico", "color_acento": color_acento}
+
+    modo_tarjeta = str(est_txt.get("estilo_tarjeta") or "clasico")
+    escala = float(est_txt.get("escala", 1.0))
+    if estilo_texto is not None and est_txt.get("color_acento"):
+        color_acento = str(est_txt["color_acento"])
+    elif color_acento == COLOR_DORADO_MARCA and est_txt.get("color_acento"):
+        color_acento = str(est_txt["color_acento"])
 
     limpio = normalizar_texto_burbuja(texto)
     if not limpio:
         limpio = "..."
+    if modo_tarjeta == "shooter_impacto":
+        limpio = limpio.upper()
 
-    font = _cargar_fuente_burbuja(font_size)
+    font_size_eff = max(24, min(78, int(round(font_size * escala))))
+    font = _cargar_fuente_burbuja(font_size_eff, estilo_texto=est_txt)
     dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
 
     palabras = limpio.split()
@@ -1098,14 +1262,14 @@ def renderizar_burbuja_subtitulo_png(
                 lineas = lineas[:3]
 
     bboxes = [dummy.textbbox((0, 0), ln, font=font) for ln in lineas]
-    line_hs = [max(font_size, bb[3] - bb[1]) for bb in bboxes]
+    line_hs = [max(font_size_eff, bb[3] - bb[1]) for bb in bboxes]
     line_ws = [bb[2] - bb[0] for bb in bboxes]
     txt_w = max(line_ws, default=80)
-    line_gap = 6
+    line_gap = max(6, int(round(6 * escala)))
     txt_h = sum(line_hs) + line_gap * max(0, len(lineas) - 1)
 
     tiene_icono = bool(icono_path and Path(icono_path).is_file())
-    ic_sz = int(tamano_icono) if tiene_icono else 0
+    ic_sz = int(round(tamano_icono * min(1.2, max(0.85, escala)))) if tiene_icono else 0
     gap_ic = 20 if tiene_icono else 0
     pad_x = 24 if not tiene_icono else 18
     pad_y = 14
@@ -1127,47 +1291,114 @@ def renderizar_burbuja_subtitulo_png(
 
     ac_rgb = _hex_rgb(color_acento, (200, 170, 110))
     tx_rgb = _hex_rgb(color_texto, (255, 255, 255))
+    sin_caja = modo_tarjeta in ("sin_fondo", "shooter_impacto")
 
-    # Sombra suave
     sombra = Image.new("RGBA", (lienzo_w, lienzo_h), (0, 0, 0, 0))
-    sd = ImageDraw.Draw(sombra, "RGBA")
-    sd.rounded_rectangle(
-        (margen_sombra, margen_sombra + 5, margen_sombra + pill_w, margen_sombra + pill_h + 5),
-        radius=pill_h // 2 if len(lineas) == 1 else 30,
-        fill=(0, 0, 0, 155),
-    )
-    sombra = sombra.filter(ImageFilter.GaussianBlur(radius=7))
-
-    # Burbuja principal oscura translucida (~85% opacidad para tapar menos la pelea)
     pill = Image.new("RGBA", (lienzo_w, lienzo_h), (0, 0, 0, 0))
     pd = ImageDraw.Draw(pill, "RGBA")
-    rad = min(pill_h // 2, 32) if len(lineas) > 1 else pill_h // 2
-    pd.rounded_rectangle(
-        (margen_sombra, margen_sombra, margen_sombra + pill_w, margen_sombra + pill_h),
-        radius=rad,
-        fill=(12, 14, 22, 218),
-        outline=ac_rgb + (215,),
-        width=3,
-    )
+
+    if not sin_caja:
+        sd = ImageDraw.Draw(sombra, "RGBA")
+        sd.rounded_rectangle(
+            (margen_sombra, margen_sombra + 5, margen_sombra + pill_w, margen_sombra + pill_h + 5),
+            radius=pill_h // 2 if len(lineas) == 1 else 30,
+            fill=(0, 0, 0, 155),
+        )
+        sombra = sombra.filter(ImageFilter.GaussianBlur(radius=7))
+        rad = min(pill_h // 2, 32) if len(lineas) > 1 else pill_h // 2
+        if modo_tarjeta == "blanco_clean":
+            bg_fill = (255, 255, 255, 242)
+            out_col = ac_rgb + (235,)
+            out_w = 3
+        elif modo_tarjeta == "oscuro_neon":
+            bg_fill = (10, 14, 24, 232)
+            out_col = ac_rgb + (245,)
+            out_w = 4
+        else:
+            bg_fill = (12, 14, 22, 218)
+            out_col = ac_rgb + (215,)
+            out_w = 3
+        pd.rounded_rectangle(
+            (margen_sombra, margen_sombra, margen_sombra + pill_w, margen_sombra + pill_h),
+            radius=rad,
+            fill=bg_fill,
+            outline=out_col,
+            width=out_w,
+        )
 
     cx = margen_sombra + pad_x
     if tiene_icono:
         with Image.open(Path(icono_path)) as im_raw:
             av = im_raw.convert("RGBA").resize((ic_sz, ic_sz), Image.Resampling.LANCZOS)
-        # Recorte circular con aro dorado
+        # Recorte circular con aro de color acento (y sombra suave si va sin caja)
         mask_c = Image.new("L", (ic_sz, ic_sz), 0)
         ImageDraw.Draw(mask_c).ellipse((0, 0, ic_sz - 1, ic_sz - 1), fill=255)
         iy = margen_sombra + (pill_h - ic_sz) // 2
+        if sin_caja:
+            sd_av = ImageDraw.Draw(sombra, "RGBA")
+            sd_av.ellipse((cx - 4, iy - 1, cx + ic_sz + 4, iy + ic_sz + 7), fill=(0, 0, 0, 180))
+            sombra = sombra.filter(ImageFilter.GaussianBlur(radius=5))
         pd.ellipse((cx - 3, iy - 3, cx + ic_sz + 3, iy + ic_sz + 3), fill=ac_rgb + (255,))
         pill.paste(av, (cx, iy), mask_c)
         cx += ic_sz + gap_ic
 
     # Texto nitido centrado verticalmente
     cy = margen_sombra + (pill_h - txt_h) // 2
+    if modo_tarjeta == "blanco_clean":
+        fill_txt = (16, 18, 26, 255)
+        stroke_w = 0
+        stroke_col = (0, 0, 0, 0)
+    elif modo_tarjeta == "shooter_impacto":
+        fill_txt = ac_rgb + (255,)
+        stroke_w = max(4, font_size_eff // 9)
+        stroke_col = (0, 0, 0, 245)
+    elif modo_tarjeta == "sin_fondo":
+        fill_txt = tx_rgb + (255,)
+        stroke_w = max(4, font_size_eff // 10)
+        stroke_col = (0, 0, 0, 240)
+    else:
+        fill_txt = tx_rgb + (255,)
+        stroke_w = 0
+        stroke_col = (0, 0, 0, 0)
+
+    resaltar_kw = bool(est_txt.get("resaltar_keywords", True))
+    if modo_tarjeta == "blanco_clean":
+        fill_kw = (210, 45, 55, 255) if sum(ac_rgb) > 650 else (ac_rgb + (255,))
+    elif modo_tarjeta == "shooter_impacto":
+        fill_kw = (255, 255, 255, 255)
+    else:
+        fill_kw = ac_rgb + (255,)
+
+    def _dibujar_linea_palabras(x_ini: int, y_pos: int, linea_txt: str) -> None:
+        if not resaltar_kw:
+            if sin_caja:
+                pd.text((x_ini + 3, y_pos + 4), linea_txt, font=font, fill=(0, 0, 0, 200), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 200))
+                pd.text((x_ini, y_pos), linea_txt, font=font, fill=fill_txt, stroke_width=stroke_w, stroke_fill=stroke_col)
+            elif modo_tarjeta == "blanco_clean":
+                pd.text((x_ini, y_pos), linea_txt, font=font, fill=fill_txt)
+            else:
+                pd.text((x_ini + 2, y_pos + 3), linea_txt, font=font, fill=(0, 0, 0, 210))
+                pd.text((x_ini, y_pos), linea_txt, font=font, fill=fill_txt)
+            return
+
+        tokens = linea_txt.split(" ")
+        sp_w = max(4, int(dummy.textlength(" ", font=font)))
+        cur_x = float(x_ini)
+        for t_i, tok in enumerate(tokens):
+            col_tok = fill_kw if _es_keyword_hype(tok) else fill_txt
+            if sin_caja:
+                pd.text((cur_x + 3, y_pos + 4), tok, font=font, fill=(0, 0, 0, 200), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 200))
+                pd.text((cur_x, y_pos), tok, font=font, fill=col_tok, stroke_width=stroke_w, stroke_fill=stroke_col)
+            elif modo_tarjeta == "blanco_clean":
+                pd.text((cur_x, y_pos), tok, font=font, fill=col_tok)
+            else:
+                pd.text((cur_x + 2, y_pos + 3), tok, font=font, fill=(0, 0, 0, 210))
+                pd.text((cur_x, y_pos), tok, font=font, fill=col_tok)
+            cur_x += float(dummy.textlength(tok, font=font)) + (sp_w if t_i < len(tokens) - 1 else 0)
+
     for ln, bb, lh in zip(lineas, bboxes, line_hs):
         ty = cy - bb[1]
-        pd.text((cx + 2, ty + 3), ln, font=font, fill=(0, 0, 0, 210))
-        pd.text((cx, ty), ln, font=font, fill=tx_rgb + (255,))
+        _dibujar_linea_palabras(cx, ty, ln)
         cy += lh + line_gap
 
     out = Image.alpha_composite(sombra, pill)

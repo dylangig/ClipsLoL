@@ -355,6 +355,21 @@ DEFAULT_LAYOUT_PRESETS = {
     "Full Gameplay Vertical (Limpio)": _preset_base(
         False, False, (CAM_X, CAM_Y, CAM_W, CAM_H), (KDA_X, KDA_Y, KDA_W, KDA_H)
     ),
+    "Valorant (Killfeed + Cámara)": _preset_base(
+        True, True, (CAM_X, CAM_Y, CAM_W, CAM_H), (1460, 55, 440, 175)
+    ),
+    "Valorant (Solo Killfeed + Gameplay)": _preset_base(
+        False, True, (CAM_X, CAM_Y, CAM_W, CAM_H), (1460, 55, 440, 175)
+    ),
+    "Valorant Puro (Solo Gameplay)": _preset_base(
+        False, False, (CAM_X, CAM_Y, CAM_W, CAM_H), (1460, 55, 440, 175)
+    ),
+    "TFT (Tablero + Cámara)": _preset_base(
+        True, False, (CAM_X, CAM_Y, CAM_W, CAM_H), (KDA_X, KDA_Y, KDA_W, KDA_H)
+    ),
+    "TFT Puro (Solo Tablero)": _preset_base(
+        False, False, (CAM_X, CAM_Y, CAM_W, CAM_H), (KDA_X, KDA_Y, KDA_W, KDA_H)
+    ),
 }
 
 
@@ -878,6 +893,8 @@ def aplicar_burbujas_subtitulo_clip(
     fade_in_s: float = 0.09,
     fade_out_s: float = 0.12,
     ffmpeg_bin: str = "ffmpeg",
+    barra_progreso: bool | None = None,
+    color_barra: str | None = None,
 ) -> Path:
     """Superpone burbujas PNG (texto + avatar circular) con fade sutil de entrada/salida."""
     vin = Path(video_entrada)
@@ -901,6 +918,10 @@ def aplicar_burbujas_subtitulo_clip(
         if items_norm[i]["fin"] > fin_clamp:
             items_norm[i]["fin"] = max(items_norm[i]["inicio"] + 0.20, fin_clamp)
 
+    est_activo_b = obtener_estilo_texto_activo()
+    usar_barra = bool(est_activo_b.get("barra_progreso", False)) if barra_progreso is None else bool(barra_progreso)
+    col_barra = str(color_barra or est_activo_b.get("color_acento") or "#C8AA6E")
+
     inputs_args: list[str] = []
     partes: list[str] = []
     actual = "[0:v]"
@@ -913,7 +934,8 @@ def aplicar_burbujas_subtitulo_clip(
         st_out = max(ini, fin - dur_out)
         inputs_args.extend(["-itsoffset", f"{ini:.3f}", "-loop", "1", "-t", f"{dur_b + 0.15:.3f}", "-i", str(b["png_path"])])
         bf_lbl = f"[bf_{idx}]"
-        out_lbl = "[vout]" if idx == len(items_norm) else f"[bv_{idx}]"
+        es_ultimo = (idx == len(items_norm))
+        out_lbl = ("[vb_pre]" if usar_barra else "[vout]") if es_ultimo else f"[bv_{idx}]"
         partes.append(
             f"[{idx}:v]format=rgba,"
             f"fade=t=in:st={ini:.3f}:d={dur_in:.3f}:alpha=1,"
@@ -924,6 +946,16 @@ def aplicar_burbujas_subtitulo_clip(
             f"eof_action=pass:enable='between(t,{ini:.3f},{fin:.3f})':format=auto{out_lbl}"
         )
         actual = out_lbl
+
+    if usar_barra:
+        dur_v_b = 0.0
+        try:
+            dur_v_b = float(obtener_duracion_video(vin) or 0.0)
+        except Exception:
+            dur_v_b = 0.0
+        if dur_v_b <= 0.5:
+            dur_v_b = max((float(x["fin"]) for x in items_norm), default=15.0)
+        partes.append(f"{actual}{construir_filtro_barra_progreso(dur_v_b, col_barra)}[vout]")
 
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
     r = _ejecutar_ffmpeg_encode_auto(
@@ -1239,8 +1271,175 @@ def sanitizar_texto_overlay(texto):
     return s
 
 
-def _cargar_fuente_overlay(size):
-    candidatos = [
+FUENTES_TEXTO_CATALOGO: dict[str, tuple[str, str | None]] = {
+    "sistema": ("Sistema (Segoe UI Bold)", None),
+    "montserrat": ("Montserrat ExtraBold (Moderna)", "Montserrat-ExtraBold.ttf"),
+    "poppins": ("Poppins ExtraBold (Redondeada)", "Poppins-ExtraBold.ttf"),
+    "anton": ("Anton (Impacto Shooter)", "Anton-Regular.ttf"),
+    "bebas": ("Bebas Neue (Condensada Pro)", "BebasNeue-Regular.ttf"),
+    "bangers": ("Bangers (Cómic / Reacción)", "Bangers-Regular.ttf"),
+    "custom": ("Personalizada (.ttf / .otf)", None),
+}
+
+ESTILOS_TARJETA_CATALOGO: dict[str, str] = {
+    "clasico": "Clásico oscuro (tarjeta redondeada)",
+    "blanco_clean": "Blanco limpio (estilo TikTok)",
+    "oscuro_neon": "Oscuro Neón (borde color acento)",
+    "sin_fondo": "Sin fondo — Contorno Pro (PNG sobre el mapa)",
+    "shooter_impacto": "Shooter Impacto (mayúsculas + acento sin caja)",
+}
+
+COLORES_ACENTO_TEXTO: list[tuple[str, str]] = [
+    ("#C8AA6E", "Dorado LoL"),
+    ("#FACC15", "Amarillo Viral"),
+    ("#FF4655", "Rojo Valorant"),
+    ("#22D3EE", "Cian Neón"),
+    ("#4ADE80", "Verde Neón"),
+    ("#FFFFFF", "Blanco Puro"),
+]
+
+
+def listar_fuentes_texto() -> list[tuple[str, str]]:
+    """Devuelve [(id, etiqueta), ...] de fuentes disponibles para ganchos/CTA/subtítulos."""
+    return [(k, v[0]) for k, v in FUENTES_TEXTO_CATALOGO.items()]
+
+
+def listar_estilos_tarjeta() -> list[tuple[str, str]]:
+    """Devuelve [(id, etiqueta), ...] de estilos visuales para textos."""
+    return list(ESTILOS_TARJETA_CATALOGO.items())
+
+
+def normalizar_estilo_texto(raw: Any = None) -> dict[str, Any]:
+    """Normaliza la configuración de estilo de texto a valores seguros."""
+    d = raw if isinstance(raw, dict) else {}
+    fuente = str(d.get("fuente") or "sistema").strip().lower()
+    if fuente not in FUENTES_TEXTO_CATALOGO:
+        fuente = "sistema"
+    custom_path = str(d.get("fuente_custom_path") or "").strip()
+    try:
+        escala = float(d.get("escala", 1.0))
+    except (TypeError, ValueError):
+        escala = 1.0
+    escala = round(max(0.70, min(1.40, escala)), 2)
+    estilo_tarjeta = str(d.get("estilo_tarjeta") or "clasico").strip().lower()
+    if estilo_tarjeta not in ESTILOS_TARJETA_CATALOGO:
+        estilo_tarjeta = "clasico"
+    color_acento = str(d.get("color_acento") or "#C8AA6E").strip()
+    if not re.match(r"^#[0-9A-Fa-f]{6}$", color_acento):
+        color_acento = "#C8AA6E"
+    ritmo_sub = str(d.get("ritmo_subtitulos") or "normal").strip().lower()
+    if ritmo_sub not in ("normal", "rapido"):
+        ritmo_sub = "normal"
+    return {
+        "fuente": fuente,
+        "fuente_custom_path": custom_path,
+        "escala": escala,
+        "estilo_tarjeta": estilo_tarjeta,
+        "color_acento": color_acento.upper(),
+        "ritmo_subtitulos": ritmo_sub,
+        "barra_progreso": bool(d.get("barra_progreso", False)),
+        "resaltar_keywords": bool(d.get("resaltar_keywords", True)),
+        "micro_zoom_auto": bool(d.get("micro_zoom_auto", False)),
+    }
+
+
+def construir_filtro_barra_progreso(duracion_s: float, color_hex: str = "#C8AA6E") -> str:
+    """Devuelve filtro FFmpeg liviano de barra de progreso 0%->100% en el borde inferior."""
+    dur = max(1.0, float(duracion_s or 10.0))
+    hx = str(color_hex or "#C8AA6E").strip().lstrip("#")
+    if not re.match(r"^[0-9A-Fa-f]{6}$", hx):
+        hx = "C8AA6E"
+    return (
+        f"drawbox=x=0:y=ih-12:w=iw:h=8:color=black@0.45:t=fill,"
+        f"drawbox=x=0:y=ih-12:w='iw*min(1,t/{dur:.3f})':h=8:color=0x{hx}@0.95:t=fill"
+    )
+
+
+def construir_filtro_micro_zoom(
+    momento_s: float,
+    duracion_s: float,
+    *,
+    factor: float = 1.15,
+    antes_s: float = 0.35,
+    despues_s: float = 0.85,
+) -> str | None:
+    """Devuelve filtro FFmpeg de punch-in (micro-zoom 1.15x) sobre el momento clave del clip."""
+    dur = float(duracion_s or 0.0)
+    if dur < 3.0 or factor <= 1.02:
+        return None
+    t0 = max(0.3, float(momento_s) - float(antes_s))
+    t1 = min(dur - 0.2, float(momento_s) + float(despues_s))
+    if t1 - t0 < 0.4:
+        return None
+    f_val = max(1.05, min(1.35, float(factor)))
+    return (
+        f"crop=w='if(between(t,{t0:.2f},{t1:.2f}),iw/{f_val:.2f},iw)':"
+        f"h='if(between(t,{t0:.2f},{t1:.2f}),ih/{f_val:.2f},ih)':"
+        f"x='(iw-ow)/2':y='(ih-oh)/2',scale={int(globals().get('WIDTH_V', 1080))}:{int(globals().get('HEIGHT_V', 1920))}:flags=bilinear"
+    )
+
+
+def obtener_estilo_texto_activo(config: dict | None = None) -> dict[str, Any]:
+    """Lee y normaliza `config['estilo_texto']` (con fallback a config.json si `config` es None)."""
+    raw = None
+    if isinstance(config, dict):
+        raw = config.get("estilo_texto")
+    if raw is None:
+        try:
+            cfg = _cargar_config_seguro()
+            if isinstance(cfg, dict):
+                raw = cfg.get("estilo_texto")
+        except Exception:
+            raw = None
+    return normalizar_estilo_texto(raw)
+
+
+def _hex_a_rgb_texto(hx: str, fallback: tuple[int, int, int] = (200, 170, 110)) -> tuple[int, int, int]:
+    c = str(hx or "").strip().lstrip("#")
+    if len(c) == 6:
+        try:
+            return (int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16))
+        except ValueError:
+            pass
+    return fallback
+
+
+def _resolver_ruta_fuente_texto(fuente_id: str, custom_path: str = "") -> str | None:
+    """Resuelve la ruta real al archivo .ttf/.otf según el ID del catálogo o ruta personalizada."""
+    fid = str(fuente_id or "sistema").strip().lower()
+    if fid == "custom":
+        cp = Path(str(custom_path or "").strip())
+        if cp.is_file() and cp.suffix.lower() in (".ttf", ".otf", ".ttc"):
+            return str(cp)
+        return None
+    meta = FUENTES_TEXTO_CATALOGO.get(fid)
+    archivo = meta[1] if meta else None
+    if not archivo:
+        return None
+    raices: list[Path] = [Path(__file__).resolve().parent / "assets" / "fonts"]
+    try:
+        raices.append(Path(BASE_DIR) / "assets" / "fonts")
+        raices.append(Path(BASE_DIR) / "fuente" / "assets" / "fonts")
+    except Exception:
+        pass
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        raices.append(Path(meipass) / "assets" / "fonts")
+        raices.append(Path(meipass) / "fuente" / "assets" / "fonts")
+    for raiz in raices:
+        cand = raiz / archivo
+        if cand.is_file():
+            return str(cand)
+    return None
+
+
+def _cargar_fuente_overlay(size, estilo_texto: dict | None = None):
+    est = normalizar_estilo_texto(estilo_texto) if isinstance(estilo_texto, dict) else obtener_estilo_texto_activo()
+    ruta_elegida = _resolver_ruta_fuente_texto(est["fuente"], est.get("fuente_custom_path", ""))
+    candidatos: list[str] = []
+    if ruta_elegida:
+        candidatos.append(ruta_elegida)
+    candidatos.extend([
         "segoeuib.ttf",
         "Segoe UI Bold.ttf",
         "arialbd.ttf",
@@ -1248,11 +1447,11 @@ def _cargar_fuente_overlay(size):
         "calibrib.ttf",
         "DejaVuSans-Bold.ttf",
         "DejaVuSans-Bold",
-    ]
+    ])
     for cand in candidatos:
         try:
             from PIL import ImageFont
-            return ImageFont.truetype(cand, int(size))
+            return ImageFont.truetype(cand, max(10, int(size)))
         except Exception:
             continue
     for cand in (
@@ -1263,7 +1462,7 @@ def _cargar_fuente_overlay(size):
     ):
         try:
             from PIL import ImageFont
-            return ImageFont.truetype(cand, int(size))
+            return ImageFont.truetype(cand, max(10, int(size)))
         except Exception:
             continue
     try:
@@ -1314,7 +1513,7 @@ def _dividir_overlay(texto, font, max_ancho=OVERLAY_MAX_ANCHO, max_lineas=3):
     return lineas[:limite_lineas]
 
 
-def _crear_imagen_overlay_rgba(texto, gameplay_y=590, font_size=None, estilo="gancho"):
+def _crear_imagen_overlay_rgba(texto, gameplay_y=590, font_size=None, estilo="gancho", estilo_texto: dict | None = None):
     """Construye en memoria la imagen PIL RGBA 1080x1920 del overlay (gancho superior o píldora CTA)."""
     from PIL import Image, ImageDraw
 
@@ -1322,14 +1521,23 @@ def _crear_imagen_overlay_rgba(texto, gameplay_y=590, font_size=None, estilo="ga
     if not texto_limpio:
         return None
 
+    est_txt = normalizar_estilo_texto(estilo_texto) if isinstance(estilo_texto, dict) else obtener_estilo_texto_activo()
+    modo_tarjeta = est_txt["estilo_tarjeta"]
+    escala = float(est_txt["escala"])
+    ac_rgb = _hex_a_rgb_texto(est_txt["color_acento"], (200, 170, 110))
+
+    if modo_tarjeta == "shooter_impacto":
+        texto_limpio = texto_limpio.upper()
+
     es_cta = str(estilo or "gancho").strip().lower() in ("cta", "pildora", "inferior")
-    tam_fuente = int(font_size if font_size is not None else (40 if es_cta else 44))
+    base_size = int(font_size if font_size is not None else (40 if es_cta else 44))
+    tam_fuente = max(22, min(84, int(round(base_size * escala))))
 
     w_canvas = int(globals().get("WIDTH_V", 1080))
     h_canvas = int(globals().get("HEIGHT_V", 1920))
     img = Image.new("RGBA", (w_canvas, h_canvas), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    font = _cargar_fuente_overlay(tam_fuente)
+    font = _cargar_fuente_overlay(tam_fuente, estilo_texto=est_txt)
     if font is None:
         raise RuntimeError("No se pudo cargar fuente overlay")
 
@@ -1337,7 +1545,7 @@ def _crear_imagen_overlay_rgba(texto, gameplay_y=590, font_size=None, estilo="ga
     _dummy = Image.new("RGBA", (10, 10))
     ImageDraw.Draw(_dummy).text((0, 0), "¿¡áéíóúñÑ", font=font)
 
-    max_ancho_texto = 760 if es_cta else 780
+    max_ancho_texto = 820 if modo_tarjeta in ("sin_fondo", "shooter_impacto") else (760 if es_cta else 780)
     lineas = _dividir_overlay(texto_limpio, font, max_ancho=max_ancho_texto, max_lineas=3)
 
     bboxes = []
@@ -1352,12 +1560,13 @@ def _crear_imagen_overlay_rgba(texto, gameplay_y=590, font_size=None, estilo="ga
         anchos.append(max(1, bb[2] - bb[0]))
         alturas.append(max(1, bb[3] - bb[1]))
 
-    espaciado = 10 if es_cta else 12
+    espaciado = max(8, int(round((10 if es_cta else 12) * escala)))
     alto_texto = sum(alturas) + espaciado * (len(lineas) - 1)
     ancho_max_linea = max(anchos) if anchos else 200
 
+    sin_caja = modo_tarjeta in ("sin_fondo", "shooter_impacto")
+
     if es_cta:
-        # Píldora de CTA de cierre: radius ~ 36-44 px, fondo (14, 17, 24, 230), borde dorado (212, 175, 55, 240) de 3 px
         pad_x, pad_y = 46, 20
         box_w = min(w_canvas - 96, ancho_max_linea + pad_x * 2)
         box_h = alto_texto + pad_y * 2
@@ -1365,30 +1574,55 @@ def _crear_imagen_overlay_rgba(texto, gameplay_y=590, font_size=None, estilo="ga
         y_base = int(gameplay_y) if int(gameplay_y) >= 1100 else 1540
         by0 = max(60, min(h_canvas - box_h - 210, y_base))
         radio = max(36, min(44, box_h // 2))
-        fill_col = (14, 17, 24, 230)
-        outline_col = (212, 175, 55, 240)
-        outline_w = 3
     else:
-        # Tarjeta de Gancho inicial: radius ~ 18-22 px, fondo (14, 17, 24, 225), borde sutil (255, 255, 255, 70) de 2 px
         pad_x, pad_y = 40, 24
         box_w = min(w_canvas - 96, ancho_max_linea + pad_x * 2)
         box_h = alto_texto + pad_y * 2
         bx0 = (w_canvas - box_w) // 2
         by0 = max(28, min(h_canvas - box_h - 60, int(gameplay_y) + 115))
         radio = 20
-        fill_col = (14, 17, 24, 225)
-        outline_col = (255, 255, 255, 70)
-        outline_w = 2
 
     bx1 = bx0 + box_w
     by1 = by0 + box_h
-    draw.rounded_rectangle(
-        [bx0, by0, bx1, by1],
-        radius=radio,
-        fill=fill_col,
-        outline=outline_col,
-        width=outline_w,
-    )
+
+    if not sin_caja:
+        if modo_tarjeta == "blanco_clean":
+            fill_col = (255, 255, 255, 242)
+            outline_col = (210, 214, 224, 220) if not es_cta else (ac_rgb + (245,))
+            outline_w = 3 if es_cta else 2
+        elif modo_tarjeta == "oscuro_neon":
+            fill_col = (10, 14, 24, 232)
+            outline_col = ac_rgb + (245,)
+            outline_w = 4
+        else:
+            # clasico
+            fill_col = (14, 17, 24, 230 if es_cta else 225)
+            outline_col = (212, 175, 55, 240) if es_cta else (255, 255, 255, 70)
+            outline_w = 3 if es_cta else 2
+        draw.rounded_rectangle(
+            [bx0, by0, bx1, by1],
+            radius=radio,
+            fill=fill_col,
+            outline=outline_col,
+            width=outline_w,
+        )
+
+    if modo_tarjeta == "blanco_clean":
+        text_fill = (16, 18, 26, 255)
+        stroke_w = 0
+        stroke_col = (0, 0, 0, 0)
+    elif modo_tarjeta == "sin_fondo":
+        text_fill = (255, 255, 255, 255)
+        stroke_w = max(3, tam_fuente // 10)
+        stroke_col = (0, 0, 0, 235)
+    elif modo_tarjeta == "shooter_impacto":
+        text_fill = (ac_rgb + (255,)) if not es_cta else (255, 255, 255, 255)
+        stroke_w = max(4, tam_fuente // 9)
+        stroke_col = (0, 0, 0, 245)
+    else:
+        text_fill = (255, 255, 255, 255)
+        stroke_w = 1
+        stroke_col = (0, 0, 0, 160)
 
     y_cursor = by0 + (box_h - alto_texto) // 2
     for i, ln in enumerate(lineas):
@@ -1397,17 +1631,140 @@ def _crear_imagen_overlay_rgba(texto, gameplay_y=590, font_size=None, estilo="ga
         h_ln = alturas[i]
         tx = (w_canvas - w_ln) // 2 - bb[0]
         ty = y_cursor - bb[1]
+        if sin_caja:
+            draw.text(
+                (tx + 3, ty + 4),
+                ln,
+                font=font,
+                fill=(0, 0, 0, 195),
+                stroke_width=stroke_w,
+                stroke_fill=(0, 0, 0, 195),
+            )
         draw.text(
             (tx, ty),
             ln,
             font=font,
-            fill=(255, 255, 255, 255),
-            stroke_width=1,
-            stroke_fill=(0, 0, 0, 160),
+            fill=text_fill,
+            stroke_width=stroke_w,
+            stroke_fill=stroke_col,
         )
         y_cursor += h_ln + espaciado
 
     return img
+
+
+def generar_preview_estilo_texto_base64(
+    estilo_texto: dict | None = None,
+    *,
+    texto_gancho: str = "ESTE 1v3 NO TIENE SENTIDO",
+    texto_subtitulo: str = "Mirá ese CLUTCH con ONE TAP",
+    watermark_preview: tuple[str, str, str] | None = None,
+) -> str:
+    """Genera una vista previa PNG en base64 (540x320) mostrando gancho, subtítulo y watermark en vivo."""
+    import base64
+    import io
+    from PIL import Image, ImageDraw
+
+    est = normalizar_estilo_texto(estilo_texto) if isinstance(estilo_texto, dict) else obtener_estilo_texto_activo()
+    w, h = 540, 320
+    bg = Image.new("RGBA", (w, h), (16, 24, 34, 255))
+    d_bg = ImageDraw.Draw(bg, "RGBA")
+    # Fondo tipo mapa/gameplay estilizado para comprobar contraste con y sin caja
+    for y in range(h):
+        t = y / max(1, h - 1)
+        r = int(18 + 22 * t)
+        g = int(34 + 30 * (1.0 - abs(t - 0.5) * 1.4))
+        b = int(48 + 34 * (1.0 - t))
+        d_bg.line([(0, y), (w, y)], fill=(r, g, b, 255))
+    for gx in range(0, w, 45):
+        d_bg.line([(gx, 0), (gx, h)], fill=(255, 255, 255, 14), width=1)
+    for gy in range(0, h, 45):
+        d_bg.line([(0, gy), (w, gy)], fill=(255, 255, 255, 14), width=1)
+    d_bg.ellipse((150, 60, 390, 260), fill=(42, 92, 118, 65))
+
+    # 0) Watermark de ejemplo arriba a la derecha (si se solicitó)
+    if watermark_preview:
+        try:
+            wm_plat, wm_nom, wm_est = watermark_preview
+            if str(wm_nom or "").strip():
+                tmp_wm = Path(tempfile.gettempdir()) / f"clipslol_prev_wm_{os.getpid()}.png"
+                try:
+                    res_wm = generar_watermark_overlay_png(
+                        wm_plat,
+                        wm_nom,
+                        tmp_wm,
+                        gameplay_y=20,
+                        log=False,
+                        estilo_watermark=wm_est,
+                        color_acento=est["color_acento"],
+                    )
+                    if res_wm and tmp_wm.is_file():
+                        with Image.open(tmp_wm) as im_wm:
+                            wm_rgba = im_wm.convert("RGBA")
+                        bb_wm = wm_rgba.getbbox()
+                        if bb_wm:
+                            crop_wm = wm_rgba.crop(bb_wm)
+                            ratio_w = min(210 / max(1, crop_wm.width), 36 / max(1, crop_wm.height), 0.58)
+                            ww = max(1, int(crop_wm.width * ratio_w))
+                            wh = max(1, int(crop_wm.height * ratio_w))
+                            crop_wm = crop_wm.resize((ww, wh), Image.Resampling.LANCZOS)
+                            bg.alpha_composite(crop_wm, (w - ww - 12, 10))
+                finally:
+                    tmp_wm.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+    # 1) Gancho arriba (escalado desde el renderer real 1080x1920)
+    ov_gancho = _crear_imagen_overlay_rgba(texto_gancho, gameplay_y=200, estilo="gancho", estilo_texto=est)
+    if ov_gancho is not None:
+        bbox = ov_gancho.getbbox()
+        if bbox:
+            crop_g = ov_gancho.crop(bbox)
+            ratio = min((w - 36) / max(1, crop_g.width), 108 / max(1, crop_g.height), 0.54)
+            nw, nh = max(1, int(crop_g.width * ratio)), max(1, int(crop_g.height * ratio))
+            crop_g = crop_g.resize((nw, nh), Image.Resampling.LANCZOS)
+            bg.alpha_composite(crop_g, ((w - nw) // 2, 52 if watermark_preview else 26))
+
+    # 2) Burbuja de subtítulo abajo (con avatar sintético de ejemplo)
+    try:
+        import subtitulos_ass as _sa
+        tmp_av = Path(tempfile.gettempdir()) / f"clipslol_prev_av_{os.getpid()}.png"
+        tmp_bub = Path(tempfile.gettempdir()) / f"clipslol_prev_bub_{os.getpid()}.png"
+        try:
+            av = Image.new("RGBA", (96, 96), (34, 52, 78, 255))
+            da = ImageDraw.Draw(av, "RGBA")
+            ac_rgb = _hex_a_rgb_texto(est["color_acento"], (200, 170, 110))
+            da.ellipse((6, 6, 90, 90), fill=(26, 38, 58, 255), outline=ac_rgb + (255,), width=5)
+            da.ellipse((32, 22, 64, 54), fill=ac_rgb + (235,))
+            da.pieslice((18, 52, 78, 102), 180, 360, fill=ac_rgb + (215,))
+            av.save(tmp_av, format="PNG")
+            _sa.renderizar_burbuja_subtitulo_png(
+                texto_subtitulo,
+                tmp_bub,
+                icono_path=tmp_av,
+                color_acento=est["color_acento"],
+                estilo_texto=est,
+            )
+            with Image.open(tmp_bub) as im_b:
+                bub = im_b.convert("RGBA")
+            ratio_b = min((w - 36) / max(1, bub.width), 118 / max(1, bub.height), 0.56)
+            bw, bh = max(1, int(bub.width * ratio_b)), max(1, int(bub.height * ratio_b))
+            bub = bub.resize((bw, bh), Image.Resampling.LANCZOS)
+            bg.alpha_composite(bub, ((w - bw) // 2, h - bh - 28))
+        finally:
+            tmp_av.unlink(missing_ok=True)
+            tmp_bub.unlink(missing_ok=True)
+    except Exception:
+        pass
+
+    if est.get("barra_progreso"):
+        ac_rgb_b = _hex_a_rgb_texto(est["color_acento"], (200, 170, 110))
+        d_bg.rectangle((0, h - 8, w, h), fill=(0, 0, 0, 140))
+        d_bg.rectangle((0, h - 8, int(w * 0.68), h), fill=ac_rgb_b + (245,))
+
+    buf = io.BytesIO()
+    bg.save(buf, format="PNG")
+    return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
 def generar_overlay_png(texto, salida, gameplay_y=590, font_size=None, log=True, estilo="gancho", **kw):
@@ -1786,7 +2143,55 @@ cta_overlay_png = generar_cta_overlay_png
 
 
 
-def generar_watermark_overlay_png(plataforma, nombre, salida, gameplay_y=640, log=True):
+ESTILOS_WATERMARK_CATALOGO: dict[str, str] = {
+    "original": "Original (logo color + cápsula oscura)",
+    "sin_fondo": "Sin fondo (logo color flotando)",
+    "minimal_blanco": "Minimal blanco (logo blanco sin fondo)",
+    "dorado": "Dorado Pro (logo dorado + cápsula)",
+    "color_acento": "Color acento (logo tintado + borde)",
+    "solo_texto": "Solo texto (sin logo ni fondo)",
+}
+
+
+def listar_estilos_watermark() -> list[tuple[str, str]]:
+    """Devuelve [(id, etiqueta), ...] de estilos visuales para la marca de agua."""
+    return list(ESTILOS_WATERMARK_CATALOGO.items())
+
+
+def obtener_estilo_watermark_activo(config: dict | None = None) -> str:
+    """Devuelve el ID del estilo de watermark activo (default 'original')."""
+    raw = None
+    if isinstance(config, dict):
+        raw = config.get("estilo_watermark")
+    if raw is None:
+        try:
+            cfg = _cargar_config_seguro()
+            if isinstance(cfg, dict):
+                raw = cfg.get("estilo_watermark")
+        except Exception:
+            raw = None
+    val = str(raw or "original").strip().lower()
+    return val if val in ESTILOS_WATERMARK_CATALOGO else "original"
+
+
+def _tintar_icono_rgba(icono_rgba, rgb: tuple[int, int, int]):
+    """Tinta un icono RGBA al color `rgb` preservando intacto su canal alfa."""
+    from PIL import Image
+    alpha = icono_rgba.getchannel("A")
+    solido = Image.new("RGBA", icono_rgba.size, (int(rgb[0]), int(rgb[1]), int(rgb[2]), 255))
+    solido.putalpha(alpha)
+    return solido
+
+
+def generar_watermark_overlay_png(
+    plataforma,
+    nombre,
+    salida,
+    gameplay_y=640,
+    log=True,
+    estilo_watermark: str | None = None,
+    color_acento: str | None = None,
+):
     """Genera un PNG RGBA 1080x1920 con la marca de agua (ícono de plataforma + usuario) arriba a la derecha del gameplay."""
     try:
         from PIL import Image, ImageDraw
@@ -1811,9 +2216,16 @@ def generar_watermark_overlay_png(plataforma, nombre, salida, gameplay_y=640, lo
         draw = ImageDraw.Draw(img)
         font = _cargar_fuente_overlay(30)
 
+        est_wm = str(estilo_watermark or obtener_estilo_watermark_activo()).strip().lower()
+        if est_wm not in ESTILOS_WATERMARK_CATALOGO:
+            est_wm = "original"
+        est_txt_cfg = obtener_estilo_texto_activo()
+        ac_hex = str(color_acento or est_txt_cfg.get("color_acento") or "#C8AA6E")
+        ac_rgb = _hex_a_rgb_texto(ac_hex, (200, 170, 110))
+
         plat_str = str(plataforma or "Twitch").strip()
         icono = None
-        if plat_str.lower() not in ("", "sin icono", "ninguno", "none"):
+        if est_wm != "solo_texto" and plat_str.lower() not in ("", "sin icono", "ninguno", "none"):
             tmp_ico = salida.with_name(f"_tmp_wm_ico_{os.getpid()}.png")
             try:
                 res_ico = obtener_icono_plataforma_watermark(plat_str, tmp_ico)
@@ -1828,13 +2240,23 @@ def generar_watermark_overlay_png(plataforma, nombre, salida, gameplay_y=640, lo
                 except Exception:
                     pass
 
+        if icono is not None:
+            if est_wm == "minimal_blanco":
+                icono = _tintar_icono_rgba(icono, (255, 255, 255))
+            elif est_wm == "dorado":
+                icono = _tintar_icono_rgba(icono, (200, 170, 110))
+            elif est_wm == "color_acento":
+                icono = _tintar_icono_rgba(icono, ac_rgb)
+
         try:
             bb = draw.textbbox((0, 0), texto, font=font)
             tw, th = max(1, bb[2] - bb[0]), max(1, bb[3] - bb[1])
         except Exception:
             tw, th = len(texto) * 18, 30
 
-        pad_x, pad_y = 16, 10
+        sin_caja = est_wm in ("sin_fondo", "minimal_blanco", "solo_texto")
+        pad_x = 10 if sin_caja else 16
+        pad_y = 6 if sin_caja else 10
         gap = 10 if icono is not None else 0
         ico_w = icono.width if icono is not None else 0
         ico_h = icono.height if icono is not None else 0
@@ -1848,28 +2270,48 @@ def generar_watermark_overlay_png(plataforma, nombre, salida, gameplay_y=640, lo
         by0 = y_top
         by1 = by0 + box_h
 
-        draw.rounded_rectangle(
-            [bx0, by0, bx1, by1],
-            radius=box_h // 2,
-            fill=(10, 14, 22, 175),
-            outline=(255, 255, 255, 55),
-            width=1,
-        )
+        if not sin_caja:
+            if est_wm == "dorado":
+                fill_wm = (14, 16, 24, 195)
+                out_wm = (200, 170, 110, 235)
+                out_w = 2
+            elif est_wm == "color_acento":
+                fill_wm = (10, 14, 22, 195)
+                out_wm = ac_rgb + (235,)
+                out_w = 2
+            else:
+                fill_wm = (10, 14, 22, 175)
+                out_wm = (255, 255, 255, 55)
+                out_w = 1
+            draw.rounded_rectangle(
+                [bx0, by0, bx1, by1],
+                radius=box_h // 2,
+                fill=fill_wm,
+                outline=out_wm,
+                width=out_w,
+            )
 
         cx = bx0 + pad_x
         if icono is not None:
             iy = by0 + (box_h - ico_h) // 2
+            if sin_caja:
+                sombra_ico = _tintar_icono_rgba(icono, (0, 0, 0))
+                img.paste(sombra_ico, (cx + 2, iy + 2), sombra_ico)
             img.paste(icono, (cx, iy), icono)
             cx += ico_w + gap
 
         ty = by0 + (box_h - th) // 2 - (bb[1] if 'bb' in locals() else 0)
+        fill_txt_wm = (255, 230, 165, 248) if est_wm == "dorado" else (255, 255, 255, 245)
+        stroke_wm = 2 if sin_caja else 1
+        if sin_caja:
+            draw.text((cx + 2, ty + 2), texto, font=font, fill=(0, 0, 0, 195), stroke_width=stroke_wm, stroke_fill=(0, 0, 0, 195))
         draw.text(
             (cx, ty),
             texto,
             font=font,
-            fill=(255, 255, 255, 240),
-            stroke_width=1,
-            stroke_fill=(0, 0, 0, 180),
+            fill=fill_txt_wm,
+            stroke_width=stroke_wm,
+            stroke_fill=(0, 0, 0, 210 if sin_caja else 180),
         )
         img.save(salida, format="PNG")
         return str(salida)

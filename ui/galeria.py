@@ -832,6 +832,31 @@ def construir_vista_galeria(ctx: dict) -> dict:
         text_size=12,
         label_style=ft.TextStyle(size=11, color=MUTED),
     )
+    import render_graficos as _rg_gal_sub
+    _est_sub_gal = _rg_gal_sub.obtener_estilo_texto_activo(config)
+    sub_dd_ritmo = ft.Dropdown(
+        label="Ritmo",
+        value=str(_est_sub_gal.get("ritmo_subtitulos") or "normal"),
+        options=[
+            ft.DropdownOption(key="normal", text="Normal (4–6 pal.)"),
+            ft.DropdownOption(key="rapido", text="Rápido (2–3 pal.)"),
+        ],
+        width=165,
+        dense=True,
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+        },
+        text_size=12,
+        label_style=ft.TextStyle(size=11, color=MUTED),
+    )
+    sub_sw_barra = ft.Switch(
+        label="Barra progreso",
+        value=bool(_est_sub_gal.get("barra_progreso", False)),
+        active_color=GOLD,
+    )
     sub_txt_todos_camp = ft.TextField(
         label="Campeón para todas las líneas",
         hint_text="Ej: Sylas",
@@ -867,9 +892,14 @@ def construir_vista_galeria(ctx: dict) -> dict:
     def _poblar_filas_subtitulos(bloques: list[dict[str, Any]], asignaciones: list[str] | None = None) -> None:
         sub_lista_bloques_col.controls.clear()
         sub_state["filas_ui"] = []
-        es_lol_perfil = str((config or {}).get("perfil_juego") or "lol").strip().lower() == "lol"
+        perfil_sub = str((config or {}).get("perfil_juego") or "lol").strip().lower()
+        usa_avatar_entidad = perfil_sub in ("lol", "valorant", "tft")
+        lbl_entidad = "Agente" if perfil_sub == "valorant" else "Campeón"
+        hint_todos = "Ej: Jett" if perfil_sub == "valorant" else "Ej: Sylas"
         try:
-            sub_txt_todos_camp.visible = es_lol_perfil
+            sub_txt_todos_camp.visible = usa_avatar_entidad
+            sub_txt_todos_camp.label = f"{lbl_entidad} para todas las líneas"
+            sub_txt_todos_camp.hint_text = hint_todos
         except Exception:
             pass
         if not bloques:
@@ -882,15 +912,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
             ini, fin = float(b["inicio"]), float(b["fin"])
             camp_ini = (
                 (asignaciones[idx] if asignaciones and idx < len(asignaciones) else str(b.get("campeon") or ""))
-                if es_lol_perfil
+                if usa_avatar_entidad
                 else ""
             )
             tf_camp = ft.TextField(
-                label="Campeón",
+                label=lbl_entidad,
                 hint_text="Sin icono",
                 value=camp_ini,
                 width=140,
-                visible=es_lol_perfil,
+                visible=usa_avatar_entidad,
                 dense=True,
                 filled=True,
                 fill_color=SURFACE,
@@ -1085,11 +1115,12 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     adelanto_ritmo = 0.08
                     dur_clip_s = None
 
+                es_ritmo_rapido = (str(sub_dd_ritmo.value or "normal").strip().lower() == "rapido")
                 bloques_partidos = sa.partir_bloques_para_burbujas(
                     bloques_voz,
-                    max_palabras=6,
-                    max_chars=38,
-                    max_dur_s=3.2,
+                    max_palabras=3 if es_ritmo_rapido else 6,
+                    max_chars=22 if es_ritmo_rapido else 38,
+                    max_dur_s=2.0 if es_ritmo_rapido else 3.2,
                 )
                 bloques_ritmo = sa.ajustar_ritmo_bloques(
                     bloques_partidos,
@@ -1101,14 +1132,17 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
                 burbujas: list[dict[str, Any]] = []
                 iconos_resueltos: dict[str, Path | None] = {}
+                perfil_burbuja = str((config or {}).get("perfil_juego") or "lol").strip().lower()
                 for idx_b, b in enumerate(bloques_ritmo):
-                    txt_corr = sa.aplicar_glosario_lol(b["texto"], glosario=glos)
+                    txt_corr = sa.aplicar_glosario_lol(b["texto"], glosario=glos) if perfil_burbuja == "lol" else str(b["texto"] or "")
                     camp_b = str(b.get("campeon") or "").strip()
                     ic_p: Path | None = None
                     if camp_b:
-                        k_c = camp_b.lower()
+                        k_c = f"{perfil_burbuja}:{camp_b.lower()}"
                         if k_c not in iconos_resueltos:
-                            iconos_resueltos[k_c] = sa.obtener_icono_campeon_png(camp_b, cache_dir=cache_ic, permitir_descarga=True)
+                            iconos_resueltos[k_c] = sa.obtener_icono_entidad_png(
+                                camp_b, perfil_juego=perfil_burbuja, cache_dir=cache_ic, permitir_descarga=True
+                            )
                         ic_p = iconos_resueltos[k_c]
                     png_p = tmp_dir / f"b_{idx_b:03d}.png"
                     sa.renderizar_burbuja_subtitulo_png(
@@ -1127,6 +1161,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     burbujas=burbujas,
                     y_centro_px=y_centro,
                     ffmpeg_bin=ffmpeg_bin,
+                    barra_progreso=bool(sub_sw_barra.value),
                 )
 
                 # Reemplazar video.mp4 atómicamente para que Publicador suba el clip con subtítulos
@@ -1262,10 +1297,13 @@ def construir_vista_galeria(ctx: dict) -> dict:
         ft.Row(
             [
                 sub_dd_posicion,
+                sub_dd_ritmo,
+                sub_sw_barra,
                 sub_txt_todos_camp,
                 boton("Aplicar a todos", icono=ft.Icons.DONE_ALL, on_click=_aplicar_camp_a_todos),
             ],
             spacing=8,
+            wrap=True,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         ft.Container(

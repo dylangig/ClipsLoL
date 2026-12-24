@@ -337,8 +337,17 @@ def _resolver_ruta_fuente() -> str | None:
     return None
 
 
-@functools.lru_cache(maxsize=64)
 def _cargar_fuente(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    # Respetar la fuente global configurada en el panel de Estilo de Textos si no es "sistema"
+    try:
+        import render_graficos as _rg_yt
+        est_yt = _rg_yt.obtener_estilo_texto_activo()
+        if str(est_yt.get("fuente") or "sistema") != "sistema":
+            f_glob = _rg_yt._cargar_fuente_overlay(int(size), estilo_texto=est_yt)
+            if f_glob is not None:
+                return f_glob
+    except Exception:
+        pass
     ruta = _resolver_ruta_fuente()
     if ruta:
         try:

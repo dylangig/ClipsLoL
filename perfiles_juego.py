@@ -75,6 +75,43 @@ PERFILES_JUEGO: dict[str, dict[str, Any]] = {
         "ejemplo_razon": "Clutch 1v3 con one tap de Vandal y defuse al límite.",
         "ejemplo_titulo": "Clutch 1v3 en site",
         "hashtags_base": ["#Valorant", "#ValorantClips", "#VAL", "#Gaming", "#Shorts"],
+        "tipo_entidad_avatar": "agente",
+        "layout_default": "Valorant (Killfeed + Cámara)",
+    },
+    "tft": {
+        "id": "tft",
+        "nombre": "Teamfight Tactics (TFT)",
+        "usar_logger": False,
+        "usar_radar_camara": False,
+        "whisper_language": "auto",
+        "whisper_prompt": (
+            "TFT, Teamfight Tactics, compo, sinergia, augment, aumento, rolleo, rolldown, fast 8, fast 9, "
+            "nivel 9, 3 estrellas, tres estrellas, carrusel, espátula, emblema, carry, tanque, top 1, top 4, "
+            "tablero, posicionamiento, win streak, econ, tienda, dale, vamos, mirá."
+        ),
+        "whisper_initial_prompt": (
+            "Partida de Teamfight Tactics (TFT): compo, sinergia, augment, rolldown, fast 8, fast 9, "
+            "3 estrellas, carrusel, espátula, emblema, carry, top 1, top 4, posicionamiento, remontada."
+        ),
+        "rol_editor": "TikTok/Reels de Teamfight Tactics (TFT)",
+        "contexto_jugador": "GAMEPLAY REAL del jugador en partidas competitivas de TFT",
+        "checklist": (
+            "- Subir una unidad clave de coste 4 o 5 a 3 estrellas\n"
+            "    - Rolldown épico al límite encontrando las copias decisivas\n"
+            "    - Remontadas a 1 de vida y victorias Top 1 al límite\n"
+            "    - Combos rotos de augments, espátulas o emblemas\n"
+            "    - Cambios de posicionamiento decisivos en la última ronda\n"
+            "    - Reacciones fuertes, highrolls increíbles o fails graciosos"
+        ),
+        "regla_lobby": (
+            "PROHIBIDO MENÚS/COLAS: Ignora pantallas de carga, cola de matchmaking y fases largas sin acción "
+            "ni reacción. Solo combates clave, rolldowns intensos o cierres de partida."
+        ),
+        "ejemplo_razon": "Rolldown al límite para sacar coste 5 a 3 estrellas y ganar el Top 1.",
+        "ejemplo_titulo": "Coste 5 a 3 estrellas en 1 HP",
+        "hashtags_base": ["#TFT", "#TeamfightTactics", "#TFTLATAM", "#Gaming", "#Shorts"],
+        "tipo_entidad_avatar": "campeon",
+        "layout_default": "TFT (Tablero + Cámara)",
     },
     "generico": {
         "id": "generico",
@@ -110,10 +147,12 @@ PERFILES_JUEGO: dict[str, dict[str, Any]] = {
 
 
 def normalizar_perfil_juego(valor: Any) -> str:
-    """Normaliza un valor de configuración a 'lol', 'valorant' o 'generico'."""
+    """Normaliza un valor de configuración a 'lol', 'valorant', 'tft' o 'generico'."""
     s = str(valor or "").strip().lower()
     if s in ("valorant", "val"):
         return "valorant"
+    if s in ("tft", "teamfight", "teamfight tactics", "teamfight_tactics"):
+        return "tft"
     if s in ("generico", "genérico", "otro", "other", "general", "fps", "cualquiera"):
         return "generico"
     return PERFIL_DEFAULT
@@ -161,6 +200,26 @@ def usa_radar_camara(config: dict | None = None) -> bool:
 def listar_opciones_perfil_juego() -> list[tuple[str, str]]:
     """Lista ``[(id, nombre_legible), ...]`` para selectores de UI."""
     return [(pid, str(data["nombre"])) for pid, data in PERFILES_JUEGO.items()]
+
+
+def obtener_hooks_perfil(config: dict | None = None) -> dict[str, Any]:
+    """Devuelve el contrato de capacidades/hooks del perfil activo para desacoplar el motor por juego."""
+    perfil = obtener_perfil_juego(config)
+    pid = str(perfil.get("id") or PERFIL_DEFAULT)
+    return {
+        "id": pid,
+        "nombre": str(perfil.get("nombre") or pid),
+        "usa_logger": bool(perfil.get("usar_logger", pid == "lol")),
+        "usa_radar_camara": bool(perfil.get("usar_radar_camara", pid == "lol")),
+        "usa_picos_audio": pid != "lol",
+        "usa_refinador_valorant": pid == "valorant",
+        "whisper_language": str(perfil.get("whisper_language") or "es"),
+        "tipo_entidad_avatar": str(
+            perfil.get("tipo_entidad_avatar")
+            or ("campeon" if pid in ("lol", "tft") else ("agente" if pid == "valorant" else "ninguno"))
+        ),
+        "layout_default": str(perfil.get("layout_default") or ""),
+    }
 
 
 _CLAVES_LAYOUT_PERFIL = (
@@ -214,6 +273,7 @@ __all__ = [
     "guardar_layout_perfil",
     "listar_opciones_perfil_juego",
     "normalizar_perfil_juego",
+    "obtener_hooks_perfil",
     "obtener_idioma_whisper",
     "obtener_perfil_juego",
     "obtener_whisper_prompts",
