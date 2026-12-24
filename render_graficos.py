@@ -889,19 +889,31 @@ def aplicar_burbujas_subtitulo_clip(
         raise ValueError("No hay burbujas PNG validas para superponer.")
 
     vout.parent.mkdir(parents=True, exist_ok=True)
+    # Ordenar y recortar solapamientos entre burbujas consecutivas para que los fades nunca se superpongan.
+    items_norm: list[dict[str, Any]] = []
+    for b in sorted(items, key=lambda x: float(x.get("inicio", 0.0))):
+        ini = max(0.0, float(b.get("inicio", 0.0)))
+        fin = max(ini + 0.25, float(b.get("fin", ini)))
+        items_norm.append({**b, "inicio": ini, "fin": fin})
+    for i in range(len(items_norm) - 1):
+        prox_ini = float(items_norm[i + 1]["inicio"])
+        fin_clamp = prox_ini - 0.04
+        if items_norm[i]["fin"] > fin_clamp:
+            items_norm[i]["fin"] = max(items_norm[i]["inicio"] + 0.20, fin_clamp)
+
     inputs_args: list[str] = []
     partes: list[str] = []
     actual = "[0:v]"
-    for idx, b in enumerate(items, start=1):
-        ini = max(0.0, float(b.get("inicio", 0.0)))
-        fin = max(ini + 0.25, float(b.get("fin", ini)))
+    for idx, b in enumerate(items_norm, start=1):
+        ini = float(b["inicio"])
+        fin = float(b["fin"])
         dur_b = fin - ini
         dur_in = min(float(fade_in_s), dur_b * 0.35)
         dur_out = min(float(fade_out_s), dur_b * 0.35)
         st_out = max(ini, fin - dur_out)
         inputs_args.extend(["-itsoffset", f"{ini:.3f}", "-loop", "1", "-t", f"{dur_b + 0.15:.3f}", "-i", str(b["png_path"])])
         bf_lbl = f"[bf_{idx}]"
-        out_lbl = "[vout]" if idx == len(items) else f"[bv_{idx}]"
+        out_lbl = "[vout]" if idx == len(items_norm) else f"[bv_{idx}]"
         partes.append(
             f"[{idx}:v]format=rgba,"
             f"fade=t=in:st={ini:.3f}:d={dur_in:.3f}:alpha=1,"

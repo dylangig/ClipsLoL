@@ -153,6 +153,28 @@ def construir_vista_config(ctx: dict) -> dict:
         width=260,
     )
     max_clips_ayuda = ft.Text("0 = sin límite", size=11, color=MUTED)
+    perfil_juego_dropdown = ft.Dropdown(
+        label="Perfil de juego",
+        value=str(config.get("perfil_juego", "lol") or "lol"),
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border={
+            ft.ControlState.DEFAULT: ft.OutlineInputBorder(
+                border_radius=12, side=ft.BorderSide(1, BORDER)
+            ),
+            ft.ControlState.FOCUSED: ft.OutlineInputBorder(
+                border_radius=12, side=ft.BorderSide(1.5, GOLD)
+            ),
+        },
+        text_size=13,
+        label_style=ft.TextStyle(size=12, color=MUTED),
+        options=[
+            ft.DropdownOption(key="lol", text="League of Legends"),
+            ft.DropdownOption(key="valorant", text="Valorant"),
+            ft.DropdownOption(key="generico", text="Otro juego (genérico)"),
+        ],
+        width=260,
+    )
     campeon_manual_field = campo(
         "Campeón manual (opcional)",
         value=str(config.get("campeon_manual", "") or ""),
@@ -247,6 +269,7 @@ def construir_vista_config(ctx: dict) -> dict:
         config["modo_analisis"] = modo_dropdown.value
         config["vision"] = bool(vision_switch.value)
         config["max_clips_por_vod"] = max_clips_val
+        config["perfil_juego"] = str(perfil_juego_dropdown.value or "lol").strip().lower()
         config["campeon_manual"] = str(campeon_manual_field.value or "").strip()
         # Encuadre y overlay
         try:
@@ -269,6 +292,11 @@ def construir_vista_config(ctx: dict) -> dict:
             }
             if not isinstance(config.get("layout_presets"), dict):
                 config["layout_presets"] = presets_cfg
+            try:
+                from perfiles_juego import guardar_layout_perfil
+                guardar_layout_perfil(config, config.get("perfil_juego"))
+            except Exception:
+                pass
         except Exception:
             pass
         guardar_config_fn(config)
@@ -461,7 +489,12 @@ def construir_vista_config(ctx: dict) -> dict:
             spacing=10,
             vertical_alignment=ft.CrossAxisAlignment.START,
         ),
-        campeon_manual_field,
+        ft.Row(
+            [perfil_juego_dropdown, campeon_manual_field],
+            spacing=10,
+            wrap=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
         vision_switch,
         ft.Row([quemar_gancho_switch, quemar_cta_switch], spacing=10),
         modo_margen_manual_switch,
@@ -1534,7 +1567,7 @@ def construir_vista_config(ctx: dict) -> dict:
             except Exception:
                 pass
 
-    for _c in (score_slider, separacion_slider, modo_dropdown, vision_switch, max_clips_field,
+    for _c in (score_slider, separacion_slider, modo_dropdown, vision_switch, max_clips_field, perfil_juego_dropdown,
                quemar_gancho_switch, quemar_cta_switch, modo_margen_manual_switch, normalizar_audio_switch, ab_layout_dropdown,
                preset_dropdown, cam_switch, kda_switch, watermark_switch, watermark_platform,
                watermark_name, cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
@@ -2079,11 +2112,37 @@ def construir_vista_config(ctx: dict) -> dict:
         expand=True,
     )
 
+    def _sincronizar_layout_desde_config() -> None:
+        try:
+            preset_val = config.get("layout_preset") or config.get("preset_encuadre")
+            if preset_val:
+                preset_dropdown.value = str(preset_val)
+            if "mostrar_camara" in config:
+                cam_switch.value = bool(config.get("mostrar_camara"))
+            if "mostrar_kda" in config:
+                kda_switch.value = bool(config.get("mostrar_kda"))
+            c_cam = config.get("camara") if isinstance(config.get("camara"), dict) else {}
+            if c_cam:
+                cam_x.value = str(c_cam.get("x", cam_x.value))
+                cam_y.value = str(c_cam.get("y", cam_y.value))
+                cam_w.value = str(c_cam.get("w", c_cam.get("ancho", cam_w.value)))
+                cam_h.value = str(c_cam.get("h", c_cam.get("alto", cam_h.value)))
+            c_kda = config.get("kda") if isinstance(config.get("kda"), dict) else {}
+            if c_kda:
+                kda_x.value = str(c_kda.get("x", kda_x.value))
+                kda_y.value = str(c_kda.get("y", kda_y.value))
+                kda_w.value = str(c_kda.get("w", c_kda.get("ancho", kda_w.value)))
+                kda_h.value = str(c_kda.get("h", c_kda.get("alto", kda_h.value)))
+        except Exception:
+            pass
+
     return {
         "vista": vista_config,
         "chip_actualizacion": chip_actualizacion,
         "aplicar_resultado_update": _aplicar_resultado_update,
         "ir_seccion": _ir_seccion_config,
+        "perfil_juego_dropdown": perfil_juego_dropdown,
+        "sincronizar_layout_desde_config": _sincronizar_layout_desde_config,
     }
 
 

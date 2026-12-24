@@ -2781,13 +2781,98 @@ def main(page: ft.Page) -> None:
         on_click=reiniciar_app,
     )
 
+    _PERFILES_HEADER = [
+        ("lol", "LoL", "League of Legends", ft.Icons.SPORTS_ESPORTS, GOLD),
+        ("valorant", "Valorant", "Valorant", ft.Icons.GPS_FIXED, CYAN),
+        ("generico", "Otro", "Otro juego (genérico)", ft.Icons.VIDEOGAME_ASSET, MUTED),
+    ]
+    _perfiles_map = {k: (corto, largo, ico, col) for k, corto, largo, ico, col in _PERFILES_HEADER}
+    _perfil_ini_key = str(config.get("perfil_juego", "lol") or "lol").strip().lower()
+    if _perfil_ini_key not in _perfiles_map:
+        _perfil_ini_key = "lol"
+
+    _perfil_chip_ico = ft.Icon(_perfiles_map[_perfil_ini_key][2], size=14, color=_perfiles_map[_perfil_ini_key][3])
+    _perfil_chip_txt = ft.Text(_perfiles_map[_perfil_ini_key][0], size=11, weight=ft.FontWeight.W_600, color=TEXT)
+    chip_perfil_juego_box = ft.Container(
+        height=28,
+        border_radius=14,
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        padding=ft.Padding.symmetric(horizontal=9, vertical=3),
+        content=ft.Row(
+            [_perfil_chip_ico, _perfil_chip_txt, ft.Icon(ft.Icons.ARROW_DROP_DOWN, size=14, color=MUTED)],
+            spacing=3,
+            tight=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    def _aplicar_perfil_header(pid: str, persistir: bool = True) -> None:
+        if pid not in _perfiles_map:
+            pid = "lol"
+        corto, largo, ico, col = _perfiles_map[pid]
+        _perfil_chip_ico.name = ico
+        _perfil_chip_ico.color = col
+        _perfil_chip_txt.value = corto
+        chip_logger.visible = (pid == "lol")
+        if persistir:
+            _restauro_layout = False
+            try:
+                from perfiles_juego import cambiar_perfil_con_layout
+                _restauro_layout = bool(cambiar_perfil_con_layout(config, pid))
+            except Exception:
+                config["perfil_juego"] = pid
+            try:
+                guardar_config(config)
+            except Exception:
+                pass
+            if _restauro_layout:
+                try:
+                    _sync_lay = _cfg_ui.get("sincronizar_layout_desde_config")
+                    if callable(_sync_lay):
+                        _sync_lay()
+                except Exception:
+                    pass
+            try:
+                _msg_lay = " (encuadre restaurado)" if _restauro_layout else ""
+                log(f"[PERFIL] Juego activo cambiado a: {largo}{_msg_lay}")
+            except Exception:
+                pass
+            try:
+                mostrar_toast(f"Perfil activo: {largo}" + (" · encuadre restaurado" if _restauro_layout else ""), page=page)
+            except Exception:
+                pass
+        try:
+            dd_cfg_pj = _cfg_ui.get("perfil_juego_dropdown")
+            if dd_cfg_pj is not None:
+                dd_cfg_pj.value = pid
+        except Exception:
+            pass
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    chip_perfil_juego = ft.PopupMenuButton(
+        tooltip="Cambiar perfil de juego activo",
+        content=chip_perfil_juego_box,
+        items=[
+            ft.PopupMenuItem(
+                content=ft.Row([ft.Icon(ico, size=16, color=col), ft.Text(largo, size=12.5)], spacing=8, tight=True),
+                on_click=lambda _e, p_id=pid: _aplicar_perfil_header(p_id, persistir=True),
+            )
+            for pid, _corto, largo, ico, col in _PERFILES_HEADER
+        ],
+    )
+    chip_logger.visible = (_perfil_ini_key == "lol")
+
     header_brand = ft.Row(
         [ft.Icon(ft.Icons.SPORTS_ESPORTS, size=22, color=GOLD), ft.Text("ClipsLoL", size=14, weight=ft.FontWeight.BOLD, color=TEXT)],
         spacing=5,
         tight=True,
     )
     header_chips = ft.Row(
-        [chip_logger, chip_procesando, chip_proxima_pub, btn_reiniciar_app],
+        [chip_perfil_juego, chip_logger, chip_procesando, chip_proxima_pub, btn_reiniciar_app],
         spacing=4,
         tight=True,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,

@@ -867,6 +867,11 @@ def construir_vista_galeria(ctx: dict) -> dict:
     def _poblar_filas_subtitulos(bloques: list[dict[str, Any]], asignaciones: list[str] | None = None) -> None:
         sub_lista_bloques_col.controls.clear()
         sub_state["filas_ui"] = []
+        es_lol_perfil = str((config or {}).get("perfil_juego") or "lol").strip().lower() == "lol"
+        try:
+            sub_txt_todos_camp.visible = es_lol_perfil
+        except Exception:
+            pass
         if not bloques:
             sub_lista_bloques_col.controls.append(
                 ft.Text("No hay bloques cargados. Tocá 'Cargar .srt'.", size=12, color=MUTED, italic=True)
@@ -875,12 +880,17 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
         for idx, b in enumerate(bloques):
             ini, fin = float(b["inicio"]), float(b["fin"])
-            camp_ini = (asignaciones[idx] if asignaciones and idx < len(asignaciones) else str(b.get("campeon") or ""))
+            camp_ini = (
+                (asignaciones[idx] if asignaciones and idx < len(asignaciones) else str(b.get("campeon") or ""))
+                if es_lol_perfil
+                else ""
+            )
             tf_camp = ft.TextField(
                 label="Campeón",
                 hint_text="Sin icono",
                 value=camp_ini,
                 width=140,
+                visible=es_lol_perfil,
                 dense=True,
                 filled=True,
                 fill_color=SURFACE,
@@ -1387,6 +1397,20 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
     def _liberar_reproductor_galeria(mensaje: str | None = None) -> None:
         """Libera el handle de libmpv/MediaKit sobre video.mp4 antes de reemplazarlo en Windows."""
+        placeholder = (
+            ft.Text(mensaje, size=12, color=MUTED)
+            if mensaje
+            else ft.Column(
+                [
+                    ft.Icon(ft.Icons.PLAY_CIRCLE_OUTLINE, size=18, color=MUTED),
+                    ft.Text("Elegí un clip de la lista", color=MUTED, size=12.5),
+                ],
+                spacing=8,
+                tight=True,
+                alignment=ft.MainAxisAlignment.CENTER,
+                horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+        )
         try:
             if TIENE_VIDEO and Video is not None and isinstance(player_host.content, Video):
                 player_ref = player_host.content
@@ -1395,7 +1419,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     player_ref.update()
                 except Exception:
                     pass
-                player_host.content = ft.Text(mensaje, size=12, color=MUTED) if mensaje else None
+                player_host.content = placeholder
                 try:
                     page.update()
                 except Exception:
@@ -1405,7 +1429,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 except Exception:
                     pass
             elif mensaje:
-                player_host.content = ft.Text(mensaje, size=12, color=MUTED)
+                player_host.content = placeholder
                 try:
                     page.update()
                 except Exception:
@@ -1876,36 +1900,6 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
-
-    def _liberar_reproductor_galeria() -> None:
-        try:
-            if TIENE_VIDEO and isinstance(player_host.content, Video):
-                player_ref = player_host.content
-                try:
-                    player_ref.playlist = []
-                    player_ref.update()
-                except Exception:
-                    pass
-                player_host.content = ft.Column(
-                    [
-                        ft.Icon(ft.Icons.PLAY_CIRCLE_OUTLINE, size=18, color=MUTED),
-                        ft.Text("Elegí un clip de la lista", color=MUTED, size=12.5),
-                    ],
-                    spacing=8,
-                    tight=True,
-                    alignment=ft.MainAxisAlignment.CENTER,
-                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
-                )
-                try:
-                    page.update()
-                except Exception:
-                    pass
-                try:
-                    page.run_task(_pausar_video_async, player_ref)
-                except Exception:
-                    pass
-        except Exception:
-            pass
 
     def _borrar_ruta_con_reintentos(ruta: Path) -> None:
         ultimo_err = None

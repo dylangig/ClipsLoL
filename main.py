@@ -47,6 +47,10 @@ import ia_clientes
 import transcripcion
 import detector_jugadas
 import render_graficos
+try:
+    import detector_valorant
+except Exception:
+    detector_valorant = None
 
 try:
     import detector_ritmo
@@ -169,7 +173,33 @@ def _dividir_transcripcion(texto: str, max_chars: int) -> list[str]:
     return fragmentos or [texto]
 
 
-def _prompt_cortes(transcripcion_txt: str, fragmento_num: int, fragmento_total: int) -> str:
+def _prompt_cortes(transcripcion_txt: str, fragmento_num: int, fragmento_total: int,
+                   perfil_juego: dict | None = None) -> str:
+    if perfil_juego is None:
+        try:
+            import perfiles_juego as _pj
+            perfil_juego = _pj.obtener_perfil_juego()
+        except Exception:
+            perfil_juego = None
+    pj = perfil_juego if isinstance(perfil_juego, dict) else {}
+    rol_editor = str(pj.get('rol_editor') or 'TikTok/Reels de League of Legends')
+    ctx_jugador = str(pj.get('contexto_jugador') or 'GAMEPLAY REAL del jugador (Toplane, rango alto/competitivo)')
+    checklist = str(pj.get('checklist') or (
+        '- Teamfights y peleas de equipo\n'
+        '    - Pentakill, Quadra kill, Triple kill\n'
+        '    - Solokills / 1v1 ganados en la línea superior\n'
+        '    - Dives bajo torre y sobrevivir a ganks (2v1)\n'
+        '    - Tradeos con ventaja y chunks fuertes que obligan al rival a recall\n'
+        '    - Robos de objetivo (barón, dragón, heraldo)\n'
+        '    - Outplays mecánicos, escapes apretados y rotaciones clave'
+    ))
+    regla_lobby = str(pj.get('regla_lobby') or (
+        'PROHIBIDO CHAMP SELECT/MENÚS: Ignora selecciones de campeones, baneos, pantallas de carga y '
+        'charlas en el lobby. Solo acción en la Grieta del Invocador.'
+    ))
+    ej_razon = str(pj.get('ejemplo_razon') or 'Solokill limpia en la línea superior con reacción de hype.')
+    ej_titulo = str(pj.get('ejemplo_titulo') or 'Solokill 1v1 Toplane')
+
     contexto_ventana = ''
     if fragmento_total > 1:
         contexto_ventana = (
@@ -182,30 +212,22 @@ def _prompt_cortes(transcripcion_txt: str, fragmento_num: int, fragmento_total: 
             f'No inventes momentos fuera de este fragmento.'
         )
     return (
-        f'\n    Eres un editor de video profesional experto en TikTok/Reels de League of Legends.\n'
+        f'\n    Eres un editor de video profesional experto en {rol_editor}.\n'
         f'    Analiza esta transcripción de un stream de Twitch e identifica TODAS las interacciones importantes '
-        f'de GAMEPLAY REAL del jugador (Toplane, rango alto/competitivo).\n\n'
+        f'de {ctx_jugador}.\n\n'
         f'    ### OBJETIVO — COBERTURA COMPLETA:\n'
         f'    Devuelve TODOS los momentos destacados, no solo los mejores. Revisa el texto de principio a fin; '
         f'si crees que hay menos momentos de los esperados, revisa de nuevo antes de responder.\n'
         f'    {contexto_ventana}\n'
         f'    ### CHECKLIST de momentos a capturar (todos los que aparezcan):\n'
-        f'    - Teamfights y peleas de equipo\n'
-        f'    - Pentakill, Quadra kill, Triple kill\n'
-        f'    - Solokills / 1v1 ganados en la línea superior\n'
-        f'    - Dives bajo torre y sobrevivir a ganks (2v1)\n'
-        f'    - Tradeos con ventaja y chunks fuertes que obligan al rival a recall\n'
-        f'    - Robos de objetivo (barón, dragón, heraldo)\n'
-        f'    - Outplays mecánicos, escapes apretados y rotaciones clave\n\n'
+        f'    {checklist}\n\n'
         f'    ### REGLA DE DENSIDAD (MUY IMPORTANTE):\n'
-        f'    NO midas la importancia por la cantidad de texto. La selección de campeones y el chat en cola son '
-        f'bloques densos y aburridos de charla; una pentakill o una teamfight suelen ser gritos breves con muy '
+        f'    NO midas la importancia por la cantidad de texto. Los menús y el chat en cola son '
+        f'bloques densos y aburridos de charla; una jugada épica o clutch suelen ser gritos breves con muy '
         f'pocas líneas. Prioriza los picos de emoción (gritos, risas, "vamos", "nooo", exclamaciones) por encima '
         f'de la charla fluida.\n\n'
         f'    ### REGLAS ESTRICTAS:\n'
-        f'    1. PROHIBIDO CHAMP SELECT/MENÚS: Ignora selecciones de campeones, baneos, pantallas de carga y '
-        f'charlas en el lobby. Solo acción en la Grieta del Invocador. Tampoco repitas el mismo momento en dos '
-        f'clips ni generes clips solapados.\n'
+        f'    1. {regla_lobby} Tampoco repitas el mismo momento en dos clips ni generes clips solapados.\n'
         f'    2. MARCA EL CLÍMAX: Devuelve el tiempo exacto donde ocurre la kill, el robo o el pico de emoción. '
         f'NO agregues segundos de contexto antes o después, el sistema de renderizado lo hará automáticamente.\n'
         f'    3. TIEMPOS: Devuelve "inicio" y "fin" en formato "HH:MM:SS" copiando EXACTAMENTE las marcas de la '
@@ -217,11 +239,11 @@ def _prompt_cortes(transcripcion_txt: str, fragmento_num: int, fragmento_total: 
         f'    Devuelve ÚNICAMENTE un array JSON válido, sin markdown ni texto explicativo. Ejemplo exacto:\n'
         f'    [\n'
         f'      {{\n'
-        f'        "razon": "Solokill limpia en la línea superior con reacción de hype.",\n'
+        f'        "razon": "{ej_razon}",\n'
         f'        "score": 9,\n'
         f'        "inicio": "01:15:30",\n'
         f'        "fin": "01:15:40",\n'
-        f'        "titulo": "Solokill 1v1 Toplane"\n'
+        f'        "titulo": "{ej_titulo}"\n'
         f'      }}\n'
         f'    ]\n\n'
         f'    IMPORTANTE sobre el ejemplo: es SOLO una ilustración del formato. Sus tiempos ("01:15:30") y su '
@@ -323,14 +345,34 @@ def obtener_cortes_cohere(transcripcion_txt: str) -> list:
 
 
 # ------------------------------------------------------------------ Descarga, cola y render FFmpeg
+def _args_ytdlp_js_runtime() -> list[str]:
+    """Si node/deno están instalados, los habilita para evitar fallos de extracción en YouTube."""
+    if shutil.which('deno'):
+        return []
+    if shutil.which('node'):
+        return ['--js-runtimes', 'node']
+    return []
+
+
 def descargar_vod(url: str, video_path: Path) -> Path:
     if video_path.exists():
         print(f"⚡ El video ya está descargado. Reutilizando '{video_path.name}'.")
         return video_path
     os.makedirs(video_path.parent, exist_ok=True)
     print(f'⏳ Descargando VOD con yt-dlp: {url}')
+    cmd = [
+        'yt-dlp',
+        *_args_ytdlp_js_runtime(),
+        '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
+        '--merge-output-format', 'mp4',
+        '--no-playlist',
+        '--write-info-json',
+    ]
+    if FFMPEG_PATH:
+        cmd += ['--ffmpeg-location', str(Path(FFMPEG_PATH).parent)]
+    cmd += ['-o', str(video_path), url]
     subprocess.run(
-        ['yt-dlp', '-f', 'best', '--no-playlist', '--write-info-json', '-o', str(video_path), url],
+        cmd,
         check=True,
         creationflags=SUBPROCESS_CREATIONFLAGS,
     )
@@ -351,8 +393,16 @@ def buscar_srt(video_path: Path, srt_propio: Path = None) -> Path | None:
 
 
 def entrada_desde_url(url: str) -> dict:
+    cmd = [
+        'yt-dlp',
+        *_args_ytdlp_js_runtime(),
+        '--print', '%(id)s',
+        '--no-playlist',
+        '--skip-download',
+        url,
+    ]
     proc = subprocess.run(
-        ['yt-dlp', '--print', '%(id)s', '-f', 'best', '--no-playlist', url],
+        cmd,
         capture_output=True,
         text=True,
         creationflags=SUBPROCESS_CREATIONFLAGS,
@@ -397,6 +447,40 @@ def _extraer_fecha_vod(video_path: Path | str | None) -> str:
     return datetime.now().strftime("%Y-%m-%d")
 
 
+def _buscar_clip_existente_por_tiempo(
+    raiz_vod: Path,
+    inicio: float,
+    fin: float,
+    tol_s: float = 12.0,
+) -> Path | None:
+    """Devuelve video.mp4 si ya existe un clip en `raiz_vod` que cubre el mismo tramo temporal."""
+    if not raiz_vod.is_dir():
+        return None
+    for sub in sorted(raiz_vod.iterdir()):
+        if not sub.is_dir() or not sub.name.startswith('Clip_'):
+            continue
+        vp = sub / 'video.mp4'
+        mp = sub / 'metadata.json'
+        if not vp.is_file() or vp.stat().st_size <= 0 or not mp.is_file():
+            continue
+        try:
+            meta = json.loads(mp.read_text(encoding='utf-8'))
+            if not isinstance(meta, dict) or meta.get('inicio') is None or meta.get('fin') is None:
+                continue
+            c_ini = float(meta['inicio'])
+            c_fin = float(meta['fin'])
+        except Exception:
+            continue
+        # Coincidencia exacta/cercana o solape significativo (>= 60% del clip más corto)
+        if abs(c_ini - inicio) <= tol_s and abs(c_fin - fin) <= tol_s:
+            return vp
+        solape = min(fin, c_fin) - max(inicio, c_ini)
+        dur_min = max(1.0, min(fin - inicio, c_fin - c_ini))
+        if solape >= dur_min * 0.6:
+            return vp
+    return None
+
+
 def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
                         subcarpeta_partida: str | None = None) -> Path:
     inicio = max(0.0, float(corte['inicio']))
@@ -439,6 +523,13 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
     if output_path.exists() and output_path.stat().st_size > 0:
         print(f"⚡ Ya existe el clip '{titulo}', se omite el render.")
         return output_path
+    existente_por_tiempo = _buscar_clip_existente_por_tiempo(raiz_vod, inicio, fin)
+    if existente_por_tiempo is not None:
+        print(
+            f"♻️ Ya existe un clip para {inicio:.1f}-{fin:.1f}s ({existente_por_tiempo.parent.name}), "
+            f"se omite duplicado '{titulo}'."
+        )
+        return existente_por_tiempo
     ffmpeg_bin = str(FFMPEG_PATH or 'ffmpeg')
     cfg_render = _cargar_config_seguro()
     encoder = render_graficos._detectar_encoder_video(ffmpeg_bin)
@@ -449,6 +540,12 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
         )
     )
     usar_radar = bool(cfg_render.get('camara_dirigida', globals().get('CAMARA_DIRIGIDA', True)))
+    try:
+        import perfiles_juego as _pj_r
+        if not _pj_r.usa_radar_camara(cfg_render):
+            usar_radar = False
+    except Exception:
+        pass
     seguir_dano = bool(cfg_render.get('radar_seguir_dano', globals().get('RADAR_SEGUIR_DANO', True)))
     crop_x_expr = None
     _rc_mod = globals().get('radar_camara')
@@ -679,6 +776,20 @@ def crear_subtitulos_clip(srt_path: Path, inicio: float, fin: float, destino: Pa
     return ruta_srt
 
 
+def _hashtags_para_perfil_activo() -> str:
+    """Devuelve HASHTAGS de LoL o los hashtags_base del perfil activo para Valorant/Otros."""
+    try:
+        import perfiles_juego as _pj_h
+        pj = _pj_h.obtener_perfil_juego(_cargar_config_seguro())
+        if pj.get('id') != 'lol':
+            tags = [str(t).strip() for t in (pj.get('hashtags_base') or []) if str(t).strip()]
+            if tags:
+                return ' '.join(tags).lower()
+    except Exception:
+        pass
+    return HASHTAGS
+
+
 def guardar_metadatos(carpeta_clip: Path, titulo: str, razon: str, corte: dict | None = None) -> Path:
     """Escribe metadata.txt y metadata.json en la carpeta del clip con copy y ganchos para Galería/TikTok/Shorts."""
     meta_path = carpeta_clip / 'metadata.txt'
@@ -688,7 +799,8 @@ def guardar_metadatos(carpeta_clip: Path, titulo: str, razon: str, corte: dict |
     if not razon_limpia and isinstance(corte, dict):
         razon_limpia = str(corte.get('descripcion') or '').strip()
     razon_limpia = razon_limpia or 'Momento destacado del VOD.'
-    contenido = f'TÍTULO:\n{titulo}\n\nDESCRIPCIÓN / RAZÓN:\n{razon_limpia}\n\nHASHTAGS:\n{HASHTAGS}\n'
+    hashtags_activos = _hashtags_para_perfil_activo()
+    contenido = f'TÍTULO:\n{titulo}\n\nDESCRIPCIÓN / RAZÓN:\n{razon_limpia}\n\nHASHTAGS:\n{hashtags_activos}\n'
     carpeta_clip.mkdir(parents=True, exist_ok=True)
     with open(meta_path, 'w', encoding='utf-8') as f:
         f.write(contenido)
@@ -777,7 +889,7 @@ def guardar_metadatos(carpeta_clip: Path, titulo: str, razon: str, corte: dict |
             'inicio': corte.get('inicio'),
             'fin': corte.get('fin'),
             'momentos_rel': momentos_rel,
-            'hashtags': HASHTAGS,
+            'hashtags': hashtags_activos,
         }
         if isinstance(corte.get('sugerencia_ritmo'), dict):
             payload['sugerencia_ritmo'] = corte['sugerencia_ritmo']
@@ -1477,7 +1589,13 @@ def procesar_vod(entry: dict) -> list:
                 for c in cortes if isinstance(c, dict)
             )
             _hay_eventos = False
-            if not _tiene_logger:
+            _usa_logger_cache = True
+            try:
+                import perfiles_juego as _pj_c
+                _usa_logger_cache = bool(_pj_c.usa_logger_cliente(_cargar_config_seguro()))
+            except Exception:
+                pass
+            if _usa_logger_cache and not _tiene_logger:
                 try:
                     _hay_eventos = bool(
                         detector_jugadas.hay_partidas_eventos_lol_para_vod(video_path, duracion_total)
@@ -1505,16 +1623,28 @@ def procesar_vod(entry: dict) -> list:
         if cortes and not _recalculado_logger:
             print(f"⚡ Cortes cacheados ({len(cortes)}) en '{video_path.with_suffix('.cortes.json').name}'. Saltando detección (borrá ese archivo para recalcular).")
         elif not cortes:
-            # Fuente principal: Eventos_LoL (lol_logger). Respaldo: Whisper + IA.
-            cortes_logger, srt_logger = (None, srt_path)
+            # Fuente principal (solo perfil LoL): Eventos_LoL (lol_logger). Respaldo / otros juegos: Whisper + IA.
+            _usar_logger_perfil = True
+            _nombre_perfil_activo = "League of Legends"
             try:
-                cortes_logger, srt_logger = detector_jugadas.obtener_cortes_cliente(
-                    video_path, duracion_total, srt_path=srt_path
-                )
-                for _k_t in ("Whisper", "Eventos", "Visión", "Cortes"):
-                    tiempos_etapas[_k_t] += float(detector_jugadas.ULTIMOS_TIEMPOS_CLIENTE.get(_k_t, 0.0))
-            except Exception as e:
-                print(f'⚠️ Error leyendo Eventos_LoL: {e}')
+                import perfiles_juego as _pj_d
+                _pj_info = _pj_d.obtener_perfil_juego(_cargar_config_seguro())
+                _usar_logger_perfil = bool(_pj_info.get("usar_logger", True))
+                _nombre_perfil_activo = str(_pj_info.get("nombre") or _nombre_perfil_activo)
+            except Exception:
+                pass
+            cortes_logger, srt_logger = (None, srt_path)
+            if _usar_logger_perfil:
+                try:
+                    cortes_logger, srt_logger = detector_jugadas.obtener_cortes_cliente(
+                        video_path, duracion_total, srt_path=srt_path
+                    )
+                    for _k_t in ("Whisper", "Eventos", "Visión", "Cortes"):
+                        tiempos_etapas[_k_t] += float(detector_jugadas.ULTIMOS_TIEMPOS_CLIENTE.get(_k_t, 0.0))
+                except Exception as e:
+                    print(f'⚠️ Error leyendo Eventos_LoL: {e}')
+            else:
+                print(f'🎮 Perfil activo "{_nombre_perfil_activo}": detectando jugadas con Whisper + IA (sin logger LoL, encuadre centrado).')
             if srt_logger is not None:
                 srt_path = srt_logger
             if cortes_logger:
@@ -1523,6 +1653,30 @@ def procesar_vod(entry: dict) -> list:
                 _recalculado_logger = True
                 print(f'✅ Cortes desde Eventos_LoL ({len(cortes)}).')
             else:
+                if srt_path is None and not _usar_logger_perfil:
+                    # Perfil Valorant / Otro juego: escanear energía de audio primero (~segundos) y
+                    # transcribir SOLO las ventanas candidatas en batch (1 sola carga de Whisper).
+                    try:
+                        import detector_fps_audio as _dfa
+                        t_aud0 = time.perf_counter()
+                        print("🔊 Escaneando picos de audio/energía para evitar transcribir todo el VOD...")
+                        ventanas_aud = _dfa.detectar_ventanas_energia_audio(
+                            video_path,
+                            duracion_total,
+                            ffmpeg_bin=str(FFMPEG_PATH or 'ffmpeg'),
+                        )
+                        tiempos_etapas["Eventos"] += time.perf_counter() - t_aud0
+                        if ventanas_aud:
+                            print(
+                                f"🎯 Audio detectó {len(ventanas_aud)} ventana(s) candidata(s) "
+                                f"({sum(f - i for i, f in ventanas_aud) / 60.0:.1f} min vs "
+                                f"{duracion_total / 60.0:.1f} min del VOD)."
+                            )
+                            t_wh_fb = time.perf_counter()
+                            srt_path = transcripcion.transcribir_ventanas(video_path, ventanas_aud)
+                            tiempos_etapas["Whisper"] += time.perf_counter() - t_wh_fb
+                    except Exception as e_aud:
+                        print(f"⚠️ Escaneo rápido de audio no disponible ({e_aud}); usando transcripción completa.")
                 if srt_path is None:
                     t_wh_fb = time.perf_counter()
                     srt_path = generar_srt_nativo(video_path)
@@ -1630,19 +1784,26 @@ def procesar_vod(entry: dict) -> list:
                 corte_final['inicio'] = max(0.0, corte_final['fin'] - tope_corte)
         except (TypeError, ValueError):
             pass
-        # Bloque 3: arranque muerto / cola muerta. Con margen manual solo se guarda la sugerencia
-        # en metadata.json (sin tocar bordes). Va antes del render, así subtítulos, momentos_rel,
-        # radar y el único pase de inyectar_overlays_clip ya usan el rango definitivo.
+        # Bloque 3: arranque muerto / cola muerta. En LoL con margen manual solo se guarda la sugerencia
+        # en metadata.json (sin tocar bordes). En perfiles no-LoL (Valorant/Otro) se aplica siempre
+        # para eliminar arranque estático y cola muerta de reacción post-ronda.
+        _perfil_clip_id = "lol"
+        try:
+            import perfiles_juego as _pj_c
+            _perfil_clip_id = str(_pj_c.obtener_perfil_juego(_cfg_tope).get("id") or "lol")
+        except Exception:
+            _perfil_clip_id = "lol"
         if detector_ritmo is not None and not usar_corte_completo:
             try:
                 if not _bloques_ritmo_listos:
                     _bloques_ritmo_listos = True
                     if srt_path is not None and Path(srt_path).exists():
                         _bloques_ritmo = _parsear_srt(Path(srt_path).read_text(encoding='utf-8-sig'))
+                _aplicar_ritmo = (not modo_margen_manual_activo(_cfg_tope)) or (_perfil_clip_id != "lol")
                 detector_ritmo.aplicar_ritmo_a_corte(
                     corte_final,
                     bloques=_bloques_ritmo,
-                    aplicar=not modo_margen_manual_activo(_cfg_tope),
+                    aplicar=_aplicar_ritmo,
                     duracion_vod=duracion_total,
                 )
                 _sug_r = corte_final.get('sugerencia_ritmo') or {}
@@ -1653,6 +1814,21 @@ def procesar_vod(entry: dict) -> list:
                           f"{_sug_r.get('motivo_fin') if _sug_r.get('ajustar_fin') else ''})")
             except Exception as e_rit:
                 print(f"⚠️ Aviso evaluando ritmo del clip: {e_rit}")
+        if _perfil_clip_id == "valorant" and detector_valorant is not None and not usar_corte_completo:
+            try:
+                _res_val = detector_valorant.refinar_corte_valorant(
+                    video_path,
+                    corte_final,
+                    ffmpeg_bin=str(FFMPEG_PATH or "ffmpeg"),
+                )
+                if _res_val.get("aplicado"):
+                    _mot_val = " | ".join(_res_val.get("motivos") or [])
+                    print(
+                        f"🎯 [Valorant] Corte refinado: {corte_final['inicio']:.1f}s - {corte_final['fin']:.1f}s"
+                        + (f" ({_mot_val})" if _mot_val else "")
+                    )
+            except Exception as e_val:
+                print(f"⚠️ Aviso refinando corte Valorant: {e_val}")
         t_ren0 = time.perf_counter()
         try:
             try:

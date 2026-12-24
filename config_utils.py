@@ -328,6 +328,7 @@ DEFAULTS_CONFIG_NUEVOS = {
     "quemar_gancho_video": True,
     "quemar_cta_cierre": True,
     "ab_layout": "off",
+    "perfil_juego": "lol",
 }
 
 

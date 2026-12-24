@@ -20,6 +20,15 @@ from config_utils import (
 )
 
 
+def _resolver_idioma_whisper() -> str:
+    """Devuelve 'es' para LoL o 'auto' para Valorant/Otro según el perfil de juego activo."""
+    try:
+        import perfiles_juego as _pj
+        return _pj.obtener_idioma_whisper()
+    except Exception:
+        return str(WHISPER_LANGUAGE or "es")
+
+
 def _parsear_srt(texto: str) -> list[dict]:
     """Parsea un archivo SRT y devuelve una lista de bloques {'inicio', 'fin', 'texto'}."""
     bloques: list[dict] = []
@@ -207,13 +216,14 @@ def _whispercpp_correr(wav_path: Path, salida_base: str, modelo: Path, prefijo: 
     Intenta usar --prompt con vocabulario LoL/rioplatense; si el binario no lo soporta, reintenta sin él."""
     srt_generado = Path(salida_base + ".srt")
     hilos = min(8, os.cpu_count() or 4)
+    lang_w = _resolver_idioma_whisper()
 
     def _correr(usar_prompt: bool) -> tuple[int, list[str]]:
         cmd = [
             str(WHISPER_CPP_CLI),
             "-m", str(modelo),
             "-f", str(wav_path),
-            "-l", WHISPER_LANGUAGE,
+            "-l", lang_w,
             "-t", str(hilos),
             "-mc", "0",
             "-osrt",
@@ -519,9 +529,11 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path, prompt_override
     wav_fallback: Path | None = None
     try:
         t_inf0 = time.perf_counter()
+        _lang_w = _resolver_idioma_whisper()
+        _lang_fw = None if _lang_w == "auto" else _lang_w
         try:
             segments, info = model.transcribe(
-                str(video_path), beam_size=2, language=WHISPER_LANGUAGE,
+                str(video_path), beam_size=2, language=_lang_fw,
                 vad_filter=usar_vad, initial_prompt=(prompt_override if prompt_override else WHISPER_INITIAL_PROMPT),
                 word_timestamps=bool(word_timestamps),
             )
@@ -540,7 +552,7 @@ def _transcribir_fasterwhisper(video_path: Path, srt_path: Path, prompt_override
                 raise RuntimeError(f"El video no tiene pista de audio válida ({exc_dec})") from exc_dec
             t_inf0 = time.perf_counter()
             segments, info = model.transcribe(
-                str(wav_fallback), beam_size=2, language=WHISPER_LANGUAGE,
+                str(wav_fallback), beam_size=2, language=_lang_fw,
                 vad_filter=usar_vad, initial_prompt=(prompt_override if prompt_override else WHISPER_INITIAL_PROMPT),
                 word_timestamps=bool(word_timestamps),
             )
@@ -650,6 +662,24 @@ def _segundos_de_marca_srt(marca: str) -> float | None:
     return h * 3600 + mi * 60 + s + ms / 1000
 
 
+def _resolver_prompts_whisper_perfil(campeones_prompt: list[str] | None = None) -> tuple[str, str]:
+    base_cpp = WHISPER_PROMPT
+    base_fw = WHISPER_INITIAL_PROMPT
+    try:
+        import perfiles_juego as _pj
+        p_cpp, p_fw = _pj.obtener_whisper_prompts()
+        if p_cpp:
+            base_cpp = p_cpp
+        if p_fw:
+            base_fw = p_fw
+    except Exception:
+        pass
+    return (
+        construir_prompt_con_campeones(base_cpp, campeones_prompt),
+        construir_prompt_con_campeones(base_fw, campeones_prompt),
+    )
+
+
 def generar_srt_nativo(video_path: Path, campeones_prompt: list[str] | None = None,
                        progress_callback=None) -> Path | None:
     """Genera el .srt del VOD si no existe, usando el backend configurado."""
@@ -658,8 +688,7 @@ def generar_srt_nativo(video_path: Path, campeones_prompt: list[str] | None = No
         print(f"⚡ El archivo SRT ya existe. Reutilizando '{srt_path.name}'.")
         return srt_path
 
-    prompt_cpp = construir_prompt_con_campeones(WHISPER_PROMPT, campeones_prompt)
-    prompt_fw = construir_prompt_con_campeones(WHISPER_INITIAL_PROMPT, campeones_prompt)
+    prompt_cpp, prompt_fw = _resolver_prompts_whisper_perfil(campeones_prompt)
 
     backend = TRANSCRIBE_BACKEND
     intentos: list[tuple[str, Path | None]] = []
@@ -746,8 +775,7 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], 
     Se guarda en <vod>.ventanas/ventanas.srt para que no se confunda con una transcripción completa."""
     if not ventanas:
         return None
-    prompt_cpp = construir_prompt_con_campeones(WHISPER_PROMPT, campeones_prompt)
-    prompt_fw = construir_prompt_con_campeones(WHISPER_INITIAL_PROMPT, campeones_prompt)
+    prompt_cpp, prompt_fw = _resolver_prompts_whisper_perfil(campeones_prompt)
 
     t_total_0 = time.perf_counter()
     extraccion_s = 0.0
@@ -964,8 +992,10 @@ def transcribir_ventanas(video_path: Path, ventanas: list[tuple[float, float]], 
                                 raise
                     if not usar_cpp:
                         t_inf0 = time.perf_counter()
+                        _lang_v = _resolver_idioma_whisper()
+                        _lang_fw_v = None if _lang_v == "auto" else _lang_v
                         segments, _info = fw_model.transcribe(
-                            str(wav), beam_size=2, language=WHISPER_LANGUAGE,
+                            str(wav), beam_size=2, language=_lang_fw_v,
                             vad_filter=usar_vad, initial_prompt=prompt_fw,
                         )
                         bloques_v = []
