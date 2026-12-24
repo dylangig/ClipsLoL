@@ -142,7 +142,7 @@ def construir_vista_biblioteca(
                         icon_size=16,
                         width=28,
                         height=28,
-                        icon_color=RED,
+                        style=ft.ButtonStyle(color={ft.ControlState.HOVERED: RED, ft.ControlState.DEFAULT: MUTED}),
                         tooltip="Eliminar",
                         on_click=lambda e, t=texto: on_delete(t),
                     ),

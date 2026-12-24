@@ -909,9 +909,9 @@ def construir_vista_procesar(ctx: dict) -> dict:
             pass
         mostrar_toast("Consola copiada al portapapeles", page=page)
 
-    btn_filtro_todo = ft.TextButton(content="Todo", on_click=lambda e: _set_filtro_consola("todo"))
-    btn_filtro_avisos = ft.TextButton(content="Avisos", on_click=lambda e: _set_filtro_consola("aviso"))
-    btn_filtro_errores = ft.TextButton(content="Errores", on_click=lambda e: _set_filtro_consola("error"))
+    btn_filtro_todo = ft.TextButton(content="Todo", style=ft.ButtonStyle(color="#B1A9FF"), on_click=lambda e: _set_filtro_consola("todo"))
+    btn_filtro_avisos = ft.TextButton(content="Avisos", style=ft.ButtonStyle(color=MUTED), on_click=lambda e: _set_filtro_consola("aviso"))
+    btn_filtro_errores = ft.TextButton(content="Errores", style=ft.ButtonStyle(color=MUTED), on_click=lambda e: _set_filtro_consola("error"))
 
     def _set_filtro_consola(modo: str) -> None:
         filtro_consola["modo"] = modo
@@ -1068,18 +1068,21 @@ def construir_vista_procesar(ctx: dict) -> dict:
             [
                 btn_logger,
                 ft.TextButton(
-                    content="Abrir carpeta de eventos",
+                    content="Abrir carpeta",
                     icon=ft.Icons.FOLDER,
+                    icon_color=MUTED,
+                    style=ft.ButtonStyle(color=MUTED),
                     on_click=lambda e: (abrir_en_explorador(eventos_dir_fn()), page.update()),
                 ),
             ],
-            spacing=10,
+            spacing=8,
+            wrap=True,
         ),
     )
 
     # ---------------------------------------------------------- Vigilancia automática
     vigilar_switch = ft.Switch(
-        label="Vigilar carpeta VODs (Auto-iniciar al terminar OBS)",
+        label="Vigilar VODs (auto-iniciar con OBS)",
         value=bool(config.get("vigilar_vods", False)),
         active_color=GOLD,
     )

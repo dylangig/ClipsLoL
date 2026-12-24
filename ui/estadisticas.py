@@ -562,7 +562,7 @@ def construir_vista_estadisticas(
                         )
                     )
             for rec in ins.get("recomendaciones") or []:
-                ana_insights.controls.append(ft.Text(f"• {rec}", size=12, color=GOLD if ins.get("hay_datos") else MUTED))
+                ana_insights.controls.append(ft.Text(f"• {rec}", size=12, color="#B1A9FF" if ins.get("hay_datos") else MUTED))
         if update:
             try:
                 page.update()

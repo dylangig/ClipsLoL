@@ -846,21 +846,21 @@ def construir_vista_config(ctx: dict) -> dict:
     )
     watermark_platform = ft.Dropdown(
         label="Plataforma",
-        width=160,
-        height=40,
+        width=155,
+        dense=True,
         options=[ft.DropdownOption(k) for k in ("Twitch", "Kick", "YouTube", "TikTok", "Sin icono")],
         value=str(config.get("plataforma_watermark", "Twitch") or "Twitch"),
     )
     watermark_name = campo(
         "Usuario / Canal",
         value=str(config.get("nombre_watermark", "") or ""),
-        width=220,
+        width=210,
     )
     import render_graficos as _rg_wm_init
     watermark_estilo = ft.Dropdown(
         label="Estilo del logo / marca",
-        width=260,
-        height=40,
+        width=270,
+        dense=True,
         options=[ft.DropdownOption(k, lbl) for k, lbl in _rg_wm_init.listar_estilos_watermark()],
         value=_rg_wm_init.obtener_estilo_watermark_activo(config),
     )
@@ -2272,58 +2272,76 @@ def construir_vista_config(ctx: dict) -> dict:
         ),
     )
 
-    # Secciones de contenido
+    # Secciones de contenido (5 pestañas horizontales — elimina doble sidebar para ganar +210px de ancho)
     sec_proveedores = ft.Column([tarjeta_proveedores], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
     sec_parametros = ft.Column([tarjeta_parametros], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
-    sec_encuadre = ft.Column([tarjeta_encuadre, tarjeta_estilo_texto], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
+    sec_encuadre = ft.Column([tarjeta_encuadre], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
+    sec_textos = ft.Column([tarjeta_estilo_texto], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
     sec_avanzado = ft.Column([tarjeta_avanzado_general, tarjeta_whisper_modelo, tarjeta_respaldos, tarjeta_actualizaciones], scroll=ft.ScrollMode.AUTO, expand=True, spacing=14)
 
     config_content = ft.Container(expand=True, content=sec_proveedores)
+    _TABS_CONFIG = [
+        ("Proveedores de IA", ft.Icons.BOLT, sec_proveedores),
+        ("Parámetros de corte", ft.Icons.TUNE, sec_parametros),
+        ("Encuadre y overlay", ft.Icons.CROP, sec_encuadre),
+        ("Textos y fuentes", ft.Icons.FONT_DOWNLOAD, sec_textos),
+        ("Avanzado", ft.Icons.SETTINGS_APPLICATIONS, sec_avanzado),
+    ]
+    _btns_tabs_cfg: dict[str, ft.Button] = {}
 
     def _ir_seccion_config(nombre: str) -> None:
-        mapa = {
-            "Proveedores de IA": sec_proveedores,
-            "Parámetros de corte": sec_parametros,
-            "Encuadre y overlay": sec_encuadre,
-            "Avanzado": sec_avanzado,
-        }
+        mapa = {nom: sec for nom, _ico, sec in _TABS_CONFIG}
+        objetivo = nombre if nombre in mapa else "Proveedores de IA"
         try:
-            config_content.content = mapa.get(nombre, sec_proveedores)
+            config_content.content = mapa[objetivo]
         except Exception:
             pass
+        for nom, bt in _btns_tabs_cfg.items():
+            act = nom == objetivo
+            bt.bgcolor = ft.Colors.with_opacity(0.14, GOLD) if act else SURFACE_ALT
+            bt.color = "#B1A9FF" if act else MUTED
+            bt.icon_color = "#B1A9FF" if act else MUTED
+            bt.style = ft.ButtonStyle(
+                shape=ft.RoundedRectangleBorder(radius=9),
+                side=ft.BorderSide(1, ft.Colors.with_opacity(0.35, GOLD) if act else BORDER),
+                elevation=0,
+                padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+                text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600 if act else ft.FontWeight.W_500),
+            )
         try:
             page.update()
         except Exception:
             pass
 
-    def _btn_seccion(texto: str) -> ft.Button:
-        return ft.Button(
-            content=texto,
-            height=36,
+    for idx_tc, (nom_tc, ico_tc, _sec_tc) in enumerate(_TABS_CONFIG):
+        act0 = idx_tc == 0
+        _btns_tabs_cfg[nom_tc] = ft.Button(
+            content=nom_tc,
+            icon=ico_tc,
+            icon_color="#B1A9FF" if act0 else MUTED,
+            height=34,
+            bgcolor=ft.Colors.with_opacity(0.14, GOLD) if act0 else SURFACE_ALT,
+            color="#B1A9FF" if act0 else MUTED,
             style=ft.ButtonStyle(
-                shape=ft.RoundedRectangleBorder(radius=8),
+                shape=ft.RoundedRectangleBorder(radius=9),
+                side=ft.BorderSide(1, ft.Colors.with_opacity(0.35, GOLD) if act0 else BORDER),
                 elevation=0,
-                padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+                padding=ft.Padding.symmetric(horizontal=12, vertical=6),
+                text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_600 if act0 else ft.FontWeight.W_500),
             ),
-            on_click=lambda e, t=texto: _ir_seccion_config(t),
+            on_click=lambda e, t=nom_tc: _ir_seccion_config(t),
         )
 
-    config_rail = ft.Container(
-        width=200,
+    config_tabs_bar = ft.Container(
         bgcolor=SURFACE,
         border=ft.Border.all(1, BORDER),
         border_radius=12,
-        padding=10,
-        content=ft.Column(
-            [
-                ft.Text("Configuración", size=13, weight=ft.FontWeight.BOLD, color=TEXT),
-                ft.Divider(height=1, color=BORDER),
-                _btn_seccion("Proveedores de IA"),
-                _btn_seccion("Parámetros de corte"),
-                _btn_seccion("Encuadre y overlay"),
-                _btn_seccion("Avanzado"),
-            ],
-            spacing=6,
+        padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+        content=ft.Row(
+            list(_btns_tabs_cfg.values()),
+            spacing=8,
+            wrap=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )
 
@@ -2339,8 +2357,11 @@ def construir_vista_config(ctx: dict) -> dict:
                 ft.Button(
                     content="Descartar",
                     height=36,
+                    bgcolor=SURFACE_ALT,
+                    color=TEXT,
                     style=ft.ButtonStyle(
                         shape=ft.RoundedRectangleBorder(radius=8),
+                        side=ft.BorderSide(1, BORDER),
                         elevation=0,
                         padding=ft.Padding.symmetric(horizontal=14, vertical=6),
                     ),
@@ -2367,7 +2388,8 @@ def construir_vista_config(ctx: dict) -> dict:
 
     vista_config = ft.Column(
         [
-            ft.Row([config_rail, config_content], expand=True, spacing=10),
+            config_tabs_bar,
+            config_content,
             config_bottom_bar,
         ],
         spacing=10,

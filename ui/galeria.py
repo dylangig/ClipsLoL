@@ -1872,9 +1872,9 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 )
             )
         _thumb_path = None
-        for _cand_th in ("portada.png", "miniatura.png"):
+        for _cand_th in ("portada.png", "miniatura.png", "thumb.jpg"):
             _p_th = carpeta / _cand_th
-            if _p_th.is_file():
+            if _p_th.is_file() and _p_th.stat().st_size > 200:
                 _thumb_path = _p_th
                 break
         if _thumb_path is not None:
@@ -1892,10 +1892,38 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 width=30,
                 height=40,
                 border_radius=6,
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                border=ft.Border.all(1, BORDER),
                 bgcolor=ft.Colors.with_opacity(0.14, GOLD),
                 alignment=ft.Alignment.CENTER,
                 content=ft.Icon(ft.Icons.PLAY_ARROW, size=16, color=GOLD),
             )
+            _vid_th = carpeta / "video.mp4"
+            _dst_th = carpeta / "thumb.jpg"
+            if _vid_th.is_file() and not _dst_th.exists():
+                def _gen_thumb_bg(vp_t=_vid_th, dp_t=_dst_th, box_t=_thumb_ctrl) -> None:
+                    try:
+                        ff_t = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
+                        flags_t = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if os.name == "nt" else 0
+                        subprocess.run(
+                            [str(ff_t), "-y", "-ss", "1.5", "-i", str(vp_t), "-vframes", "1",
+                             "-vf", "scale=90:-1", "-q:v", "6", "-loglevel", "error", str(dp_t)],
+                            capture_output=True,
+                            timeout=10,
+                            creationflags=flags_t,
+                        )
+                        if dp_t.is_file() and dp_t.stat().st_size > 200:
+                            def _swap_ui() -> None:
+                                try:
+                                    box_t.bgcolor = CONSOLA_BG
+                                    box_t.content = ft.Image(src=str(dp_t), width=30, height=40, fit=ft.BoxFit.COVER)
+                                    box_t.update()
+                                except Exception:
+                                    pass
+                            _dispatch_ui(_swap_ui)
+                    except Exception:
+                        pass
+                threading.Thread(target=_gen_thumb_bg, daemon=True).start()
         return ft.Container(
             border_radius=8,
             ink=True,
@@ -3430,7 +3458,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
     )
 
     btn_recortar_gal = boton("Recortar Video", icono=ft.Icons.CONTENT_CUT, primario=True, on_click=lambda e: recortar_clip_galeria())
-    btn_restaurar_gal = boton("Restaurar Original", icono=ft.Icons.RESTORE, on_click=lambda e: restaurar_original_galeria())
+    btn_restaurar_gal = boton("Restaurar", icono=ft.Icons.RESTORE, on_click=lambda e: restaurar_original_galeria())
     btn_sugerir_gal = boton("Sugerir corte", icono=ft.Icons.AUTO_FIX_HIGH, on_click=lambda e: sugerir_corte_galeria())
     _actualizar_restaurar_gal()
 
@@ -3885,7 +3913,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     [
                         ft.Row([gal_inicio_lbl, gal_sel_lbl, gal_fin_lbl], spacing=12),
                         gal_range_slider,
-                        ft.Row([gal_duracion, btn_sugerir_gal, btn_recortar_gal, btn_restaurar_gal], spacing=8),
+                        ft.Row([gal_duracion, btn_sugerir_gal, btn_recortar_gal, btn_restaurar_gal], spacing=8, wrap=True),
                     ],
                     spacing=4,
                 ),
