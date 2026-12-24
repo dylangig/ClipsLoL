@@ -1871,6 +1871,31 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     content=ft.Text(f"v{max(2, ver_n)}", size=9.5, weight=ft.FontWeight.W_600, color=CYAN),
                 )
             )
+        _thumb_path = None
+        for _cand_th in ("portada.png", "miniatura.png"):
+            _p_th = carpeta / _cand_th
+            if _p_th.is_file():
+                _thumb_path = _p_th
+                break
+        if _thumb_path is not None:
+            _thumb_ctrl: ft.Control = ft.Container(
+                width=30,
+                height=40,
+                border_radius=6,
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                border=ft.Border.all(1, BORDER),
+                bgcolor=CONSOLA_BG,
+                content=ft.Image(src=str(_thumb_path), width=30, height=40, fit=ft.BoxFit.COVER),
+            )
+        else:
+            _thumb_ctrl = ft.Container(
+                width=30,
+                height=40,
+                border_radius=6,
+                bgcolor=ft.Colors.with_opacity(0.14, GOLD),
+                alignment=ft.Alignment.CENTER,
+                content=ft.Icon(ft.Icons.PLAY_ARROW, size=16, color=GOLD),
+            )
         return ft.Container(
             border_radius=8,
             ink=True,
@@ -1878,14 +1903,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
             on_click=lambda e, c=carpeta, g=grupo, h=etiqueta_header: seleccionar_clip(c, g, h),
             content=ft.Row(
                 [
-                    ft.Container(
-                        width=22,
-                        height=22,
-                        border_radius=6,
-                        bgcolor=ft.Colors.with_opacity(0.14, GOLD),
-                        alignment=ft.Alignment.CENTER,
-                        content=ft.Icon(ft.Icons.PLAY_ARROW, size=15, color=GOLD),
-                    ),
+                    _thumb_ctrl,
                     ft.Column(
                         [
                             ft.Text(
@@ -1929,7 +1947,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         icon_size=15,
                         width=26,
                         height=26,
-                        icon_color=RED,
+                        style=ft.ButtonStyle(color={ft.ControlState.HOVERED: RED, ft.ControlState.DEFAULT: MUTED}),
                         tooltip="Eliminar clip",
                         on_click=lambda e, c=carpeta, n=nombre: confirmar_eliminar_galeria(c, n, es_carpeta=False),
                     ),
@@ -2235,7 +2253,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                                 icon_size=15,
                                 width=26,
                                 height=26,
-                                icon_color=RED,
+                                style=ft.ButtonStyle(color={ft.ControlState.HOVERED: RED, ft.ControlState.DEFAULT: MUTED}),
                                 tooltip="Eliminar carpeta completa",
                                 on_click=lambda e, d=ruta_dir_c, n=p_lbl: confirmar_eliminar_galeria(d, n, es_carpeta=True),
                             ),
@@ -3854,7 +3872,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         boton(
                             "Guardar",
                             icono=ft.Icons.SAVE,
-                            primario=True,
+                            primario=False,
                             on_click=lambda e: (
                                 _guardar_titulo_galeria(gal_titulo_edit.value),
                                 page.update(),

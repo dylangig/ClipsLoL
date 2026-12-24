@@ -38,7 +38,7 @@ a = Analysis(
     ] + fw_datas + tzdata_datas + flet_datas + flet_desktop_datas,
     hiddenimports=_COMMON_HIDDEN + [
         'ui', 'ui.tema', 'ui.procesar', 'ui.galeria', 'ui.publicador', 'ui.videos_largos', 'ui.biblioteca',
-        'ui.estadisticas', 'ui.config',
+        'ui.estadisticas', 'ui.config', 'ui.onboarding',
     ] + flet_desktop_hiddenimports,
     hookspath=[],
     hooksconfig={},

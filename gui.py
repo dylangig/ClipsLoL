@@ -2789,7 +2789,7 @@ def main(page: ft.Page) -> None:
             modal=True,
             title=ft.Text("Reiniciar aplicación"),
             content=ft.Text(
-                "¿Querés reiniciar ClipsLoL ahora?\n"
+                "¿Querés reiniciar Kira Clips ahora?\n"
                 "Se cerrarán los procesos activos (logger, motor o FFmpeg) y se volverá a abrir la app."
             ),
             actions=[
@@ -3077,6 +3077,18 @@ def main(page: ft.Page) -> None:
     ir_a(0)
     cargar_galeria()
     try:
+        from ui.onboarding import abrir_asistente_bienvenida, debe_mostrar_onboarding
+        if debe_mostrar_onboarding(config):
+            abrir_asistente_bienvenida(
+                page,
+                config,
+                guardar_config,
+                aplicar_perfil_fn=_aplicar_perfil_header,
+                log_fn=log,
+            )
+    except Exception:
+        pass
+    try:
         cargar_cola()
     except Exception:
         pass
@@ -3121,7 +3133,7 @@ def notificar_escritorio(titulo: str, mensaje: str) -> None:
     # winotify
     try:
         from winotify import Notification
-        toast = Notification(app_id="ClipsLoL", title=titulo, msg=mensaje)
+        toast = Notification(app_id="Kira Clips", title=titulo, msg=mensaje)
         toast.show()
         return
     except Exception:
@@ -3143,7 +3155,7 @@ def notificar_escritorio(titulo: str, mensaje: str) -> None:
             f"$texts[0].AppendChild($xml.CreateTextNode('{titulo}')) | Out-Null;"
             f"$texts[1].AppendChild($xml.CreateTextNode('{mensaje}')) | Out-Null;"
             "$toast = [Windows.UI.Notifications.ToastNotification]::new($xml);"
-            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('ClipsLoL').Show($toast)"
+            "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Kira Clips').Show($toast)"
         )
         subprocess.run(["powershell", "-NoProfile", "-Command", ps], creationflags=SIN_VENTANA, timeout=10)
     except Exception:

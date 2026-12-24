@@ -1586,7 +1586,23 @@ def _crear_imagen_overlay_rgba(texto, gameplay_y=590, font_size=None, estilo="ga
     bx1 = bx0 + box_w
     by1 = by0 + box_h
 
-    if not sin_caja:
+    if sin_caja:
+        # Halo difuso muy sutil detrás del texto para mantener 100% de legibilidad sobre flashes o teamfights
+        try:
+            from PIL import ImageFilter
+            halo = Image.new("RGBA", (w_canvas, h_canvas), (0, 0, 0, 0))
+            dh = ImageDraw.Draw(halo, "RGBA")
+            dh.rounded_rectangle(
+                [max(0, bx0 + 16), max(0, by0 + 10), min(w_canvas, bx1 - 16), min(h_canvas, by1 - 10)],
+                radius=28,
+                fill=(0, 0, 0, 118),
+            )
+            halo = halo.filter(ImageFilter.GaussianBlur(radius=18))
+            img = Image.alpha_composite(img, halo)
+            draw = ImageDraw.Draw(img)
+        except Exception:
+            pass
+    else:
         if modo_tarjeta == "blanco_clean":
             fill_col = (255, 255, 255, 242)
             outline_col = (210, 214, 224, 220) if not es_cta else (ac_rgb + (245,))

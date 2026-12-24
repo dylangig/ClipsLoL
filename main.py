@@ -1310,18 +1310,31 @@ def inyectar_overlays_clip(video, gancho_texto=None, cta_texto=None, config=None
                 partes.append(f"[{last}]{filtro_zoom_ov}[{out_z}]")
                 last = out_z
             if quemar_gancho:
-                cmd += ["-i", str(hook_png)]
+                h_fade = min(0.15, max(0.05, hook_fin * 0.20))
+                h_out_st = max(0.0, hook_fin - h_fade)
+                cmd += ["-loop", "1", "-t", f"{hook_fin + 0.20:.2f}", "-i", str(hook_png)]
                 out_lbl = "v1" if (quemar_cta or filtro_barra_ov) else "vout"
                 partes.append(
-                    f"[{last}][{idx}:v]overlay=0:0:enable='between(t,0,{_fmt_tiempo_overlay(hook_fin)})':format=auto[{out_lbl}]"
+                    f"[{idx}:v]format=rgba,fade=t=in:st=0:d={h_fade:.2f}:alpha=1,"
+                    f"fade=t=out:st={h_out_st:.2f}:d={h_fade:.2f}:alpha=1[hf]"
+                )
+                partes.append(
+                    f"[{last}][hf]overlay=0:0:eof_action=pass:enable='between(t,0,{_fmt_tiempo_overlay(hook_fin)})':format=auto[{out_lbl}]"
                 )
                 last = out_lbl
                 idx += 1
             if quemar_cta:
-                cmd += ["-i", str(cta_png)]
+                c_dur = max(0.4, dur - cta_ini)
+                c_fade = min(0.15, max(0.05, c_dur * 0.20))
+                c_out_st = max(cta_ini, dur - c_fade)
+                cmd += ["-itsoffset", f"{cta_ini:.2f}", "-loop", "1", "-t", f"{c_dur + 0.20:.2f}", "-i", str(cta_png)]
                 out_c = "v2" if filtro_barra_ov else "vout"
                 partes.append(
-                    f"[{last}][{idx}:v]overlay=0:0:enable='between(t,{_fmt_tiempo_overlay(cta_ini)},{_fmt_tiempo_overlay(dur)})':format=auto[{out_c}]"
+                    f"[{idx}:v]format=rgba,fade=t=in:st={cta_ini:.2f}:d={c_fade:.2f}:alpha=1,"
+                    f"fade=t=out:st={c_out_st:.2f}:d={c_fade:.2f}:alpha=1[cf]"
+                )
+                partes.append(
+                    f"[{last}][cf]overlay=0:0:eof_action=pass:enable='between(t,{_fmt_tiempo_overlay(cta_ini)},{_fmt_tiempo_overlay(dur)})':format=auto[{out_c}]"
                 )
                 last = out_c
                 idx += 1

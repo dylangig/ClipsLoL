@@ -157,3 +157,26 @@ def test_retencion_keyword_highlight_barra_progreso_y_micro_zoom(tmp_path: Path)
     assert base64.b64decode(b64_bar)[:8] == b"\x89PNG\r\n\x1a\n"
 
 
+def test_onboarding_condicion_y_construccion(monkeypatch):
+    from ui import onboarding
+
+    for k in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENAI_API_KEY", "MISTRAL_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+
+    assert onboarding.debe_mostrar_onboarding({}) is True
+    assert onboarding.debe_mostrar_onboarding({"onboarding_completado": True}) is False
+    assert onboarding.debe_mostrar_onboarding({"proveedores": {"groq": "gsk_123"}}) is False
+
+    class _P:
+        overlay = []
+        def show_dialog(self, d): self.dlg = d
+        def pop_dialog(self): pass
+        def update(self): pass
+
+    p = _P()
+    cfg = {}
+    dlg = onboarding.abrir_asistente_bienvenida(p, cfg, lambda _c: None)
+    assert dlg is not None and getattr(p, "dlg", None) is dlg
+
+
+

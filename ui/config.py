@@ -548,7 +548,7 @@ def construir_vista_config(ctx: dict) -> dict:
         on_click=lambda e: limpiar_respaldos_click(),
     )
     auto_logger_switch = ft.Switch(
-        label="Auto-iniciar logger al abrir ClipsLoL",
+        label="Auto-iniciar logger al abrir Kira Clips",
         value=bool(config.get("auto_iniciar_logger", False)),
         active_color=GOLD,
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
@@ -1537,6 +1537,28 @@ def construir_vista_config(ctx: dict) -> dict:
             watermark_switch.value = bool(config.get("mostrar_watermark", watermark_switch.value))
             watermark_platform.value = str(config.get("plataforma_watermark", watermark_platform.value) or watermark_platform.value)
             watermark_name.value = str(config.get("nombre_watermark", watermark_name.value) or "")
+            try:
+                watermark_estilo.value = str(config.get("estilo_watermark", "original") or "original")
+            except Exception:
+                pass
+            try:
+                perfil_juego_dropdown.value = str(config.get("perfil_juego", "lol") or "lol")
+            except Exception:
+                pass
+            try:
+                _est_rev = _rg_cfg.obtener_estilo_texto_activo(config)
+                dd_fuente_texto.value = _est_rev["fuente"]
+                txt_fuente_custom.value = _est_rev["fuente_custom_path"]
+                dd_estilo_tarjeta.value = _est_rev["estilo_tarjeta"]
+                dd_color_acento_texto.value = _est_rev["color_acento"]
+                dd_ritmo_subtitulos.value = _est_rev["ritmo_subtitulos"]
+                slider_escala_texto.value = float(_est_rev["escala"])
+                sw_resaltar_kw.value = bool(_est_rev["resaltar_keywords"])
+                sw_barra_progreso.value = bool(_est_rev["barra_progreso"])
+                sw_micro_zoom_auto.value = bool(_est_rev["micro_zoom_auto"])
+                _actualizar_preview_estilo_texto()
+            except Exception:
+                pass
             cam_switch.value = bool(config.get("mostrar_camara", cam_switch.value))
             kda_switch.value = bool(config.get("mostrar_kda", kda_switch.value))
             preset_dropdown.value = config.get("layout_preset", preset_dropdown.value)
@@ -1738,7 +1760,7 @@ def construir_vista_config(ctx: dict) -> dict:
             lineas: list[str] = []
             try:
                 base_p = Path(base_dir_fn())
-                lineas.append(f"ClipsLoL v{_ver_actual} | frozen={bool(getattr(_sys, 'frozen', False))}")
+                lineas.append(f"Kira Clips v{_ver_actual} | frozen={bool(getattr(_sys, 'frozen', False))}")
                 lineas.append(f"OS: {platform.platform()} | Python: {platform.python_version()} | CPUs: {os.cpu_count()}")
                 try:
                     uso_d = _sh.disk_usage(str(base_p))
@@ -1845,6 +1867,18 @@ def construir_vista_config(ctx: dict) -> dict:
         visible=False,
         on_click=_descargar_e_instalar_click,
     )
+    def _reabrir_onboarding_click(_e=None) -> None:
+        try:
+            from ui.onboarding import abrir_asistente_bienvenida
+            abrir_asistente_bienvenida(page, config, guardar_config_fn, log_fn=log_fn)
+        except Exception as ex_ob:
+            log_fn(f"[ERROR] No se pudo abrir el asistente inicial: {ex_ob}")
+
+    btn_reabrir_onboarding = ft.OutlinedButton(
+        content="Asistente inicial",
+        icon=ft.Icons.WAVING_HAND_OUTLINED,
+        on_click=_reabrir_onboarding_click,
+    )
     tarjeta_actualizaciones = ft.Container(
         bgcolor=SURFACE,
         border=ft.Border.all(1, BORDER),
@@ -1855,7 +1889,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 ft.Text("Actualizaciones y diagnóstico", size=14, weight=ft.FontWeight.BOLD, color=TEXT),
                 upd_texto_estado,
                 upd_progreso,
-                ft.Row([btn_buscar_update, btn_descargar_update, btn_diagnostico], spacing=10, wrap=True),
+                ft.Row([btn_buscar_update, btn_descargar_update, btn_diagnostico, btn_reabrir_onboarding], spacing=10, wrap=True),
                 diag_texto_estado,
             ],
             spacing=8,
