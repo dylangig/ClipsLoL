@@ -4,19 +4,24 @@ import sys
 
 import flet as ft
 
-# ------------------------------------------------------------------ Paleta
-BG = "#070C14"
-SURFACE = "#0F1A2B"
-SURFACE_ALT = "#16263D"
-CONSOLA_BG = "#05090F"
-BORDER = "#22344D"
-GOLD = "#C8AA6E"
-CYAN = "#0AC8B9"
-TEXT = "#E6ECF5"
-MUTED = "#7E8FA6"
-GREEN = "#3DDC97"
-RED = "#FF5C7A"
-AMBER = "#F5A623"
+# ------------------------------------------------------------------ Paleta (Klyp — Deep Indigo)
+BG = "#0A0A0F"
+SURFACE = "#111118"
+SURFACE_ALT = "#181821"
+CONSOLA_BG = "#07070B"
+BORDER = "#25252F"
+ACCENT = "#5B5BD6"
+ACCENT_HOVER = "#6C6CE0"
+ACCENT_SOFT = "#B1A9FF"
+PRIMARY_BTN_BG = "#5B5BD6"
+PRIMARY_BTN_TEXT = "#FFFFFF"
+GOLD = ACCENT  # Alias retrocompatible usado en todas las vistas
+CYAN = "#9D9DAD"
+TEXT = "#EDEDF2"
+MUTED = "#9D9DAD"
+GREEN = "#4CC38A"
+RED = "#F2555A"
+AMBER = "#E8A33D"
 
 
 def _resolver_page(page=None):
@@ -37,8 +42,8 @@ def _resolver_page(page=None):
 
 # ------------------------------------------------------------------ Componentes
 def campo(label: str, **kwargs) -> ft.TextField:
-    normal = ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER))
-    enfocado = ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD))
+    normal = ft.OutlineInputBorder(border_radius=10, side=ft.BorderSide(1, BORDER))
+    enfocado = ft.OutlineInputBorder(border_radius=10, side=ft.BorderSide(1.5, GOLD))
     return ft.TextField(
         label=label,
         dense=True,
@@ -54,27 +59,28 @@ def campo(label: str, **kwargs) -> ft.TextField:
 
 
 def boton(texto: str, icono=None, primario: bool = False, **kwargs) -> ft.Button:
-    icon_col = kwargs.pop("icon_color", "#0A1018" if primario else TEXT)
+    icon_col = kwargs.pop("icon_color", PRIMARY_BTN_TEXT if primario else MUTED)
     return ft.Button(
         content=texto,
         icon=icono,
         icon_color=icon_col,
-        bgcolor=GOLD if primario else None,
-        color="#0A1018" if primario else TEXT,
+        bgcolor=PRIMARY_BTN_BG if primario else SURFACE_ALT,
+        color=PRIMARY_BTN_TEXT if primario else TEXT,
         style=ft.ButtonStyle(
             shape=ft.RoundedRectangleBorder(radius=10),
+            side=None if primario else ft.BorderSide(1, BORDER),
             elevation=0,
-            padding=ft.Padding.symmetric(horizontal=16, vertical=12),
+            padding=ft.Padding.symmetric(horizontal=16, vertical=11),
         ),
         **kwargs,
     )
 
 
-def tarjeta(*contenido: ft.Control, padding: int = 16, max_width: int | None = None) -> ft.Container:
+def tarjeta(*contenido: ft.Control, padding: int = 18, max_width: int | None = None) -> ft.Container:
     return ft.Container(
         bgcolor=SURFACE,
         border=ft.Border.all(1, BORDER),
-        border_radius=12,
+        border_radius=14,
         padding=padding,
         max_width=max_width,
         content=ft.Column(list(contenido), spacing=12, tight=True),

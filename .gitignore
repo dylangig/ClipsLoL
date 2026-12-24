@@ -36,3 +36,4 @@ radar_out/
 radar_runs/
 golden/
 _ref_main_nov26.py
+.agent/

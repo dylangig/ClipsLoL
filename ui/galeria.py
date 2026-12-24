@@ -3902,8 +3902,16 @@ def construir_vista_galeria(ctx: dict) -> dict:
         gal_host_flujo.content = gal_vistas_flujo[idx_g]
         for j, bt in enumerate(gal_btns_flujo):
             act = j == idx_g
-            bt.bgcolor = GOLD if act else SURFACE_ALT
-            bt.color = "#0A1018" if act else MUTED
+            bt.bgcolor = ft.Colors.with_opacity(0.14, GOLD) if act else SURFACE_ALT
+            bt.color = "#B1A9FF" if act else MUTED
+            bt.icon_color = "#B1A9FF" if act else MUTED
+            bt.style = ft.ButtonStyle(
+                shape=ft.RoundedRectangleBorder(radius=8),
+                side=ft.BorderSide(1, ft.Colors.with_opacity(0.35, GOLD) if act else BORDER),
+                elevation=0,
+                padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                text_style=ft.TextStyle(size=11.5, weight=ft.FontWeight.W_600 if act else ft.FontWeight.W_500),
+            )
         try:
             page.update()
         except Exception:
@@ -3923,15 +3931,17 @@ def construir_vista_galeria(ctx: dict) -> dict:
             ft.Button(
                 content=etq_g,
                 icon=ico_g,
-                height=32,
-                bgcolor=GOLD if act_ini else SURFACE_ALT,
-                color="#0A1018" if act_ini else MUTED,
+                icon_color="#B1A9FF" if act_ini else MUTED,
+                height=31,
+                bgcolor=ft.Colors.with_opacity(0.14, GOLD) if act_ini else SURFACE_ALT,
+                color="#B1A9FF" if act_ini else MUTED,
                 on_click=lambda _e, j=idx_g: _ir_paso_galeria(j),
                 style=ft.ButtonStyle(
-                    shape=ft.RoundedRectangleBorder(radius=9),
+                    shape=ft.RoundedRectangleBorder(radius=8),
+                    side=ft.BorderSide(1, ft.Colors.with_opacity(0.35, GOLD) if act_ini else BORDER),
                     elevation=0,
-                    padding=ft.Padding.symmetric(horizontal=11, vertical=4),
-                    text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_500),
+                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                    text_style=ft.TextStyle(size=11.5, weight=ft.FontWeight.W_600 if act_ini else ft.FontWeight.W_500),
                 ),
             )
         )
@@ -3947,11 +3957,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         ft.TextButton(
                             content="Abrir carpeta",
                             icon=ft.Icons.FOLDER_OPEN,
+                            icon_color=MUTED,
+                            style=ft.ButtonStyle(color=MUTED),
                             on_click=lambda e: abrir_en_explorador(clip_actual["carpeta"] or _clips_dir()),
                         ),
                         ft.TextButton(
                             content="Copiar metadata",
                             icon=ft.Icons.CONTENT_COPY,
+                            icon_color=MUTED,
+                            style=ft.ButtonStyle(color=MUTED),
                             on_click=copiar_metadata,
                         ),
                         ft.TextButton(

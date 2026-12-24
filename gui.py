@@ -2311,7 +2311,20 @@ def main(page: ft.Page) -> None:
         pass
     globals()["PAGE"] = page
     globals()["_PAGE"] = page
-    page.title = "Automatizador de Clips LoL"
+    page.title = "Kira Clips"
+    try:
+        if os.name == "nt":
+            import ctypes as _ctypes
+            _ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("dylangig.KiraClips.App")
+        for _cand_ico in (
+            Path(__file__).resolve().parent / "assets" / "icono.ico",
+            Path(getattr(sys, "_MEIPASS", "")) / "assets" / "icono.ico",
+        ):
+            if _cand_ico.is_file():
+                page.window.icon = str(_cand_ico)
+                break
+    except Exception:
+        pass
     page.theme_mode = ft.ThemeMode.DARK
     page.bgcolor = BG
     page.window.width = 1300
@@ -2639,9 +2652,15 @@ def main(page: ft.Page) -> None:
     contenido = ft.Container(content=vista_procesar, expand=True)
     botones_nav: list[ft.Button] = []
 
+    lbl_titulo_vista = ft.Text("Procesar", size=15, weight=ft.FontWeight.W_600, color=TEXT)
+
     def ir_a(indice: int) -> None:
         _vista_activa_idx["idx"] = indice
         contenido.content = vistas[indice]
+        try:
+            lbl_titulo_vista.value = NAV_ITEMS[indice][0]
+        except Exception:
+            pass
         if indice == IDX_PUBLICADOR:
             try:
                 refrescar_estado_plataformas()
@@ -2659,32 +2678,38 @@ def main(page: ft.Page) -> None:
                 pass
         for i, b in enumerate(botones_nav):
             activo = i == indice
-            b.bgcolor = GOLD if activo else None
-            b.color = "#0A1018" if activo else MUTED
+            b.bgcolor = ft.Colors.with_opacity(0.16, GOLD) if activo else ft.Colors.TRANSPARENT
+            b.color = TEXT if activo else MUTED
+            b.icon_color = "#B1A9FF" if activo else MUTED
         page.update()
 
     NAV_ITEMS = [
-        ("Procesar", ft.Icons.PLAY_CIRCLE_FILL),
-        ("Galería", ft.Icons.VIDEO_LIBRARY),
-        ("Publicador", ft.Icons.UPLOAD),
-        ("Videos Largos", ft.Icons.MOVIE_FILTER),
-        ("Biblioteca", ft.Icons.AUTO_STORIES),
-        ("Estadísticas", ft.Icons.BAR_CHART),
-        ("Configuración", ft.Icons.SETTINGS),
+        ("Procesar", ft.Icons.PLAY_CIRCLE_OUTLINE),
+        ("Galería", ft.Icons.VIDEO_LIBRARY_OUTLINED),
+        ("Publicador", ft.Icons.UPLOAD_ROUNDED),
+        ("Videos Largos", ft.Icons.MOVIE_FILTER_OUTLINED),
+        ("Biblioteca", ft.Icons.AUTO_STORIES_OUTLINED),
+        ("Estadísticas", ft.Icons.BAR_CHART_ROUNDED),
+        ("Configuración", ft.Icons.SETTINGS_OUTLINED),
     ]
     for indice, (texto, icono) in enumerate(NAV_ITEMS):
         botones_nav.append(
-            ft.Button(
+            ft.TextButton(
                 content=texto,
                 icon=icono,
+                icon_color=MUTED,
                 tooltip=texto,
-                height=32,
+                height=38,
+                width=184,
                 on_click=lambda e, i=indice: ir_a(i),
                 style=ft.ButtonStyle(
-                    shape=ft.RoundedRectangleBorder(radius=10),
+                    shape=ft.RoundedRectangleBorder(radius=9),
                     elevation=0,
-                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
-                    text_style=ft.TextStyle(size=12, weight=ft.FontWeight.W_500),
+                    bgcolor=ft.Colors.TRANSPARENT,
+                    overlay_color=ft.Colors.with_opacity(0.08, "#FFFFFF"),
+                    alignment=ft.Alignment.CENTER_LEFT,
+                    padding=ft.Padding.symmetric(horizontal=12, vertical=8),
+                    text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_500),
                 ),
             )
         )
@@ -2868,37 +2893,79 @@ def main(page: ft.Page) -> None:
     )
     chip_logger.visible = (_perfil_ini_key == "lol")
 
-    header_brand = ft.Row(
-        [ft.Icon(ft.Icons.SPORTS_ESPORTS, size=22, color=GOLD), ft.Text("ClipsLoL", size=14, weight=ft.FontWeight.BOLD, color=TEXT)],
-        spacing=5,
-        tight=True,
-    )
-    header_chips = ft.Row(
-        [chip_perfil_juego, chip_logger, chip_procesando, chip_proxima_pub, btn_reiniciar_app],
-        spacing=4,
+    _logo_klyp_ctrl: ft.Control = ft.Icon(ft.Icons.BOLT_ROUNDED, size=22, color=GOLD)
+    try:
+        for _cand_logo in (
+            Path(__file__).resolve().parent / "assets" / "kira_logo.png",
+            Path(getattr(sys, "_MEIPASS", "")) / "assets" / "kira_logo.png",
+        ):
+            if _cand_logo.is_file():
+                _logo_klyp_ctrl = ft.Image(src=str(_cand_logo), width=28, height=28, border_radius=7)
+                break
+    except Exception:
+        pass
+
+    _app_ver_lbl = str(getattr(updater, "APP_VERSION", "4.5.0") if updater is not None else "4.5.0")
+    sidebar_brand_txt = ft.Row(
+        [
+            ft.Text("Kira Clips", size=15.5, weight=ft.FontWeight.BOLD, color=TEXT),
+            ft.Container(
+                bgcolor=ft.Colors.with_opacity(0.14, GOLD),
+                border_radius=6,
+                padding=ft.Padding.symmetric(horizontal=6, vertical=1),
+                content=ft.Text(f"v{_app_ver_lbl}", size=10, color="#B1A9FF", weight=ft.FontWeight.W_600),
+            ),
+        ],
+        spacing=6,
         tight=True,
         vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
-    header_nav = ft.Container(
-        expand=True,
-        alignment=ft.Alignment.CENTER,
-        content=ft.Row(
-            botones_nav,
-            spacing=3,
-            tight=True,
-            alignment=ft.MainAxisAlignment.CENTER,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    header_brand = ft.Row(
+        [_logo_klyp_ctrl, sidebar_brand_txt],
+        spacing=9,
+        tight=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    sidebar_nav_col = ft.Column(
+        botones_nav,
+        spacing=4,
+        tight=True,
+    )
+    sidebar = ft.Container(
+        width=206,
+        bgcolor="#0D0D13",
+        border=ft.Border.all(1, BORDER),
+        border_radius=14,
+        padding=ft.Padding.symmetric(horizontal=10, vertical=14),
+        content=ft.Column(
+            [
+                ft.Container(content=header_brand, padding=ft.Padding.only(left=6, bottom=10)),
+                ft.Divider(height=1, color=BORDER),
+                ft.Container(height=6),
+                sidebar_nav_col,
+                ft.Container(expand=True),
+                ft.Text("Kira Clips · Local", size=10.5, color=MUTED),
+            ],
+            spacing=4,
+            expand=True,
         ),
+    )
+
+    header_chips = ft.Row(
+        [chip_perfil_juego, chip_logger, chip_procesando, chip_proxima_pub, btn_reiniciar_app],
+        spacing=6,
+        tight=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
     )
 
     header = ft.Container(
         height=50,
         bgcolor=SURFACE,
         border=ft.Border.all(1, BORDER),
-        border_radius=12,
-        padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+        border_radius=14,
+        padding=ft.Padding.symmetric(horizontal=14, vertical=6),
         content=ft.Row(
-            [header_brand, header_nav, header_chips],
+            [lbl_titulo_vista, header_chips],
             spacing=8,
             alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
@@ -2910,19 +2977,24 @@ def main(page: ft.Page) -> None:
             w = float(getattr(page, "width", None) or getattr(getattr(page, "window", None), "width", None) or 1400)
         except Exception:
             w = 1400.0
-        compacto = w < 1260
-        pad_h = 5 if compacto else 8
-        font_sz = 11 if compacto else 12
-        for b in botones_nav:
+        compacto = w < 1040
+        sidebar.width = 66 if compacto else 206
+        sidebar_brand_txt.visible = not compacto
+        for idx_b, b in enumerate(botones_nav):
+            txt_nav = NAV_ITEMS[idx_b][0]
+            b.content = "" if compacto else txt_nav
+            b.width = 44 if compacto else 184
+            b.tooltip = txt_nav
             b.style = ft.ButtonStyle(
                 shape=ft.RoundedRectangleBorder(radius=9),
                 elevation=0,
-                padding=ft.Padding.symmetric(horizontal=pad_h, vertical=4),
-                text_style=ft.TextStyle(size=font_sz, weight=ft.FontWeight.W_500),
+                overlay_color=ft.Colors.with_opacity(0.08, "#FFFFFF"),
+                alignment=ft.Alignment.CENTER if compacto else ft.Alignment.CENTER_LEFT,
+                padding=ft.Padding.symmetric(horizontal=6 if compacto else 12, vertical=8),
+                text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_500),
             )
-            b.height = 30 if compacto else 32
-        header_brand.visible = w >= 980
         try:
+            sidebar.update()
             header.update()
         except Exception:
             try:
@@ -2976,34 +3048,28 @@ def main(page: ft.Page) -> None:
             barra_estado_texto.value = f"Procesando · {texto}"
 
     def _aplicar_responsive_header(e=None) -> None:
-        raw_w = getattr(page, "width", None)
-        ancho_w = raw_w if isinstance(raw_w, (int, float)) and not isinstance(raw_w, bool) and raw_w > 0 else 1300
-        compacto = ancho_w < 1200
-        for idx_b, b in enumerate(botones_nav):
-            txt_nav = NAV_ITEMS[idx_b][0]
-            b.content = "" if compacto else txt_nav
-            b.tooltip = txt_nav
-        try:
-            logger_estado.visible = not compacto
-        except Exception:
-            pass
-        try:
-            page.update()
-        except Exception:
-            pass
+        _ajustar_header_responsive(e)
 
     page.on_resized = _aplicar_responsive_header
 
     page.add(
-        ft.Column(
+        ft.Row(
             [
-                header,
-                chip_actualizacion,
-                contenido,
-                barra_estado_global,
+                sidebar,
+                ft.Column(
+                    [
+                        header,
+                        chip_actualizacion,
+                        contenido,
+                        barra_estado_global,
+                    ],
+                    spacing=10,
+                    expand=True,
+                ),
             ],
-            spacing=10,
+            spacing=12,
             expand=True,
+            vertical_alignment=ft.CrossAxisAlignment.STRETCH,
         )
     )
     _aplicar_responsive_header()
