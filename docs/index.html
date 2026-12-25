@@ -190,70 +190,194 @@
       color: #71717a;
     }
 
-    /* Mockup visual de la app */
-    .app-preview {
-      margin: 56px auto 0;
-      max-width: 960px;
-      background: #0c0c0f;
+    /* Showcase real de la app (capturas) */
+    .app-showcase {
+      margin: 52px auto 0;
+      max-width: 1020px;
+      background: #0c0c11;
       border: 1px solid var(--border);
       border-radius: 18px;
-      padding: 14px;
-      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.65);
-      display: grid;
-      grid-template-columns: 185px 1fr 220px;
-      gap: 14px;
+      padding: 12px;
+      box-shadow: 0 32px 96px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.03) inset;
       text-align: left;
     }
-    .mock-sidebar {
-      background: #09090b;
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 14px 10px;
-      display: flex;
-      flex-direction: column;
-      gap: 6px;
-    }
-    .mock-brand {
-      display: flex;
-      align-items: center;
-      gap: 8px;
-      padding: 0 6px 10px;
-      border-bottom: 1px solid var(--border);
-      margin-bottom: 6px;
-      font-weight: 700;
-      font-size: 14px;
-    }
-    .mock-brand img { width: 22px; height: 22px; border-radius: 5px; }
-    .mock-nav-item {
-      padding: 7px 10px;
-      border-radius: 8px;
-      font-size: 12.5px;
-      color: var(--muted);
-    }
-    .mock-nav-item.active {
-      background: var(--accent-soft);
-      color: var(--text);
-      font-weight: 600;
-    }
-    .mock-main {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-    .mock-topbar {
+    .showcase-bar {
       display: flex;
       align-items: center;
       justify-content: space-between;
-      font-size: 13px;
-      font-weight: 600;
-      padding-bottom: 10px;
-      border-bottom: 1px solid var(--border);
+      gap: 12px;
+      padding: 4px 6px 12px;
+      flex-wrap: wrap;
     }
-    .mock-chips { display: flex; gap: 6px; }
+    .showcase-dots {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      padding-left: 4px;
+    }
+    .showcase-dots span {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #272732;
+    }
+    .showcase-tabs {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      background: #09090d;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 4px;
+      flex-wrap: wrap;
+    }
+    .showcase-tab {
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 12.5px;
+      font-weight: 600;
+      padding: 6px 13px;
+      border-radius: 7px;
+      cursor: pointer;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .showcase-tab:hover { color: var(--text); }
+    .showcase-tab.active {
+      background: var(--accent-soft);
+      color: var(--text);
+      box-shadow: inset 0 0 0 1px rgba(177, 169, 255, 0.25);
+    }
+    .showcase-frame {
+      position: relative;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      background: #09090d;
+      aspect-ratio: 1280 / 780;
+    }
+    .showcase-shot {
+      display: none;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+    .showcase-shot.active { display: block; }
+    .showcase-caption {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 8px 4px;
+      font-size: 13px;
+      color: var(--muted);
+      flex-wrap: wrap;
+    }
+    .showcase-caption strong { color: var(--text); font-weight: 600; }
+
+    /* Comparativa visual Antes / Después (16:9 vs 9:16) */
+    .compare-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 28px;
+      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+    }
+    .compare-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) auto minmax(220px, 268px);
+      gap: 24px;
+      align-items: center;
+    }
+    .compare-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .compare-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .compare-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11.5px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .compare-badge.after {
+      background: var(--accent-soft);
+      border-color: rgba(177, 169, 255, 0.35);
+      color: var(--accent-light);
+    }
+    .compare-res {
+      font-size: 12px;
+      color: #7c7c8c;
+      font-weight: 500;
+    }
+    .media-box {
+      position: relative;
+      border-radius: 14px;
+      overflow: hidden;
+      background: #08080c;
+      border: 1px solid var(--border);
+    }
+    .media-box.before { aspect-ratio: 16 / 9; }
+    .media-box.after {
+      aspect-ratio: 9 / 16;
+      border-color: rgba(91, 91, 214, 0.55);
+      box-shadow: 0 18px 50px rgba(91, 91, 214, 0.22);
+    }
+    .media-box video {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+    .compare-arrow {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      color: var(--accent-light);
+      padding: 0 4px;
+    }
+    .compare-arrow-circle {
+      width: 44px;
+      height: 44px;
+      border-radius: 50%;
+      background: var(--accent-soft);
+      border: 1px solid rgba(177, 169, 255, 0.32);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 18px;
+      font-weight: 700;
+    }
+    .compare-arrow span {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .compare-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
     .chip {
       font-size: 11px;
       padding: 3px 9px;
@@ -267,80 +391,19 @@
       border-color: rgba(138, 128, 214, 0.32);
       color: var(--accent-light);
     }
-    .mock-card {
-      background: #0d0d11;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px;
-      font-size: 12px;
-      color: var(--muted);
-    }
-    .mock-card strong { color: var(--text); display: block; margin-bottom: 4px; font-size: 13px; }
-    .mock-bars {
-      display: flex;
-      align-items: flex-end;
-      gap: 4px;
-      height: 46px;
-      margin-top: 8px;
-    }
-    .mock-bars span {
-      flex: 1;
-      background: #27272a;
-      border-radius: 3px;
-    }
-    .mock-bars span.peak { background: var(--accent); }
-
-    /* Mockup Clip 9:16 */
-    .mock-phone {
-      background: linear-gradient(160deg, #162231 0%, #0d1520 55%, #111118 100%);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 14px 12px;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      position: relative;
-      overflow: hidden;
-      min-height: 290px;
-    }
-    .mock-wm {
-      align-self: flex-end;
-      font-size: 10px;
-      font-weight: 600;
-      color: rgba(255,255,255,0.85);
-      text-shadow: 0 1px 4px rgba(0,0,0,0.8);
-    }
-    .mock-hook {
-      text-align: center;
-      font-size: 13px;
-      font-weight: 800;
-      letter-spacing: 0.02em;
-      color: #ffffff;
-      text-shadow: 0 2px 6px #000, 0 0 2px #000;
-      margin: 14px 0;
-    }
-    .mock-sub {
+    .compare-controls {
       display: flex;
       align-items: center;
-      gap: 8px;
-      justify-content: center;
-      margin-bottom: 12px;
+      justify-content: space-between;
+      gap: 12px;
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--muted);
+      flex-wrap: wrap;
     }
-    .mock-avatar {
-      width: 28px;
-      height: 28px;
-      border-radius: 50%;
-      background: linear-gradient(135deg, #8b5cf6, #22d3ee);
-      border: 2px solid #c4b5fd;
-      flex-shrink: 0;
-    }
-    .mock-sub-txt {
-      font-size: 12px;
-      font-weight: 800;
-      line-height: 1.2;
-      text-shadow: 0 2px 5px #000;
-    }
-    .mock-sub-txt .kw { color: #facc15; }
+    .compare-btns { display: flex; gap: 8px; }
     .mock-progress {
       position: absolute;
       left: 0;
@@ -496,8 +559,11 @@
     .foot-links a:hover { color: var(--text); }
 
     @media (max-width: 880px) {
-      .app-preview { grid-template-columns: 1fr; }
-      .mock-sidebar { display: none; }
+      .compare-grid { grid-template-columns: 1fr; }
+      .compare-arrow { flex-direction: row; padding: 4px 0; }
+      .compare-arrow-circle { transform: rotate(90deg); }
+      .media-box.after { max-width: 280px; margin: 0 auto; width: 100%; }
+      .showcase-dots { display: none; }
       .grid-3, .grid-4, .grid-2 { grid-template-columns: 1fr; }
       .nav-links { display: none; }
     }
@@ -511,6 +577,7 @@
         <span>Kira Clips</span>
       </a>
       <nav class="nav-links">
+        <a href="#comparativa">Antes / Después</a>
         <a href="#como-funciona">Cómo funciona</a>
         <a href="#juegos">Juegos</a>
         <a href="#descarga">Gratis</a>
@@ -552,49 +619,126 @@
           Tu video completo no se envía a la IA; solo el audio, texto o capturas necesarias.
         </div>
 
-        <!-- Preview visual del workspace Kira Clips -->
-        <div class="app-preview">
-          <div class="mock-sidebar">
-            <div class="mock-brand">
-              <img src="logo.png" alt="Kira Clips" />
+        <!-- Capturas reales de la app Kira Clips -->
+        <div class="app-showcase" id="capturas">
+          <div class="showcase-bar">
+            <div class="showcase-dots" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="showcase-tabs" role="tablist" aria-label="Vistas de Kira Clips">
+              <button class="showcase-tab active" type="button" role="tab" aria-selected="true" data-shot="galeria">
+                Galería y editor
+              </button>
+              <button class="showcase-tab" type="button" role="tab" aria-selected="false" data-shot="procesar">
+                Procesar VOD
+              </button>
+              <button class="showcase-tab" type="button" role="tab" aria-selected="false" data-shot="largos">
+                Videos Largos y miniaturas
+              </button>
+            </div>
+            <span class="chip vio">Captura real · v4.6.1</span>
+          </div>
+
+          <div class="showcase-frame">
+            <img
+              src="assets/app_galeria.png"
+              alt="Kira Clips — Vista Galería con lista de clips, reproductor vertical 9:16, recorte fino y metadata"
+              class="showcase-shot active"
+              data-shot="galeria"
+            />
+            <img
+              src="assets/app_procesar.png"
+              alt="Kira Clips — Vista Procesar VOD con pipeline de 6 etapas, logger de partidas y consola en vivo"
+              class="showcase-shot"
+              data-shot="procesar"
+              loading="lazy"
+            />
+            <img
+              src="assets/app_largos.png"
+              alt="Kira Clips — Vista Videos Largos con creador rápido de miniaturas 1280x720 en vivo"
+              class="showcase-shot"
+              data-shot="largos"
+              loading="lazy"
+            />
+          </div>
+
+          <div class="showcase-caption">
+            <span id="showcase-desc"><strong>Galería y editor:</strong> revisá tus clips 9:16, ajustá cortes, ganchos, subtítulos, zoom y metadata de TikTok desde un solo lugar.</span>
+            <span>Windows 10 / 11 · Modo oscuro nativo</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="comparativa">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">Antes y después</div>
+          <h2>De un VOD horizontal 16:9 a un Short vertical 9:16</h2>
+          <p>El mismo instante exacto de partida, detectado y reencuadrado automáticamente por Kira Clips sin tocar un editor.</p>
+        </div>
+
+        <div class="compare-wrap">
+          <div class="compare-grid">
+            <div class="compare-col">
+              <div class="compare-head">
+                <span class="compare-badge">Antes · VOD original</span>
+                <span class="compare-res">16:9 · 1920×1080</span>
+              </div>
+              <div class="media-box before">
+                <video
+                  id="vid-before"
+                  src="assets/compare_before.mp4"
+                  poster="assets/compare_before.jpg"
+                  autoplay
+                  loop
+                  muted
+                  playsinline
+                ></video>
+              </div>
+              <div class="compare-chips">
+                <span class="chip">Stream completo sin editar</span>
+                <span class="chip">Formato horizontal</span>
+                <span class="chip">Jugadas perdidas entre horas de VOD</span>
+              </div>
+            </div>
+
+            <div class="compare-arrow" aria-hidden="true">
+              <div class="compare-arrow-circle">→</div>
               <span>Kira Clips</span>
             </div>
-            <div class="mock-nav-item active">Procesar</div>
-            <div class="mock-nav-item">Galería</div>
-            <div class="mock-nav-item">Publicador</div>
-            <div class="mock-nav-item">Videos Largos</div>
-            <div class="mock-nav-item">Biblioteca</div>
-            <div class="mock-nav-item">Configuración</div>
-          </div>
 
-          <div class="mock-main">
-            <div class="mock-topbar">
-              <span>Procesar VOD</span>
-              <div class="mock-chips">
-                <span class="chip vio">LoL ▾</span>
-                <span class="chip">Logger + Radar</span>
-                <span class="chip">1080p → 9:16</span>
+            <div class="compare-col">
+              <div class="compare-head">
+                <span class="compare-badge after">Después · Clip 9:16</span>
+                <span class="compare-res">9:16 · 1080×1920</span>
               </div>
-            </div>
-            <div class="mock-card">
-              <strong>Detección inteligente de jugadas</strong>
-              Analiza picos de acción, audio y eventos locales para recortar solo los momentos clave sin tiempos muertos.
-              <div class="mock-bars">
-                <span style="height:24%"></span><span style="height:35%"></span><span style="height:88%" class="peak"></span>
-                <span style="height:30%"></span><span style="height:22%"></span><span style="height:64%"></span>
-                <span style="height:95%" class="peak"></span><span style="height:40%"></span><span style="height:28%"></span>
-                <span style="height:82%" class="peak"></span><span style="height:32%"></span><span style="height:20%"></span>
+              <div class="media-box after">
+                <video
+                  id="vid-after"
+                  src="demo_clip.mp4"
+                  poster="assets/compare_after.jpg"
+                  autoplay
+                  loop
+                  muted
+                  playsinline
+                ></video>
+                <div class="mock-progress"></div>
               </div>
-            </div>
-            <div class="mock-card">
-              <strong>Edición limpia y personalizable</strong>
-              5 fuentes incluidas + carga de .ttf / .otf propias, modo sin fondo sobre el mapa, barra de progreso, micro-zoom 1.15x y vista previa en vivo.
+              <div class="compare-chips">
+                <span class="chip vio">Encuadre vertical</span>
+                <span class="chip vio">Barra KDA + marca</span>
+                <span class="chip vio">Listo para Shorts / TikTok</span>
+              </div>
             </div>
           </div>
 
-          <div class="mock-phone" style="padding:0;">
-            <video src="demo_clip.mp4" autoplay loop muted playsinline style="width:100%; height:100%; object-fit:cover; display:block;"></video>
-            <div class="mock-progress"></div>
+          <div class="compare-controls">
+            <span>Ambos videos muestran el mismo segundo de partida (06:08 · Akali vs. Gwen).</span>
+            <div class="compare-btns">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-toggle">Pausar</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-restart">Reiniciar juntos</button>
+            </div>
           </div>
         </div>
       </div>
@@ -730,5 +874,73 @@
       Kira Clips es un proyecto independiente y no está afiliado, respaldado ni patrocinado por Riot Games. League of Legends, Valorant y Teamfight Tactics son marcas registradas de Riot Games, Inc.
     </div>
   </footer>
+  <script>
+    (function () {
+      const captions = {
+        galeria: '<strong>Galería y editor:</strong> revisá tus clips 9:16, ajustá cortes, ganchos, subtítulos, zoom y metadata de TikTok desde un solo lugar.',
+        procesar: '<strong>Procesar VOD:</strong> pegá un link de Twitch o elegí una grabación local; el pipeline recorre Whisper, eventos del juego, IA y render FFmpeg en vivo.',
+        largos: '<strong>Videos Largos y miniaturas:</strong> armá gameplays editados por partida y probá miniaturas 1280×720 con campeones, skins e ítems al instante.'
+      };
+      const tabs = document.querySelectorAll('.showcase-tab');
+      const shots = document.querySelectorAll('.showcase-shot');
+      const desc = document.getElementById('showcase-desc');
+
+      tabs.forEach(function (tab) {
+        tab.addEventListener('click', function () {
+          const key = tab.getAttribute('data-shot');
+          tabs.forEach(function (t) {
+            const on = t === tab;
+            t.classList.toggle('active', on);
+            t.setAttribute('aria-selected', on ? 'true' : 'false');
+          });
+          shots.forEach(function (img) {
+            img.classList.toggle('active', img.getAttribute('data-shot') === key);
+          });
+          if (desc && captions[key]) desc.innerHTML = captions[key];
+        });
+      });
+
+      const vBefore = document.getElementById('vid-before');
+      const vAfter = document.getElementById('vid-after');
+      const btnToggle = document.getElementById('btn-sync-toggle');
+      const btnRestart = document.getElementById('btn-sync-restart');
+
+      if (vBefore && vAfter) {
+        const syncDrift = function () {
+          if (Math.abs(vBefore.currentTime - vAfter.currentTime) > 0.25) {
+            vAfter.currentTime = vBefore.currentTime;
+          }
+        };
+        vBefore.addEventListener('seeked', syncDrift);
+        setInterval(function () {
+          if (!vBefore.paused && !vAfter.paused) syncDrift();
+        }, 1200);
+
+        if (btnToggle) {
+          btnToggle.addEventListener('click', function () {
+            if (vBefore.paused) {
+              vAfter.currentTime = vBefore.currentTime;
+              vBefore.play();
+              vAfter.play();
+              btnToggle.textContent = 'Pausar';
+            } else {
+              vBefore.pause();
+              vAfter.pause();
+              btnToggle.textContent = 'Reproducir';
+            }
+          });
+        }
+        if (btnRestart) {
+          btnRestart.addEventListener('click', function () {
+            vBefore.currentTime = 0;
+            vAfter.currentTime = 0;
+            vBefore.play();
+            vAfter.play();
+            if (btnToggle) btnToggle.textContent = 'Pausar';
+          });
+        }
+      }
+    })();
+  </script>
 </body>
 </html>
