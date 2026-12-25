@@ -1083,12 +1083,42 @@ def _simplificar_rdp_trayectoria(puntos: list[tuple[float, float]], tol_px: floa
 
 
 def obtener_trayectoria_clip(video_path: Path, inicio: float, fin: float, fps: int = 15,
-                             momentos_rel=None, seguir_dano=None):
+                             momentos_rel=None, seguir_dano=None, usar_cache: bool = True):
     """Analiza el segmento [inicio, fin] del video original leyendo directo por pipe
     (sin recodificar un MP4 intermedio) y devuelve puntos clave [(t_rel, x_izq), ...]
     con t_rel en segundos relativos al inicio del clip."""
     ini = max(0.0, float(inicio))
     dur = max(float(fin) - ini, 0.1)
+    sd_eff = bool(RADAR_SEGUIR_DANO if seguir_dano is None else seguir_dano)
+    moms_norm = [round(float(m), 2) for m in (momentos_rel or [])]
+
+    try:
+        import cache_analisis as _cache_analisis
+    except Exception:
+        _cache_analisis = None
+
+    clave_rc = None
+    if usar_cache and _cache_analisis is not None:
+        clave_rc = _cache_analisis.clave_analisis(
+            "radar_camara",
+            video_path,
+            ini,
+            ini + dur,
+            extra={"fps": int(fps), "seguir_dano": sd_eff, "momentos_rel": moms_norm},
+            version=1,
+        )
+        hit = _cache_analisis.cargar_cache_analisis(clave_rc)
+        if isinstance(hit, dict) and isinstance(hit.get("puntos"), list):
+            try:
+                pts_cache = [
+                    (float(item[0]), float(item[1]))
+                    for item in hit["puntos"]
+                    if isinstance(item, (list, tuple)) and len(item) >= 2
+                ]
+                return pts_cache
+            except (TypeError, ValueError):
+                pass
+
     camino = analizar(
         video_path,
         None,
@@ -1107,6 +1137,8 @@ def obtener_trayectoria_clip(video_path: Path, inicio: float, fin: float, fps: i
         puntos.append((t_rel, x))
 
     if not puntos:
+        if usar_cache and _cache_analisis is not None and clave_rc is not None:
+            _cache_analisis.guardar_cache_analisis(clave_rc, {"puntos": []})
         return []
     puntos.sort(key=lambda p: p[0])
 
@@ -1127,6 +1159,11 @@ def obtener_trayectoria_clip(video_path: Path, inicio: float, fin: float, fps: i
         if reducida[-1] != clave[-1]:
             reducida.append(clave[-1])
         clave = reducida
+    if usar_cache and _cache_analisis is not None and clave_rc is not None:
+        _cache_analisis.guardar_cache_analisis(
+            clave_rc,
+            {"puntos": [[round(float(t), 3), round(float(x), 2)] for t, x in clave]},
+        )
     return clave
 
 

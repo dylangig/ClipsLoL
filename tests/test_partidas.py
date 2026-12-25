@@ -4,17 +4,17 @@ from pathlib import Path
 import main
 
 
-def _setup(tmp_path):
+def _setup(tmp_path, monkeypatch):
     base = tmp_path / "App"
     clips = base / "Clips_Listos"
     clips.mkdir(parents=True, exist_ok=True)
-    main.BASE_DIR = base
-    main.CLIPS_DIR = clips
+    monkeypatch.setattr(main, "BASE_DIR", base)
+    monkeypatch.setattr(main, "CLIPS_DIR", clips)
     return base, clips
 
 
-def test_dos_partidas_distintas_mismo_dia(tmp_path):
-    base, clips = _setup(tmp_path)
+def test_dos_partidas_distintas_mismo_dia(tmp_path, monkeypatch):
+    base, clips = _setup(tmp_path, monkeypatch)
     c1 = main.resolver_carpeta_partida("Zaahen", "05-12", "game1", campeon_fuente="riot")
     c2 = main.resolver_carpeta_partida("Zaahen", "05-12", "game2", campeon_fuente="riot")
     assert c1.name == "Zaahen Game 1 05-12"
@@ -25,24 +25,24 @@ def test_dos_partidas_distintas_mismo_dia(tmp_path):
     assert meta.get("game_id") == "game1"
 
 
-def test_reutiliza_carpeta_con_mismo_game_id(tmp_path):
-    base, clips = _setup(tmp_path)
+def test_reutiliza_carpeta_con_mismo_game_id(tmp_path, monkeypatch):
+    base, clips = _setup(tmp_path, monkeypatch)
     c1 = main.resolver_carpeta_partida("Zaahen", "05-12", "game1", campeon_fuente="riot")
     c1b = main.resolver_carpeta_partida("Zaahen", "05-12", "game1", campeon_fuente="riot")
     assert c1b == c1
     assert c1b.name == "Zaahen Game 1 05-12"
 
 
-def test_segundo_vod_continua_en_partida_3(tmp_path):
-    base, clips = _setup(tmp_path)
+def test_segundo_vod_continua_en_partida_3(tmp_path, monkeypatch):
+    base, clips = _setup(tmp_path, monkeypatch)
     main.resolver_carpeta_partida("Zaahen", "05-12", "game1", campeon_fuente="riot")
     main.resolver_carpeta_partida("Zaahen", "05-12", "game2", campeon_fuente="riot")
     c3 = main.resolver_carpeta_partida("Zaahen", "05-12", "game3", campeon_fuente="riot")
     assert c3.name == "Zaahen Game 3 05-12"
 
 
-def test_nombre_partida_devuelve_str(tmp_path):
-    base, clips = _setup(tmp_path)
+def test_nombre_partida_devuelve_str(tmp_path, monkeypatch):
+    base, clips = _setup(tmp_path, monkeypatch)
     video = tmp_path / "2026-12-05 10-00-00.mp4"
     video.write_bytes(b"x")
     corte = {"champion": "Zaahen", "game_id": "gX"}
@@ -51,8 +51,8 @@ def test_nombre_partida_devuelve_str(tmp_path):
     assert isinstance(name, str)
 
 
-def test_carpeta_partida_vision_usa_partida(tmp_path):
-    base, clips = _setup(tmp_path)
+def test_carpeta_partida_vision_usa_partida(tmp_path, monkeypatch):
+    base, clips = _setup(tmp_path, monkeypatch)
     c = main.resolver_carpeta_partida("Zaahen", "05-12", "g1", campeon_fuente="vision")
     assert c.name == "Partida 1 05-12"
     c2 = main.resolver_carpeta_partida("Zaahen", "05-12", "g2", campeon_fuente="")
@@ -62,7 +62,7 @@ def test_carpeta_partida_vision_usa_partida(tmp_path):
 def test_subcarpetas_por_partida_y_escanear_galeria_anidada(tmp_path, monkeypatch):
     import gui
 
-    base, clips = _setup(tmp_path)
+    base, clips = _setup(tmp_path, monkeypatch)
     monkeypatch.setattr(gui, "CLIPS_DIR", clips, raising=False)
     monkeypatch.setenv("CLIPS_DIR", str(clips))
 

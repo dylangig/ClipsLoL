@@ -63,6 +63,7 @@ def test_corregir_srt_con_ia_ok_y_fallback():
     assert out3[0]["texto"] == "rumbo"
 
 
+@pytest.mark.slow
 def test_render_real_ass_windows(tmp_path):
     video = tmp_path / "in.mp4"
     subprocess.run(

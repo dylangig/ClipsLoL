@@ -1,4 +1,5 @@
 import json
+import pytest
 import subprocess
 from pathlib import Path
 
@@ -129,6 +130,7 @@ def test_nomenclatura_incremental_vN_y_prioridad_orig(tmp_path):
     assert v3_desde_v2.name == "Clip_01_Test_v3"
 
 
+@pytest.mark.slow
 def test_edicion_no_destructiva_y_preview_ffmpeg_real(tmp_path):
     clip_dir = tmp_path / "Clip_01_Sintetico"
     clip_dir.mkdir()
@@ -225,6 +227,7 @@ def test_edicion_no_destructiva_y_preview_ffmpeg_real(tmp_path):
     assert render_graficos._resolucion_video(v3_dir / "video.mp4") == (1080, 1920)
 
 
+@pytest.mark.slow
 def test_margen_superior_gameplay_suavizado_multipunto_y_overlays(tmp_path):
     # 1) Verificar que el filtro respeta el margen superior de resguardo (fy reducido respecto al pedido)
     fc, _, _ = render_graficos._construir_filtro_edicion_clip(
@@ -330,6 +333,7 @@ def test_quedarse_con_version_mueve_hermanas_a_descartados(tmp_path):
     assert (vod / "_descartados" / "Clip_01_Solo_v3").is_dir()
 
 
+@pytest.mark.slow
 def test_publicador_deduplica_versiones_vN_y_evita_reencolar_hermanas(tmp_path):
     import shutil
     import publicador
@@ -414,13 +418,13 @@ def test_selector_foco_calculo_y_propagacion_a_edicion(monkeypatch, tmp_path):
     vista["clip_actual"]["carpeta"] = clip_dir
     ed = vista["edicion_rapida"]
 
-    # Simular clic en (40.5, 216.0) sobre 162x288 -> (0.25, 0.75)
-    ed["on_tap_foco"](ev_off)
+    # Simular clic en (28.5, 151.5) sobre el selector 114x202 -> (0.25, 0.75)
+    ed["on_tap_foco"](SimpleNamespace(local_position=ft.Offset(28.5, 151.5)))
     assert ed["foco_state"]["fx"] == 0.25
     assert ed["foco_state"]["fy"] == 0.75
     assert ed["foco_lbl"].value == "Foco: (0.25, 0.75)"
-    assert abs(ed["foco_marker"].left - (40.5 - 11)) < 1e-3
-    assert abs(ed["foco_marker"].top - (216.0 - 11)) < 1e-3
+    assert abs(ed["foco_marker"].left - (28.5 - 11)) < 1e-3
+    assert abs(ed["foco_marker"].top - (151.5 - 11)) < 1e-3
 
     recibidos = {}
     class _SyncThread:
@@ -453,6 +457,7 @@ def test_selector_foco_calculo_y_propagacion_a_edicion(monkeypatch, tmp_path):
     assert render_graficos.mapear_foco_canvas_a_gameplay(0.50, 0.10, gameplay_y=640, canvas_h=1920) == (0.5, 0.0)
 
 
+@pytest.mark.slow
 def test_zoom_desplaza_realmente_el_encuadre_segun_foco_ffmpeg_real(tmp_path):
     """Verifica píxel a píxel con FFmpeg real que fx=0.1 enfoca el lado izquierdo (verde)
     y fx=0.9 enfoca el lado derecho (rojo), sin quedarse clavado en x=0."""
@@ -511,6 +516,7 @@ def test_zoom_desplaza_realmente_el_encuadre_segun_foco_ffmpeg_real(tmp_path):
     assert r_der > 200 and g_der < 40, f"fx=0.90 debió enfocar lado rojo, obtuvo {colores_centro[0.90]}"
 
 
+@pytest.mark.slow
 def test_recortar_clip_sincroniza_video_orig_y_preserva_duracion_en_v2(tmp_path):
     """Recortar un clip que ya tiene video.orig.mp4 debe recortar también video.orig.mp4,
     respaldar el completo en video.full.orig.mp4 y mantener la duración recortada al generar _v2."""
@@ -545,6 +551,7 @@ def test_recortar_clip_sincroniza_video_orig_y_preserva_duracion_en_v2(tmp_path)
     assert abs(dur_v2 - 4.0) < 0.5, f"_v2 volvió a la duración sin recortar: {dur_v2}s"
 
 
+@pytest.mark.slow
 def test_generar_version_ignora_orig_desfasado_y_no_duplica_overlays(monkeypatch, tmp_path):
     """Si video.orig.mp4 quedó desfasado (ej. 10s viejo mientras video.mp4 está recortado a 4s),
     generar_version_editada_clip debe respetar los 4s y NO re-quemar overlays duplicados."""
@@ -584,6 +591,7 @@ def test_generar_version_ignora_orig_desfasado_y_no_duplica_overlays(monkeypatch
     assert len(llamadas_ov) == 0, "No debió re-quemar overlays sobre un video sin base limpia sincronizada"
 
 
+@pytest.mark.slow
 def test_portada_evita_tramo_con_zoom_en_clip_vN(tmp_path):
     """_seleccionar_seeks_portada y generar_portada_png deben elegir un frame fuera de la ventana
     de zoom activo en clips _vN para no magnificar el gameplay ni el watermark detrás del gancho."""

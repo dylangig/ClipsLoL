@@ -1323,6 +1323,7 @@ def analizar_jugada_vision_unificada(
     dialogo: str = "",
     margen_inicio_s: float = 3.0,
     margen_fin_s: float = 3.5,
+    usar_cache: bool = True,
 ) -> dict:
     """Motor unificado V3 (Vision-First): 1 sola llamada de Visión por jugada candidata.
 
@@ -1337,13 +1338,6 @@ def analizar_jugada_vision_unificada(
       5. `titulo_corto` y `descripcion`: copy natural basado en lo que realmente se ve.
     """
     if not isinstance(corte, dict):
-        return corte
-
-    provs_cfg = (config.get("proveedores") or {}) if isinstance(config, dict) else {}
-    gemini_key = str(provs_cfg.get("gemini") or "").strip() or _leer_clave_proveedor("gemini", "GEMINI_API_KEY")
-    cf_account = str(provs_cfg.get("cloudflare_account") or "").strip() or _leer_clave_proveedor("cloudflare_account", "CLOUDFLARE_ACCOUNT_ID")
-    cf_token = str(provs_cfg.get("cloudflare_token") or "").strip() or _leer_clave_proveedor("cloudflare_token", "CLOUDFLARE_API_TOKEN")
-    if not gemini_key and not (cf_account and cf_token):
         return corte
 
     dur_total = max(1.0, float(duracion_total or 0.0))
@@ -1364,12 +1358,6 @@ def analizar_jugada_vision_unificada(
     if win_fin - win_ini < 6.0:
         return corte
 
-    tmp_dir = CACHE_DIR / "vision_v3"
-    grilla_path = tmp_dir / f"v3_{Path(video_path).stem}_{int(round(win_ini))}_{int(round(win_fin))}.jpg"
-    grilla, tiempos = extraer_grilla_vision_pelea(video_path, win_ini, win_fin, grilla_path, paso_s=2.0, ancho_celda=360)
-    if grilla is None or len(tiempos) < 2:
-        return corte
-
     champ = str(corte.get("champion") or corte.get("campeon") or "Campeón").strip()
     ev_obj = corte.get("evento") if isinstance(corte.get("evento"), dict) else {}
     tipo_ev = str(corte.get("tipo_evento") or ev_obj.get("resumen") or ev_obj.get("etiqueta") or "Jugada").strip()
@@ -1378,199 +1366,250 @@ def analizar_jugada_vision_unificada(
     rel_fin_ev = round(max(rel_ini_ev, ultimo_ev - win_ini), 1)
     dialogo_txt = re.sub(r"\s+", " ", str(dialogo or "")).strip()[:240]
 
-    ejemplos_g_txt = "'ulteo con wukong a 4 personas', 'zaahen vs malphite', 'tiro tp para flanquear y pasa esto'"
-    ejemplos_c_txt = "'¿Adivinás el elo de este top?', '¿Por qué no flasheó ahí?', 'Decime que esto está balanceado', 'Y encima me pingueaban'"
-    if banco_estilo is not None:
-        try:
-            _ej = banco_estilo.obtener_ejemplos_estilo(n_ganchos=5, n_ctas=6)
-            if _ej.get("ganchos"):
-                ejemplos_g_txt = ", ".join(repr(x) for x in _ej["ganchos"])
-            if _ej.get("ctas"):
-                ejemplos_c_txt = ", ".join(repr(x) for x in _ej["ctas"])
-        except Exception:
-            pass
-
-    prompt = (
-        "Sos un editor experto de TikTok/Shorts de League of Legends (elo Master/Challenger LAS, español rioplatense natural).\n"
-        f"La grilla muestra {len(tiempos)} cuadros numerados #0..#{len(tiempos) - 1} tomados cada 2 segundos "
-        f"(de +0s a +{round(tiempos[-1] - win_ini, 0):.0f}s).\n"
-        f"Datos de contexto: Campeón={champ} | Evento={tipo_ev}"
-        + (f" | Rivales={', '.join(victimas[:3])}" if victimas else "")
-        + f" | Kills/eventos entre +{rel_ini_ev}s y +{rel_fin_ev}s."
-        + (f"\nVoz del streamer: {dialogo_txt}" if dialogo_txt else "")
-        + "\n\nAnalizá VISUALMENTE los cuadros y devolvé ÚNICAMENTE un JSON válido con estas claves:\n"
-        "1. `frame_inicio` (int): cuadro donde arranca realmente el engage, el setup, el TP o el tradeo previo "
-        "(retrocedé los frames necesarios para que se entienda la jugada completa, sin dejar caminata vacía de base).\n"
-        "2. `frame_fin` (int): cuadro donde termina la pelea, el escape o la reacción final (sin cortar el desenlace, "
-        "evitando backeo largo o tienda).\n"
-        "3. `score_visual` (float 1.0 a 10.0): puntuá SOLO por lo que ves en pantalla:\n"
-        "   - 8.5-10.0: outplay mecánico 1v1/1v2, sobrevivir con poca vida, ulti a 3-4 personas, dive limpio o robo real peleado.\n"
-        "   - 6.5-8.4: buena kill, tradeo claro o teamfight entretenida.\n"
-        "   - 1.0-6.0: kill rutinaria 3v1 sin gracia, o un Dragón/Barón hecho gratis sin outplay real (NO infles el puntaje por haber un Dragón).\n"
-        "4. `gancho_real` (str, máx 34 chars, SIN emojis): frase corta, directa y literal con ACCIÓN concreta que viste. "
-        f"Ejemplos reales de estilo del canal (NO copiar literal, imitar el tono): {ejemplos_g_txt}. "
-        "PROHIBIDO apodos poéticos o literarios (ej. 'K'Sante, el solitario', 'El rey de top') y clichés de IA ('épico', 'bestial', 'increíble', 'esto se descontroló').\n"
-        "5. `cta_cierre` (str, máx 34 chars, SIN emojis): cierre corto ESPECÍFICO sobre esta jugada usando uno de estos "
-        "4 disparadores (rotá entre ellos): debate de elo/ego, señalar un error puntual del rival, polémica de balance del campeón, "
-        "o remate seco/irónico sin pregunta forzada. "
-        f"Ejemplos reales de estilo (NO copiar literal): {ejemplos_c_txt}. "
-        "PROHIBIDO formato encuesta ('¿1 o 2?', '¿A o B?', 'Nota del 1 al 10', '¿Lo peleabas o te ibas?').\n"
-        "6. `titulo_corto` (str, máx 50 chars): título natural para YouTube/archivo.\n"
-        "7. `descripcion` (str, 1 oración corta): qué pasa visualmente en la jugada.\n\n"
-        'Formato JSON exacto: {"frame_inicio": 0, "frame_fin": '
-        + str(len(tiempos) - 1)
-        + ', "score_visual": 7.5, "gancho_real": "...", "cta_cierre": "...", "titulo_corto": "...", "descripcion": "..."}'
-    )
-
-    catalogo = _construir_catalogo_ia()
-    contenido = [_parte_texto(prompt), _parte_imagen(grilla)]
-    respuesta = None
-
-    for ronda_v3 in (1, 2):
-        claves_v3_429: list[tuple] = []
-        # 1) Principal: Gemini (gemini-3.6-flash primero, luego gemini-3.5-flash-lite)
-        if gemini_key and not _llm_bloqueado(("gemini",)):
-            prov_gem = dict(catalogo["gemini"])
-            prov_gem["key"] = gemini_key
-            modelos_gem = list(dict.fromkeys(
-                ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
-                + list(prov_gem.get("vision_models") or GEMINI_MODELS)
-            ))
-            for modelo in modelos_gem:
-                if _llm_bloqueado(("gemini",)):
-                    break
-                if _ENFRIAMIENTO_429.en_enfriamiento(("gemini", modelo), nombre_log=f"gemini/{modelo}"):
-                    claves_v3_429.append(("gemini", modelo))
-                    continue
-                if _llm_bloqueado(("gemini", modelo)):
-                    continue
-                for intento_red in (1, 2):
-                    try:
-                        texto, _motivo, tok = _llm_http_chat(prov_gem, modelo, contenido, 0.25, 2048, 35.0, thinking_budget=0)
-                        if texto and texto.strip():
-                            _ENFRIAMIENTO_429.registrar_exito(("gemini", modelo))
-                            _registrar_uso(prov_gem, modelo, tok or 2000)
-                            datos = extraer_json(texto)
-                            if isinstance(datos, list) and datos and isinstance(datos[0], dict):
-                                respuesta = datos[0]
-                                print(f"👁️ Vision V3 (gemini/{modelo}) analizó '{champ} - {tipo_ev}'.")
-                                break
-                        break
-                    except urllib.error.HTTPError as e:
-                        try:
-                            det_v3 = e.read().decode("utf-8", errors="replace")
-                        except Exception:
-                            det_v3 = ""
-                        if es_error_429_o_cuota(e.code, det_v3):
-                            _ENFRIAMIENTO_429.registrar_429(
-                                ("gemini", modelo),
-                                cuerpo=det_v3,
-                                retry_after=_llm_espera_429(e, det_v3),
-                                nombre_log=f"gemini/{modelo}",
-                            )
-                            claves_v3_429.append(("gemini", modelo))
-                        else:
-                            print(f"⚠️ Vision V3 (gemini/{modelo}) falló: HTTP {e.code}")
-                            if e.code == 404:
-                                _llm_bloquear(("gemini", modelo))
-                            elif e.code in (401, 403):
-                                _llm_bloquear(("gemini",))
-                        break
-                    except (OSError, TimeoutError) as e:
-                        if intento_red == 1:
-                            print(f"⚠️ Vision V3 (gemini/{modelo}) timeout/red ({e}); reintentando una vez...")
-                            continue
-                        print(f"⚠️ Vision V3 (gemini/{modelo}) falló por red/timeout: {e}")
-                        break
-                    except Exception as e:
-                        print(f"⚠️ Vision V3 (gemini/{modelo}) falló: {e}")
-                        break
-                if respuesta or _llm_bloqueado(("gemini",)):
-                    break
-
-        # 2) Respaldo automático: Cloudflare Workers AI (@cf/meta/llama-4-scout-17b-16e-instruct)
-        if not respuesta and cf_account and cf_token and not _llm_bloqueado(("cloudflare",)):
-            prov_cf = dict(catalogo["cloudflare"])
-            prov_cf["base_url"] = f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/v1"
-            prov_cf["key"] = cf_token
-            modelos_cf = list(prov_cf.get("vision_models") or ["@cf/meta/llama-4-scout-17b-16e-instruct"])
-            for modelo in modelos_cf:
-                if _llm_bloqueado(("cloudflare",)):
-                    break
-                if _ENFRIAMIENTO_429.en_enfriamiento(("cloudflare", modelo), nombre_log=f"cloudflare/{modelo}"):
-                    claves_v3_429.append(("cloudflare", modelo))
-                    continue
-                if _llm_bloqueado(("cloudflare", modelo)):
-                    continue
-                for intento_red in (1, 2):
-                    try:
-                        texto, _motivo, tok = _llm_http_chat(prov_cf, modelo, contenido, 0.25, 1500, 35.0)
-                        if texto and texto.strip():
-                            _ENFRIAMIENTO_429.registrar_exito(("cloudflare", modelo))
-                            _registrar_uso(prov_cf, modelo, tok or 2000)
-                            datos = extraer_json(texto)
-                            if isinstance(datos, list) and datos and isinstance(datos[0], dict):
-                                respuesta = datos[0]
-                                print(f"👁️ Vision V3 respaldo (cloudflare/{modelo}) analizó '{champ} - {tipo_ev}'.")
-                                break
-                        break
-                    except urllib.error.HTTPError as e:
-                        try:
-                            det_cf = e.read().decode("utf-8", errors="replace")
-                        except Exception:
-                            det_cf = ""
-                        if es_error_429_o_cuota(e.code, det_cf):
-                            _ENFRIAMIENTO_429.registrar_429(
-                                ("cloudflare", modelo),
-                                cuerpo=det_cf,
-                                retry_after=_llm_espera_429(e, det_cf),
-                                nombre_log=f"cloudflare/{modelo}",
-                            )
-                            claves_v3_429.append(("cloudflare", modelo))
-                        else:
-                            print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló: HTTP {e.code}")
-                            if e.code in (401, 403):
-                                _llm_bloquear(("cloudflare",))
-                        break
-                    except (OSError, TimeoutError) as e:
-                        if intento_red == 1:
-                            print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) timeout/red ({e}); reintentando una vez...")
-                            continue
-                        print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló por red/timeout: {e}")
-                        break
-                    except Exception as e:
-                        print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló: {e}")
-                        break
-                if respuesta or _llm_bloqueado(("cloudflare",)):
-                    break
-
-        if respuesta:
-            break
-        if ronda_v3 == 1 and claves_v3_429:
-            cl_prox, rest_s, es_diario = _ENFRIAMIENTO_429.proximo_a_liberarse(claves_v3_429)
-            if cl_prox is not None and rest_s > 0:
-                nombre_prox = "/".join(str(x) for x in cl_prox)
-                if es_diario and rest_s > _ENFRIAMIENTO_429.max_s:
-                    print(
-                        f"⚠️ Vision V3: todos los modelos agotaron su cuota diaria (próximo: "
-                        f"{nombre_prox} en {int(round(rest_s / 60.0))} min)."
-                    )
-                    break
-                print(
-                    f"⏳ Vision V3: todos los modelos en enfriamiento por 429; "
-                    f"esperando {int(round(rest_s))} s a que se libere {nombre_prox}..."
-                )
-                time.sleep(rest_s)
-                continue
-        break
-
     try:
-        grilla.unlink(missing_ok=True)
-    except OSError:
-        pass
+        import cache_analisis as _cache_analisis
+    except Exception:
+        _cache_analisis = None
 
-    if not respuesta:
-        return corte
+    clave_v3 = None
+    respuesta = None
+    tiempos = None
+    grilla = None
+    if usar_cache and _cache_analisis is not None:
+        clave_v3 = _cache_analisis.clave_analisis(
+            "vision_v3",
+            video_path,
+            win_ini,
+            win_fin,
+            extra={"champ": champ, "tipo": tipo_ev, "dialogo": dialogo_txt[:120]},
+            version=1,
+        )
+        hit = _cache_analisis.cargar_cache_analisis(clave_v3)
+        if (
+            isinstance(hit, dict)
+            and isinstance(hit.get("respuesta"), dict)
+            and hit["respuesta"]
+            and isinstance(hit.get("tiempos"), list)
+            and len(hit["tiempos"]) >= 2
+        ):
+            respuesta = hit["respuesta"]
+            tiempos = [float(t) for t in hit["tiempos"]]
+            print(f"⚡ Vision V3 (caché) para '{champ} - {tipo_ev}'.")
+
+    if respuesta is None:
+        provs_cfg = (config.get("proveedores") or {}) if isinstance(config, dict) else {}
+        gemini_key = str(provs_cfg.get("gemini") or "").strip() or _leer_clave_proveedor("gemini", "GEMINI_API_KEY")
+        cf_account = str(provs_cfg.get("cloudflare_account") or "").strip() or _leer_clave_proveedor("cloudflare_account", "CLOUDFLARE_ACCOUNT_ID")
+        cf_token = str(provs_cfg.get("cloudflare_token") or "").strip() or _leer_clave_proveedor("cloudflare_token", "CLOUDFLARE_API_TOKEN")
+        if not gemini_key and not (cf_account and cf_token):
+            return corte
+
+        tmp_dir = CACHE_DIR / "vision_v3"
+        grilla_path = tmp_dir / f"v3_{Path(video_path).stem}_{int(round(win_ini))}_{int(round(win_fin))}.jpg"
+        grilla, tiempos = extraer_grilla_vision_pelea(video_path, win_ini, win_fin, grilla_path, paso_s=2.0, ancho_celda=360)
+        if grilla is None or len(tiempos) < 2:
+            return corte
+
+    if respuesta is None:
+        ejemplos_g_txt = "'ulteo con wukong a 4 personas', 'zaahen vs malphite', 'tiro tp para flanquear y pasa esto'"
+        ejemplos_c_txt = "'¿Adivinás el elo de este top?', '¿Por qué no flasheó ahí?', 'Decime que esto está balanceado', 'Y encima me pingueaban'"
+        if banco_estilo is not None:
+            try:
+                _ej = banco_estilo.obtener_ejemplos_estilo(n_ganchos=5, n_ctas=6)
+                if _ej.get("ganchos"):
+                    ejemplos_g_txt = ", ".join(repr(x) for x in _ej["ganchos"])
+                if _ej.get("ctas"):
+                    ejemplos_c_txt = ", ".join(repr(x) for x in _ej["ctas"])
+            except Exception:
+                pass
+
+        prompt = (
+            "Sos un editor experto de TikTok/Shorts de League of Legends (elo Master/Challenger LAS, español rioplatense natural).\n"
+            f"La grilla muestra {len(tiempos)} cuadros numerados #0..#{len(tiempos) - 1} tomados cada 2 segundos "
+            f"(de +0s a +{round(tiempos[-1] - win_ini, 0):.0f}s).\n"
+            f"Datos de contexto: Campeón={champ} | Evento={tipo_ev}"
+            + (f" | Rivales={', '.join(victimas[:3])}" if victimas else "")
+            + f" | Kills/eventos entre +{rel_ini_ev}s y +{rel_fin_ev}s."
+            + (f"\nVoz del streamer: {dialogo_txt}" if dialogo_txt else "")
+            + "\n\nAnalizá VISUALMENTE los cuadros y devolvé ÚNICAMENTE un JSON válido con estas claves:\n"
+            "1. `frame_inicio` (int): cuadro donde arranca realmente el engage, el setup, el TP o el tradeo previo "
+            "(retrocedé los frames necesarios para que se entienda la jugada completa, sin dejar caminata vacía de base).\n"
+            "2. `frame_fin` (int): cuadro donde termina la pelea, el escape o la reacción final (sin cortar el desenlace, "
+            "evitando backeo largo o tienda).\n"
+            "3. `score_visual` (float 1.0 a 10.0): puntuá SOLO por lo que ves en pantalla:\n"
+            "   - 8.5-10.0: outplay mecánico 1v1/1v2, sobrevivir con poca vida, ulti a 3-4 personas, dive limpio o robo real peleado.\n"
+            "   - 6.5-8.4: buena kill, tradeo claro o teamfight entretenida.\n"
+            "   - 1.0-6.0: kill rutinaria 3v1 sin gracia, o un Dragón/Barón hecho gratis sin outplay real (NO infles el puntaje por haber un Dragón).\n"
+            "4. `gancho_real` (str, máx 34 chars, SIN emojis): frase corta, directa y literal con ACCIÓN concreta que viste. "
+            f"Ejemplos reales de estilo del canal (NO copiar literal, imitar el tono): {ejemplos_g_txt}. "
+            "PROHIBIDO apodos poéticos o literarios (ej. 'K'Sante, el solitario', 'El rey de top') y clichés de IA ('épico', 'bestial', 'increíble', 'esto se descontroló').\n"
+            "5. `cta_cierre` (str, máx 34 chars, SIN emojis): cierre corto ESPECÍFICO sobre esta jugada usando uno de estos "
+            "4 disparadores (rotá entre ellos): debate de elo/ego, señalar un error puntual del rival, polémica de balance del campeón, "
+            "o remate seco/irónico sin pregunta forzada. "
+            f"Ejemplos reales de estilo (NO copiar literal): {ejemplos_c_txt}. "
+            "PROHIBIDO formato encuesta ('¿1 o 2?', '¿A o B?', 'Nota del 1 al 10', '¿Lo peleabas o te ibas?').\n"
+            "6. `titulo_corto` (str, máx 50 chars): título natural para YouTube/archivo.\n"
+            "7. `descripcion` (str, 1 oración corta): qué pasa visualmente en la jugada.\n\n"
+            'Formato JSON exacto: {"frame_inicio": 0, "frame_fin": '
+            + str(len(tiempos) - 1)
+            + ', "score_visual": 7.5, "gancho_real": "...", "cta_cierre": "...", "titulo_corto": "...", "descripcion": "..."}'
+        )
+
+        catalogo = _construir_catalogo_ia()
+        contenido = [_parte_texto(prompt), _parte_imagen(grilla)]
+
+        for ronda_v3 in (1, 2):
+            claves_v3_429: list[tuple] = []
+            # 1) Principal: Gemini (gemini-3.6-flash primero, luego gemini-3.5-flash-lite)
+            if gemini_key and not _llm_bloqueado(("gemini",)):
+                prov_gem = dict(catalogo["gemini"])
+                prov_gem["key"] = gemini_key
+                modelos_gem = list(dict.fromkeys(
+                    ["gemini-3.6-flash", "gemini-3.5-flash-lite"]
+                    + list(prov_gem.get("vision_models") or GEMINI_MODELS)
+                ))
+                for modelo in modelos_gem:
+                    if _llm_bloqueado(("gemini",)):
+                        break
+                    if _ENFRIAMIENTO_429.en_enfriamiento(("gemini", modelo), nombre_log=f"gemini/{modelo}"):
+                        claves_v3_429.append(("gemini", modelo))
+                        continue
+                    if _llm_bloqueado(("gemini", modelo)):
+                        continue
+                    for intento_red in (1, 2):
+                        try:
+                            texto, _motivo, tok = _llm_http_chat(prov_gem, modelo, contenido, 0.25, 2048, 35.0, thinking_budget=0)
+                            if texto and texto.strip():
+                                _ENFRIAMIENTO_429.registrar_exito(("gemini", modelo))
+                                _registrar_uso(prov_gem, modelo, tok or 2000)
+                                datos = extraer_json(texto)
+                                if isinstance(datos, list) and datos and isinstance(datos[0], dict):
+                                    respuesta = datos[0]
+                                    print(f"👁️ Vision V3 (gemini/{modelo}) analizó '{champ} - {tipo_ev}'.")
+                                    break
+                            break
+                        except urllib.error.HTTPError as e:
+                            try:
+                                det_v3 = e.read().decode("utf-8", errors="replace")
+                            except Exception:
+                                det_v3 = ""
+                            if es_error_429_o_cuota(e.code, det_v3):
+                                _ENFRIAMIENTO_429.registrar_429(
+                                    ("gemini", modelo),
+                                    cuerpo=det_v3,
+                                    retry_after=_llm_espera_429(e, det_v3),
+                                    nombre_log=f"gemini/{modelo}",
+                                )
+                                claves_v3_429.append(("gemini", modelo))
+                            else:
+                                print(f"⚠️ Vision V3 (gemini/{modelo}) falló: HTTP {e.code}")
+                                if e.code == 404:
+                                    _llm_bloquear(("gemini", modelo))
+                                elif e.code in (401, 403):
+                                    _llm_bloquear(("gemini",))
+                            break
+                        except (OSError, TimeoutError) as e:
+                            if intento_red == 1:
+                                print(f"⚠️ Vision V3 (gemini/{modelo}) timeout/red ({e}); reintentando una vez...")
+                                continue
+                            print(f"⚠️ Vision V3 (gemini/{modelo}) falló por red/timeout: {e}")
+                            break
+                        except Exception as e:
+                            print(f"⚠️ Vision V3 (gemini/{modelo}) falló: {e}")
+                            break
+                    if respuesta or _llm_bloqueado(("gemini",)):
+                        break
+
+            # 2) Respaldo automático: Cloudflare Workers AI (@cf/meta/llama-4-scout-17b-16e-instruct)
+            if not respuesta and cf_account and cf_token and not _llm_bloqueado(("cloudflare",)):
+                prov_cf = dict(catalogo["cloudflare"])
+                prov_cf["base_url"] = f"https://api.cloudflare.com/client/v4/accounts/{cf_account}/ai/v1"
+                prov_cf["key"] = cf_token
+                modelos_cf = list(prov_cf.get("vision_models") or ["@cf/meta/llama-4-scout-17b-16e-instruct"])
+                for modelo in modelos_cf:
+                    if _llm_bloqueado(("cloudflare",)):
+                        break
+                    if _ENFRIAMIENTO_429.en_enfriamiento(("cloudflare", modelo), nombre_log=f"cloudflare/{modelo}"):
+                        claves_v3_429.append(("cloudflare", modelo))
+                        continue
+                    if _llm_bloqueado(("cloudflare", modelo)):
+                        continue
+                    for intento_red in (1, 2):
+                        try:
+                            texto, _motivo, tok = _llm_http_chat(prov_cf, modelo, contenido, 0.25, 1500, 35.0)
+                            if texto and texto.strip():
+                                _ENFRIAMIENTO_429.registrar_exito(("cloudflare", modelo))
+                                _registrar_uso(prov_cf, modelo, tok or 2000)
+                                datos = extraer_json(texto)
+                                if isinstance(datos, list) and datos and isinstance(datos[0], dict):
+                                    respuesta = datos[0]
+                                    print(f"👁️ Vision V3 respaldo (cloudflare/{modelo}) analizó '{champ} - {tipo_ev}'.")
+                                    break
+                            break
+                        except urllib.error.HTTPError as e:
+                            try:
+                                det_cf = e.read().decode("utf-8", errors="replace")
+                            except Exception:
+                                det_cf = ""
+                            if es_error_429_o_cuota(e.code, det_cf):
+                                _ENFRIAMIENTO_429.registrar_429(
+                                    ("cloudflare", modelo),
+                                    cuerpo=det_cf,
+                                    retry_after=_llm_espera_429(e, det_cf),
+                                    nombre_log=f"cloudflare/{modelo}",
+                                )
+                                claves_v3_429.append(("cloudflare", modelo))
+                            else:
+                                print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló: HTTP {e.code}")
+                                if e.code in (401, 403):
+                                    _llm_bloquear(("cloudflare",))
+                            break
+                        except (OSError, TimeoutError) as e:
+                            if intento_red == 1:
+                                print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) timeout/red ({e}); reintentando una vez...")
+                                continue
+                            print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló por red/timeout: {e}")
+                            break
+                        except Exception as e:
+                            print(f"⚠️ Vision V3 respaldo (cloudflare/{modelo}) falló: {e}")
+                            break
+                    if respuesta or _llm_bloqueado(("cloudflare",)):
+                        break
+
+            if respuesta:
+                break
+            if ronda_v3 == 1 and claves_v3_429:
+                cl_prox, rest_s, es_diario = _ENFRIAMIENTO_429.proximo_a_liberarse(claves_v3_429)
+                if cl_prox is not None and rest_s > 0:
+                    nombre_prox = "/".join(str(x) for x in cl_prox)
+                    if es_diario and rest_s > _ENFRIAMIENTO_429.max_s:
+                        print(
+                            f"⚠️ Vision V3: todos los modelos agotaron su cuota diaria (próximo: "
+                            f"{nombre_prox} en {int(round(rest_s / 60.0))} min)."
+                        )
+                        break
+                    print(
+                        f"⏳ Vision V3: todos los modelos en enfriamiento por 429; "
+                        f"esperando {int(round(rest_s))} s a que se libere {nombre_prox}..."
+                    )
+                    time.sleep(rest_s)
+                    continue
+            break
+
+        if grilla is not None:
+            try:
+                grilla.unlink(missing_ok=True)
+            except OSError:
+                pass
+
+        if not respuesta:
+            return corte
+
+        if usar_cache and _cache_analisis is not None and clave_v3 is not None:
+            _cache_analisis.guardar_cache_analisis(
+                clave_v3,
+                {"respuesta": respuesta, "tiempos": [float(t) for t in tiempos]},
+            )
 
     # 1) Ajuste de tiempos con márgenes seguros sin cortar eventos reales del logger
     try:

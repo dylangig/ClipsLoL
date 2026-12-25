@@ -44,6 +44,8 @@ a = Analysis(
         'transcripcion',
         'lol_logger',
         'perfiles_juego',
+        'cache_analisis',
+        'habilidades_hud',
         'tzdata',
         'zoneinfo',
         'google.oauth2.credentials',

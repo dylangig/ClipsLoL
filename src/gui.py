@@ -2580,6 +2580,7 @@ def main(page: ft.Page) -> None:
             "renderizar_preview_encuadre_base64": _renderizar_preview_encuadre_base64,
             "seleccionar_imagen_nativa_windows": seleccionar_imagen_nativa_windows,
             "seleccionar_archivo_nativo_windows": seleccionar_archivo_nativo_windows,
+            "notificar_escritorio": notificar_escritorio,
         }
     )
     vista_config = _cfg_ui["vista"]
@@ -3132,11 +3133,19 @@ def main(page: ft.Page) -> None:
             pass
     page.run_task(bombear_logs)
     if updater:
-        def _check_update_silencioso():
-            res = updater.verificar_actualizacion(repo=config.get("github_repo"))
-            if res.get("disponible"):
-                _aplicar_resultado_update(res)
-        threading.Thread(target=_check_update_silencioso, daemon=True).start()
+        _intervalo_upd = float(
+            os.environ.get("UPDATER_POLL_S")
+            or config.get("intervalo_check_update_s")
+            or getattr(updater, "INTERVALO_MONITOR_DEFECTO_S", 90.0)
+        )
+        _monitor_updates = updater.MonitorActualizaciones(
+            on_nueva_version=lambda res: _dispatch_ui(
+                lambda r=res: _aplicar_resultado_update(r, desde_monitor=True)
+            ),
+            repo_fn=lambda: config.get("github_repo"),
+            intervalo_s=_intervalo_upd,
+        )
+        _monitor_updates.iniciar()
 
 
 def __getattr__(name: str):

@@ -329,6 +329,7 @@ DEFAULTS_CONFIG_NUEVOS = {
     "max_publicaciones_dia": 2,
     "quemar_gancho_video": True,
     "quemar_cta_cierre": True,
+    "overlay_habilidades": False,
     "ab_layout": "off",
     "perfil_juego": "lol",
 }

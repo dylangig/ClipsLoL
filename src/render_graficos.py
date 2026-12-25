@@ -3129,6 +3129,28 @@ def generar_version_editada_clip(
     elif evitar_duplicar_ov:
         print(f"⚠️ Aviso: se omitió re-quemar Gancho/CTA en {destino_dir.name} porque el clip origen no tenía base limpia sincronizada.")
 
+    if aplicar_overlays and not evitar_duplicar_ov and (clip_dir / "habilidades_casts.json").is_file():
+        try:
+            import habilidades_hud as _hab_hud
+            casts_hab = _hab_hud.cargar_casts_clip(clip_dir)
+            casts_rem = _hab_hud.remapear_casts(casts_hab, mapear, duracion_max=nueva_dur_est)
+            if casts_rem:
+                _hab_hud.guardar_casts_clip(destino_dir, casts_rem)
+                try:
+                    _enc_hab = _detectar_encoder_video(ffmpeg_bin)
+                except Exception:
+                    _enc_hab = "libx264"
+                _args_hab = list(_ENCODER_ARGS_MAP.get(_enc_hab, []))
+                _hab_hud.renderizar_casts_en_clip(
+                    video_out,
+                    casts_rem,
+                    ffmpeg_bin=ffmpeg_bin,
+                    enc_args=_args_hab or None,
+                    config=cfg,
+                )
+        except Exception as e_hab:
+            print(f"⚠️ Aviso aplicando habilidades en {destino_dir.name}: {e_hab}")
+
     # Copiar metadata.txt y copiar/remapear subtitulos.srt
     meta_txt_src = clip_dir / "metadata.txt"
     if meta_txt_src.is_file():

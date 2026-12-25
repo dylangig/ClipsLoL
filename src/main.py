@@ -900,6 +900,17 @@ def guardar_metadatos(carpeta_clip: Path, titulo: str, razon: str, corte: dict |
         if cta_ov:
             payload['cta'] = cta_ov
             payload['cta_overlay'] = cta_ov
+        vod_orig_val = str(corte.get('vod_origen') or existente.get('vod_origen') or '').strip()
+        if vod_orig_val:
+            payload['vod_origen'] = vod_orig_val
+        if corte.get('habilidades_casts') is not None:
+            payload['habilidades_casts'] = int(corte['habilidades_casts'])
+        elif 'habilidades_casts' in existente:
+            payload['habilidades_casts'] = existente['habilidades_casts']
+        if corte.get('habilidades_aplicadas') is not None:
+            payload['habilidades_aplicadas'] = bool(corte['habilidades_aplicadas'])
+        elif 'habilidades_aplicadas' in existente:
+            payload['habilidades_aplicadas'] = bool(existente['habilidades_aplicadas'])
         try:
             json_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding='utf-8')
         except OSError:
@@ -1962,6 +1973,37 @@ def procesar_vod(entry: dict) -> list:
             except Exception as e_ov:
                 print(f"⚠️ Aviso aplicando overlay PNG en '{titulo_clip}': {e_ov}")
 
+            try:
+                import habilidades_hud as _hab_hud
+                _cfg_hab = _cfg_tope if isinstance(_cfg_tope, dict) else {}
+                _es_perfil_lol = True
+                try:
+                    import perfiles_juego as _pj_hab
+                    _es_perfil_lol = _pj_hab.obtener_perfil_juego(_cfg_hab).get("id", "lol") == "lol"
+                except Exception:
+                    _es_perfil_lol = True
+                if _es_perfil_lol and _hab_hud.activo(_cfg_hab) and output_path.exists() and output_path.stat().st_size > 1024:
+                    _ffm_hab = str(FFMPEG_PATH or "ffmpeg")
+                    try:
+                        _enc_hab = _detectar_encoder_video(_ffm_hab)
+                    except Exception:
+                        _enc_hab = "libx264"
+                    _args_hab = list(getattr(render_graficos, "_ENCODER_ARGS_MAP", {}).get(_enc_hab, []))
+                    _res_hab = _hab_hud.aplicar_overlay_habilidades(
+                        output_path, video_path, float(corte_final['inicio']), float(corte_final['fin']),
+                        ffmpeg_bin=_ffm_hab, enc_args=_args_hab or None, config=_cfg_hab,
+                    )
+                    if int(_res_hab.get("casts", 0) or 0) > 0:
+                        corte_final["habilidades_casts"] = int(_res_hab["casts"])
+                    if _res_hab.get("aplicado"):
+                        corte_final["habilidades_aplicadas"] = True
+                    print(f"🎮 Overlay de habilidades: {_res_hab.get('casts', 0)} casts detectados"
+                          f"{' (aplicado)' if _res_hab.get('aplicado') else ''}"
+                          f"{' | ' + str(_res_hab['error']) if _res_hab.get('error') else ''}")
+            except Exception as e_hab:
+                print(f"⚠️ Aviso en overlay de habilidades de '{titulo_clip}': {e_hab}")
+
+            corte_final["vod_origen"] = str(video_path)
             ruta_metadata = guardar_metadatos(output_path.parent, titulo_clip, razon_clip, corte=corte_final)
             try:
                 _ev_obj_m = corte_final.get('evento') if isinstance(corte_final.get('evento'), dict) else {}

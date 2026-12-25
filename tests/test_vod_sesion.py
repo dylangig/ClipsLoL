@@ -6,12 +6,12 @@ from pathlib import Path
 import main
 
 
-def _setup_dirs(tmp_path):
+def _setup_dirs(tmp_path, monkeypatch):
     base = tmp_path / "App"
     vods = base / "VODs"
     vods.mkdir(parents=True, exist_ok=True)
-    main.BASE_DIR = base
-    main.VOD_DIR = vods
+    monkeypatch.setattr(main, "BASE_DIR", base)
+    monkeypatch.setattr(main, "VOD_DIR", vods)
     return base, vods
 
 
@@ -20,8 +20,8 @@ def test_nombre_carpeta_vod_desde_obs():
     assert main.nombre_carpeta_vod(p) == "VOD_05-12_15hs"
 
 
-def test_nombre_carpeta_vod_desde_metadata(tmp_path):
-    base, vods = _setup_dirs(tmp_path)
+def test_nombre_carpeta_vod_desde_metadata(tmp_path, monkeypatch):
+    base, vods = _setup_dirs(tmp_path, monkeypatch)
     video = vods / "clip_sin_timestamp.mp4"
     video.write_bytes(b"x")
     objetivo = datetime(2024, 3, 14, 9, 0, 0, tzinfo=timezone.utc).timestamp()
@@ -31,8 +31,8 @@ def test_nombre_carpeta_vod_desde_metadata(tmp_path):
     assert nombre == f"VOD_{esperado.day:02d}-{esperado.month:02d}_{esperado.hour:02d}hs"
 
 
-def test_no_doble_anidado_si_ya_en_vod(tmp_path):
-    base, vods = _setup_dirs(tmp_path)
+def test_no_doble_anidado_si_ya_en_vod(tmp_path, monkeypatch):
+    base, vods = _setup_dirs(tmp_path, monkeypatch)
     carpeta = vods / "VOD_05-12_15hs"
     carpeta.mkdir()
     video = carpeta / "video.mp4"
@@ -42,8 +42,8 @@ def test_no_doble_anidado_si_ya_en_vod(tmp_path):
     assert not (carpeta / "VOD_05-12_15hs").exists()
 
 
-def test_subproductos_dentro_de_carpeta_vod(tmp_path):
-    base, vods = _setup_dirs(tmp_path)
+def test_subproductos_dentro_de_carpeta_vod(tmp_path, monkeypatch):
+    base, vods = _setup_dirs(tmp_path, monkeypatch)
     video = vods / "2026-12-05 15-20-10.mp4"
     video.write_bytes(b"x")
     sidecar = vods / "2026-12-05 15-20-10.srt"

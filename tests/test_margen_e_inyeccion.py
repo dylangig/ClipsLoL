@@ -54,7 +54,10 @@ def test_inyectar_overlays_enable(monkeypatch, tmp_path):
 
     monkeypatch.setattr(main, "generar_overlay_png", fake_gen)
 
-    main.inyectar_overlays_clip(video, gancho_texto="Hook test", cta_texto="CTA test")
+    main.inyectar_overlays_clip(
+        video, gancho_texto="Hook test", cta_texto="CTA test",
+        config={"quemar_gancho_video": True, "quemar_cta_cierre": True},
+    )
     joined = [" ".join(str(x) for x in c) for c in calls]
     assert any("between(t,0,2.5)" in s for s in joined)
     assert any("between(t,12.3,14.5)" in s for s in joined)

@@ -1,4 +1,4 @@
-﻿"""Tests unitarios para el mÃ³dulo updater."""
+"""Tests unitarios para el módulo updater."""
 
 from __future__ import annotations
 
@@ -108,14 +108,14 @@ def test_app_version_es_1_0_2():
 
 
 def test_encontrar_origen_actualizacion_raiz_y_subcarpetas(tmp_path: Path):
-    # Caso 1: archivos en la raÃ­z del zip
+    # Caso 1: archivos en la raíz del zip
     raiz = tmp_path / "caso_raiz"
     (raiz / "ClipsLoL").mkdir(parents=True)
     (raiz / "ClipsLoL" / "ClipsLoL.exe").write_bytes(b"exe")
     (raiz / "motor.exe").write_bytes(b"exe")
     assert updater._encontrar_origen_actualizacion(raiz) == raiz
 
-    # Caso 2: dentro de una subcarpeta Ãºnica
+    # Caso 2: dentro de una subcarpeta única
     sub_unica = tmp_path / "caso_sub"
     inner = sub_unica / "ClipsLoL_Tester_v1.0.2"
     (inner / "ClipsLoL").mkdir(parents=True)
@@ -123,7 +123,7 @@ def test_encontrar_origen_actualizacion_raiz_y_subcarpetas(tmp_path: Path):
     (inner / "motor.exe").write_bytes(b"exe")
     assert updater._encontrar_origen_actualizacion(sub_unica) == inner
 
-    # Caso 3: subcarpeta contenedora llamada tambiÃ©n "ClipsLoL"
+    # Caso 3: subcarpeta contenedora llamada también "ClipsLoL"
     sub_homonima = tmp_path / "caso_homonima"
     inner_homonima = sub_homonima / "ClipsLoL"
     (inner_homonima / "ClipsLoL").mkdir(parents=True)
@@ -190,6 +190,97 @@ def test_obtener_notas_patch_estructuradas():
     assert len(notas["nuevas"]) >= 1
     assert len(notas["corregido"]) >= 1
     assert "releases" in notas["url_releases"]
+
+
+def test_verificar_actualizacion_etag_y_304_sin_cambios():
+    import json
+
+    class _FakeRespWithHeaders:
+        def __init__(self, body: bytes, headers: dict):
+            self._body = body
+            self.headers = headers
+
+        def read(self) -> bytes:
+            return self._body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, exc_type, exc, tb):
+            return False
+
+    llamadas = []
+
+    def fake_urlopen(req, timeout=8):
+        llamadas.append((req.full_url, req.get_header("If-none-match")))
+        if len(llamadas) == 1:
+            body = json.dumps({"tag_name": "v99.0.0", "assets": [], "body": "Notas"}).encode("utf-8")
+            return _FakeRespWithHeaders(body, {"ETag": '"etag-abc123"'})
+        raise urllib.error.HTTPError(
+            req.full_url,
+            304,
+            "Not Modified",
+            hdrs=None,
+            fp=io.BytesIO(b""),
+        )
+
+    with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+        r1 = updater.verificar_actualizacion(repo="dylangig/kira-clips", timeout=5)
+        assert r1["disponible"] is True
+        assert r1["version_nueva"] == "99.0.0"
+        assert r1["etag"] == '"etag-abc123"'
+
+        r2 = updater.verificar_actualizacion(repo="dylangig/kira-clips", timeout=5, etag=r1["etag"])
+        assert r2["disponible"] is False
+        assert r2["sin_cambios"] is True
+        assert r2["etag"] == '"etag-abc123"'
+
+    assert len(llamadas) == 2
+    assert llamadas[0][1] is None
+    assert llamadas[1][1] == '"etag-abc123"'
+
+
+def test_monitor_actualizaciones_detecta_en_vivo_sin_duplicar_y_reanuncia_version_nueva():
+    import threading
+
+    secuencia = [
+        {"disponible": False, "version_nueva": "4.6.3", "etag": '"e1"'},
+        {"disponible": True, "version_nueva": "99.0.0", "url_zip": "http://x/a.zip", "etag": '"e2"'},
+        {"disponible": False, "sin_cambios": True, "etag": '"e2"'},
+        {"disponible": True, "version_nueva": "99.0.0", "url_zip": "http://x/a.zip", "etag": '"e2"'},
+        {"disponible": True, "version_nueva": "99.1.0", "url_zip": "http://x/b.zip", "etag": '"e3"'},
+    ]
+    idx = {"i": 0}
+    etags_vistos = []
+    listo = threading.Event()
+    alertas = []
+
+    def fake_check(repo=None, timeout=8, etag=None):
+        etags_vistos.append(etag)
+        i = idx["i"]
+        if i < len(secuencia):
+            idx["i"] += 1
+            return secuencia[i]
+        listo.set()
+        return {"disponible": False, "sin_cambios": True, "etag": etag}
+
+    mon = updater.MonitorActualizaciones(
+        on_nueva_version=lambda r: alertas.append(r["version_nueva"]),
+        repo_fn=lambda: "dylangig/kira-clips",
+        intervalo_s=0.02,
+        min_intervalo_s=0.01,
+        verificar_fn=fake_check,
+    )
+    mon.iniciar()
+    assert listo.wait(timeout=3.0)
+    mon.detener()
+
+    assert alertas == ["99.0.0", "99.1.0"]
+    assert etags_vistos[0] is None
+    assert '"e1"' in etags_vistos
+    assert '"e2"' in etags_vistos
+    assert '"e3"' in etags_vistos
+
 
 
 

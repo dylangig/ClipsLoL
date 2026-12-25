@@ -1,4 +1,5 @@
 import sys
+import pytest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,6 +33,7 @@ def test_renderizar_portada(tmp_path):
         assert im.size == (1080, 1920)
 
 
+@pytest.mark.slow
 def test_generar_portada_png_e_inyeccion_frame0_upload(tmp_path):
     import subprocess
     import publicador

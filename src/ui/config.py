@@ -78,6 +78,7 @@ def construir_vista_config(ctx: dict) -> dict:
     generar_imagen_ref_lol_base64 = ctx["generar_imagen_ref_lol_base64"]
     renderizar_preview_encuadre_base64 = ctx["renderizar_preview_encuadre_base64"]
     seleccionar_imagen_nativa_windows = ctx["seleccionar_imagen_nativa_windows"]
+    notificar_escritorio_fn = ctx.get("notificar_escritorio")
 
     campos_proveedor: dict[str, ft.TextField] = {}
     etiquetas = {
@@ -257,6 +258,12 @@ def construir_vista_config(ctx: dict) -> dict:
         active_color=GOLD,
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
     )
+    overlay_habilidades_switch = ft.Switch(
+        label="Mostrar habilidades (Q/W/E/R) detectadas del HUD sobre el clip",
+        value=bool(config.get("overlay_habilidades", False)),
+        active_color=GOLD,
+        active_track_color=ft.Colors.with_opacity(0.4, GOLD),
+    )
     ab_layout_dropdown = ft.Dropdown(
         label="Variante de diseño A/B",
         value=config.get("ab_layout", "off"),
@@ -318,6 +325,7 @@ def construir_vista_config(ctx: dict) -> dict:
         config["quemar_gancho_video"] = False if manual_activo else bool(quemar_gancho_switch.value)
         config["quemar_cta_cierre"] = False if manual_activo else bool(quemar_cta_switch.value)
         config["normalizar_audio_clips"] = bool(normalizar_audio_switch.value)
+        config["overlay_habilidades"] = bool(overlay_habilidades_switch.value)
         config["ab_layout"] = ab_layout_dropdown.value or "off"
         config["separacion_minima"] = round(float(separacion_slider.value), 1)
         config["modo_analisis"] = modo_dropdown.value
@@ -603,6 +611,7 @@ def construir_vista_config(ctx: dict) -> dict:
         ft.Column([fila_quemar_textos, lbl_margen_bloqueo], spacing=2, tight=True),
         modo_margen_manual_switch,
         normalizar_audio_switch,
+        overlay_habilidades_switch,
         ab_layout_dropdown,
         btn_perfil_retencion,
         max_width=880,
@@ -1711,7 +1720,7 @@ def construir_vista_config(ctx: dict) -> dict:
                 pass
 
     for _c in (score_slider, separacion_slider, modo_dropdown, vision_switch, max_clips_field, perfil_juego_dropdown,
-               quemar_gancho_switch, quemar_cta_switch, modo_margen_manual_switch, normalizar_audio_switch, ab_layout_dropdown,
+               quemar_gancho_switch, quemar_cta_switch, modo_margen_manual_switch, normalizar_audio_switch, overlay_habilidades_switch, ab_layout_dropdown,
                preset_dropdown, cam_switch, kda_switch, watermark_switch, watermark_platform,
                watermark_name, cam_x, cam_y, cam_w, cam_h, kda_x, kda_y, kda_w, kda_h):
         _wrap_on_change(_c)
@@ -1728,37 +1737,103 @@ def construir_vista_config(ctx: dict) -> dict:
         ir_a_fn(idx_config)
         _ir_seccion_config("Avanzado")
 
-    chip_actualizacion_texto = ft.Text("", size=12, color=GOLD, weight=ft.FontWeight.W_600)
+    _upd_alerta_state = {"version_alertada": ""}
+
+    def _accion_banner_actualizar(_e=None):
+        if _upd_estado_info.get("url_zip"):
+            _descargar_e_instalar_click()
+        else:
+            _ir_a_actualizaciones()
+
+    def _ocultar_banner_update(_e=None):
+        chip_actualizacion.visible = False
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    chip_actualizacion_texto = ft.Text("", size=12, color=GREEN, weight=ft.FontWeight.W_600)
+    btn_banner_actualizar = ft.Button(
+        "Actualizar ahora",
+        icon=ft.Icons.DOWNLOAD,
+        bgcolor=GREEN,
+        color="#0B1310",
+        height=30,
+        style=ft.ButtonStyle(
+            shape=ft.RoundedRectangleBorder(radius=8),
+            padding=ft.Padding.symmetric(horizontal=12, vertical=0),
+            text_style=ft.TextStyle(size=11.5, weight=ft.FontWeight.BOLD),
+            elevation=0,
+        ),
+        on_click=_accion_banner_actualizar,
+    )
+    btn_banner_ver = ft.TextButton(
+        "Ver",
+        style=ft.ButtonStyle(
+            color=TEXT,
+            text_style=ft.TextStyle(size=11.5, weight=ft.FontWeight.W_500),
+            padding=ft.Padding.symmetric(horizontal=8, vertical=0),
+        ),
+        on_click=_ir_a_actualizaciones,
+    )
+    btn_banner_cerrar = ft.IconButton(
+        icon=ft.Icons.CLOSE,
+        icon_size=16,
+        icon_color=MUTED,
+        tooltip="Más tarde",
+        on_click=_ocultar_banner_update,
+        style=ft.ButtonStyle(padding=ft.Padding.all(4)),
+    )
     chip_actualizacion = ft.Container(
         visible=False,
-        bgcolor=ft.Colors.with_opacity(0.10, GOLD),
-        border=ft.Border.all(1, ft.Colors.with_opacity(0.45, GOLD)),
+        bgcolor=ft.Colors.with_opacity(0.12, GREEN),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.50, GREEN)),
         border_radius=10,
         padding=ft.Padding.symmetric(horizontal=14, vertical=6),
-        ink=True,
-        on_click=_ir_a_actualizaciones,
-        tooltip="Clic para ir a Configuración → Avanzado e instalar la actualización",
+        tooltip="Nueva versión disponible — instalala en 1 clic sin perder tus datos",
         content=ft.Row(
             [
-                ft.Icon(ft.Icons.SYSTEM_UPDATE_ALT, size=16, color=GOLD),
+                ft.Icon(ft.Icons.DOWNLOAD_FOR_OFFLINE, size=18, color=GREEN),
                 chip_actualizacion_texto,
                 ft.Container(expand=True),
-                ft.Text("Ir a actualizar →", size=11.5, color=GOLD, weight=ft.FontWeight.BOLD),
+                btn_banner_actualizar,
+                btn_banner_ver,
+                btn_banner_cerrar,
             ],
             spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
     )
 
-    def _aplicar_resultado_update(res: dict) -> None:
+    def _aplicar_resultado_update(res: dict, *, desde_monitor: bool = False) -> None:
         _upd_estado_info.update(res or {})
         if res.get("disponible"):
-            vn = res.get("version_nueva", "")
+            vn = str(res.get("version_nueva") or "").strip()
             upd_texto_estado.value = f"Versión instalada: v{_ver_actual} — Nueva versión disponible: v{vn}"
             upd_texto_estado.color = GOLD
             btn_descargar_update.visible = bool(res.get("url_zip"))
-            chip_actualizacion_texto.value = f"Nueva versión disponible: v{vn}"
+            chip_actualizacion_texto.value = f"Nueva actualización lista: v{vn}"
+            btn_banner_actualizar.visible = True
+            btn_banner_actualizar.disabled = False
             chip_actualizacion.visible = True
+            if desde_monitor and vn and vn != _upd_alerta_state["version_alertada"]:
+                _upd_alerta_state["version_alertada"] = vn
+                try:
+                    mostrar_toast(
+                        f"Nueva versión v{vn} disponible — hacé clic en «Actualizar ahora»",
+                        tipo="ok",
+                        page=page,
+                    )
+                except Exception:
+                    pass
+                if callable(notificar_escritorio_fn):
+                    try:
+                        notificar_escritorio_fn(
+                            "Kira Clips — Actualización disponible",
+                            f"Ya salió la versión v{vn}. Hacé clic en Actualizar ahora.",
+                        )
+                    except Exception:
+                        pass
         elif res.get("error"):
             upd_texto_estado.value = f"Versión instalada: v{_ver_actual} (no se pudo comprobar: {res.get('error')})"
             upd_texto_estado.color = MUTED
@@ -1785,8 +1860,12 @@ def construir_vista_config(ctx: dict) -> dict:
 
         def _worker():
             res = updater.verificar_actualizacion(repo=config.get("github_repo"))
-            btn_buscar_update.disabled = False
-            _aplicar_resultado_update(res)
+
+            def _ui():
+                btn_buscar_update.disabled = False
+                _aplicar_resultado_update(res)
+
+            dispatch_ui_fn(_ui)
 
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -1795,22 +1874,28 @@ def construir_vista_config(ctx: dict) -> dict:
             return
         btn_buscar_update.disabled = True
         btn_descargar_update.disabled = True
+        btn_banner_actualizar.disabled = True
         upd_progreso.visible = True
         upd_progreso.value = 0
         upd_texto_estado.value = "Descargando actualización..."
         upd_texto_estado.color = GOLD
+        chip_actualizacion_texto.value = "Descargando actualización... 0%"
         try:
             page.update()
         except Exception:
             pass
 
         def _on_prog(pct: int) -> None:
-            upd_progreso.value = max(0.0, min(1.0, pct / 100.0))
-            upd_texto_estado.value = f"Descargando actualización... {pct}%"
-            try:
-                page.update()
-            except Exception:
-                pass
+            def _ui_prog():
+                upd_progreso.value = max(0.0, min(1.0, pct / 100.0))
+                upd_texto_estado.value = f"Descargando actualización... {pct}%"
+                chip_actualizacion_texto.value = f"Descargando actualización... {pct}%"
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_ui_prog)
 
         def _worker():
             try:
@@ -1819,11 +1904,16 @@ def construir_vista_config(ctx: dict) -> dict:
                     base_dir_fn(),
                     callback_progreso=_on_prog,
                 )
-                upd_texto_estado.value = "Instalando actualización y reiniciando..."
-                try:
-                    page.update()
-                except Exception:
-                    pass
+
+                def _ui_ok():
+                    upd_texto_estado.value = "Instalando actualización y reiniciando..."
+                    chip_actualizacion_texto.value = "Instalando actualización y reiniciando..."
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
+
+                dispatch_ui_fn(_ui_ok)
                 time.sleep(0.3)
                 threading.Timer(1.2, lambda: os._exit(0)).start()
                 try:
@@ -1831,15 +1921,22 @@ def construir_vista_config(ctx: dict) -> dict:
                 except Exception:
                     os._exit(0)
             except Exception as exc:
-                btn_buscar_update.disabled = False
-                btn_descargar_update.disabled = False
-                upd_progreso.visible = False
-                upd_texto_estado.value = f"Error al actualizar: {exc}"
-                upd_texto_estado.color = RED
-                try:
-                    page.update()
-                except Exception:
-                    pass
+                msg_err = str(exc)
+
+                def _ui_err():
+                    btn_buscar_update.disabled = False
+                    btn_descargar_update.disabled = False
+                    btn_banner_actualizar.disabled = False
+                    upd_progreso.visible = False
+                    upd_texto_estado.value = f"Error al actualizar: {msg_err}"
+                    upd_texto_estado.color = RED
+                    chip_actualizacion_texto.value = f"Error al actualizar: {msg_err}"
+                    try:
+                        page.update()
+                    except Exception:
+                        pass
+
+                dispatch_ui_fn(_ui_err)
 
         threading.Thread(target=_worker, daemon=True).start()
 

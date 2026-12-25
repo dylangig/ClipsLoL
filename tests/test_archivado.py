@@ -4,19 +4,19 @@ import main
 import publicador
 
 
-def _setup(tmp_path):
+def _setup(tmp_path, monkeypatch):
     base = tmp_path / "App"
     cola = base / "Clips_Para_Publicar"
     pub = base / "Clips_Publicados"
     cola.mkdir(parents=True, exist_ok=True)
     pub.mkdir(parents=True, exist_ok=True)
-    main.BASE_DIR = base
-    publicador.BASE_DIR = base
+    monkeypatch.setattr(main, "BASE_DIR", base)
+    monkeypatch.setattr(publicador, "BASE_DIR", base)
     return base, cola, pub
 
 
-def test_youtube_ok_tiktok_error_permanece(tmp_path):
-    base, cola, pub = _setup(tmp_path)
+def test_youtube_ok_tiktok_error_permanece(tmp_path, monkeypatch):
+    base, cola, pub = _setup(tmp_path, monkeypatch)
     clip_dir = cola / "clip1"
     clip_dir.mkdir()
     (clip_dir / "video.mp4").write_bytes(b"x")
@@ -31,8 +31,8 @@ def test_youtube_ok_tiktok_error_permanece(tmp_path):
     assert not (pub / "clip1").exists()
 
 
-def test_ambas_completas_mueve_carpeta(tmp_path):
-    base, cola, pub = _setup(tmp_path)
+def test_ambas_completas_mueve_carpeta(tmp_path, monkeypatch):
+    base, cola, pub = _setup(tmp_path, monkeypatch)
     clip_dir = cola / "clip2"
     clip_dir.mkdir()
     (clip_dir / "video.mp4").write_bytes(b"x")
@@ -49,8 +49,8 @@ def test_ambas_completas_mueve_carpeta(tmp_path):
     assert (pub / "clip2" / "subtitulos.srt").exists()
 
 
-def test_publicador_helper_alias_funciona(tmp_path):
-    base, cola, pub = _setup(tmp_path)
+def test_publicador_helper_alias_funciona(tmp_path, monkeypatch):
+    base, cola, pub = _setup(tmp_path, monkeypatch)
     clip_dir = cola / "clip3"
     clip_dir.mkdir()
     (clip_dir / "video.mp4").write_bytes(b"x")

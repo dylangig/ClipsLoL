@@ -44,8 +44,8 @@ def test_auto_relleno_selecciona_mejor(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(publicador, "generador_copy", generador_copy)
 
-    publicador.BASE_DIR = base
-    publicador.REGISTRO_PATH = base / "publicaciones.json"
+    monkeypatch.setattr(publicador, "BASE_DIR", base)
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", base / "publicaciones.json")
 
     res = publicador.auto_rellenar_cola_desde_listos(base, config)
     assert res is not None
@@ -99,8 +99,8 @@ def test_auto_relleno_ignora_publicados(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(publicador, "generador_copy", generador_copy)
 
-    publicador.BASE_DIR = base
-    publicador.REGISTRO_PATH = base / "publicaciones.json"
+    monkeypatch.setattr(publicador, "BASE_DIR", base)
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", base / "publicaciones.json")
 
     res = publicador.auto_rellenar_cola_desde_listos(base, config)
     assert res is not None
@@ -122,8 +122,8 @@ def test_auto_relleno_respeta_umbral(monkeypatch, tmp_path):
     config = {"auto_rellenar_cola": True, "puntaje_minimo_auto": 5}
     (base / "config.json").write_text(json.dumps(config), encoding="utf-8")
 
-    publicador.BASE_DIR = base
-    publicador.REGISTRO_PATH = base / "publicaciones.json"
+    monkeypatch.setattr(publicador, "BASE_DIR", base)
+    monkeypatch.setattr(publicador, "REGISTRO_PATH", base / "publicaciones.json")
 
     res = publicador.auto_rellenar_cola_desde_listos(base, config)
     assert res is None

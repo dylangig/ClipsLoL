@@ -1,4 +1,5 @@
 import concurrent.futures
+import pytest
 import subprocess
 from pathlib import Path
 
@@ -87,6 +88,7 @@ def test_vision_concurrente(monkeypatch, tmp_path):
     assert 1 in res
 
 
+@pytest.mark.slow
 def test_generar_clip_ffmpeg_watermark_respeta_duracion_y_yuv420p(monkeypatch, tmp_path):
     """Regresión: con mostrar_watermark=True, -t no debe quedar asociado al PNG de watermark
     (lo que antes renderizaba hasta el final del VOD en yuv444p)."""

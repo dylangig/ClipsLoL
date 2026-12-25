@@ -51,6 +51,7 @@ EXCLUDED_NAMES = {
     "presets_edicion.json",
     "glosario_lol.json",
     "cache_riot",
+    "analisis_clips",
     "analytics_cache.json",
     "estadisticas_cache.json",
 }

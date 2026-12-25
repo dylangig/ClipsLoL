@@ -1720,6 +1720,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
         meta = carpeta / "metadata.txt"
         metadata_texto.value = meta.read_text(encoding="utf-8") if meta.exists() else "Sin metadata."
         metadata_texto.color = TEXT
+        try:
+            _actualizar_estado_habilidades_gal(carpeta)
+        except Exception:
+            pass
         gancho_guardado = ""
         meta_clip_d: dict = {}
         try:
@@ -2630,6 +2634,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
             def _fin_gal():
                 _actualizar_restaurar_gal()
+                try:
+                    _actualizar_estado_habilidades_gal(vp.parent)
+                except Exception:
+                    pass
                 page.update()
 
             _dispatch_ui(_fin_gal)
@@ -2675,14 +2683,27 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         backup_orig.unlink(missing_ok=True)
                     except OSError:
                         pass
+                pre_hab_bak = vp.with_name(vp.stem + ".pre_hab.mp4")
+                if pre_hab_bak.exists():
+                    try:
+                        pre_hab_bak.unlink(missing_ok=True)
+                    except OSError:
+                        pass
                 try:
                     dur = float(_obtener_duracion_video_edicion(vp) or 0.0)
                     jp_meta = vp.parent / "metadata.json"
                     if jp_meta.is_file():
                         d_m = json.loads(jp_meta.read_text(encoding="utf-8"))
-                        if isinstance(d_m, dict) and "duracion" in d_m:
-                            d_m["duracion"] = round(dur, 2)
-                            jp_meta.write_text(json.dumps(d_m, indent=2, ensure_ascii=False), encoding="utf-8")
+                        if isinstance(d_m, dict):
+                            cambio_m = False
+                            if "duracion" in d_m:
+                                d_m["duracion"] = round(dur, 2)
+                                cambio_m = True
+                            if d_m.get("habilidades_aplicadas"):
+                                d_m["habilidades_aplicadas"] = False
+                                cambio_m = True
+                            if cambio_m:
+                                jp_meta.write_text(json.dumps(d_m, indent=2, ensure_ascii=False), encoding="utf-8")
                 except Exception:
                     pass
             except Exception as ex:
@@ -2721,6 +2742,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     except Exception:
                         pass
                 _actualizar_restaurar_gal()
+                try:
+                    _actualizar_estado_habilidades_gal(vp.parent)
+                except Exception:
+                    pass
                 page.update()
 
             _dispatch_ui(_ui_fin_restaurar)
@@ -4052,6 +4077,267 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
         threading.Thread(target=_w, daemon=True).start()
 
+    # ---------------------------------------------------------- Habilidades por clip (tab Corte)
+    lbl_hab_estado = ft.Text(
+        "Elegí un clip para aplicar habilidades (Q/W/E/R).",
+        size=11.5,
+        color=MUTED,
+    )
+
+    def _actualizar_estado_habilidades_gal(carpeta: Path | None) -> None:
+        if carpeta is None:
+            lbl_hab_estado.value = "Elegí un clip para aplicar habilidades (Q/W/E/R)."
+            lbl_hab_estado.color = MUTED
+            btn_quitar_hab.visible = False
+            btn_elegir_vod_hab.visible = False
+            return
+        carpeta_p = Path(carpeta)
+        meta_h = _leer_json_dict(carpeta_p / "metadata.json")
+        if not isinstance(meta_h, dict):
+            meta_h = {}
+        pre_hab_ok = (carpeta_p / "video.pre_hab.mp4").is_file()
+        sidecar_ok = (carpeta_p / "habilidades_casts.json").is_file()
+        aplicadas = bool(meta_h.get("habilidades_aplicadas"))
+        n_casts = int(meta_h.get("habilidades_casts") or 0)
+        tiene_rango = meta_h.get("inicio") is not None and meta_h.get("fin") is not None
+
+        vod_res = None
+        try:
+            import habilidades_hud as _hab_hud
+            vod_res = _hab_hud.resolver_vod_origen_clip(carpeta_p, meta_h, _clips_dir().parent)
+        except Exception:
+            vod_res = None
+
+        if aplicadas or pre_hab_ok:
+            det_c = f" ({n_casts} casts)" if n_casts > 0 else ""
+            lbl_hab_estado.value = f"Habilidades aplicadas en este clip{det_c}."
+            lbl_hab_estado.color = GREEN
+        elif sidecar_ok:
+            lbl_hab_estado.value = "Casts ya detectados y listos para aplicar."
+            lbl_hab_estado.color = GOLD
+        elif vod_res is not None and tiene_rango:
+            lbl_hab_estado.value = f"Listo para detectar desde {vod_res.name}."
+            lbl_hab_estado.color = MUTED
+        elif vod_res is None:
+            lbl_hab_estado.value = "VOD original no encontrado automáticamente. Podés elegirlo manualmente."
+            lbl_hab_estado.color = AMBER
+        else:
+            lbl_hab_estado.value = "Este clip no tiene rango inicio/fin en metadata.json."
+            lbl_hab_estado.color = AMBER
+
+        btn_quitar_hab.visible = pre_hab_ok
+        btn_elegir_vod_hab.visible = (
+            not sidecar_ok
+            and vod_res is None
+            and callable(seleccionar_archivo_nativo_windows)
+        )
+
+    def _elegir_vod_habilidades_click(_e=None) -> None:
+        carpeta = clip_actual.get("carpeta")
+        if not carpeta:
+            mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
+            return
+        if not callable(seleccionar_archivo_nativo_windows):
+            mostrar_toast("Selector de archivos no disponible.", tipo="error", page=page)
+            return
+        ruta = seleccionar_archivo_nativo_windows(
+            "Videos (*.mp4;*.mkv;*.mov;*.flv;*.webm;*.ts;*.avi)\0*.mp4;*.mkv;*.mov;*.flv;*.webm;*.ts;*.avi\0"
+        )
+        if not ruta:
+            return
+        carpeta_p = Path(carpeta)
+        jp = carpeta_p / "metadata.json"
+        data_m: dict = {}
+        if jp.is_file():
+            try:
+                cargado = json.loads(jp.read_text(encoding="utf-8"))
+                if isinstance(cargado, dict):
+                    data_m = cargado
+            except Exception:
+                data_m = {}
+        data_m["vod_origen"] = str(ruta)
+        try:
+            jp.write_text(json.dumps(data_m, indent=2, ensure_ascii=False), encoding="utf-8")
+        except OSError as ex:
+            mostrar_toast(f"No se pudo guardar VOD: {ex}", tipo="error", page=page)
+            return
+        _actualizar_estado_habilidades_gal(carpeta_p)
+        mostrar_toast("VOD vinculado al clip ✓", page=page)
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _set_botones_hab_disabled(disabled: bool) -> None:
+        btn_aplicar_hab.disabled = disabled
+        btn_quitar_hab.disabled = disabled
+        btn_elegir_vod_hab.disabled = disabled
+
+    def _aplicar_habilidades_clip_click(_e=None) -> None:
+        vp = _video_path_galeria()
+        if vp is None:
+            mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
+            return
+        carpeta_p = vp.parent
+        _set_botones_hab_disabled(True)
+        lbl_hab_estado.value = "Detectando y aplicando habilidades..."
+        lbl_hab_estado.color = GOLD
+        _liberar_reproductor_galeria("Aplicando habilidades (Q/W/E/R)...")
+
+        def _worker() -> None:
+            err = ""
+            n_casts = 0
+            aplicado = False
+            try:
+                import habilidades_hud as _hab_hud
+                time.sleep(0.3)
+                ff = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
+                casts = _hab_hud.cargar_casts_clip(carpeta_p)
+                if not casts:
+                    meta_h = _leer_json_dict(carpeta_p / "metadata.json")
+                    if not isinstance(meta_h, dict):
+                        meta_h = {}
+                    vod = _hab_hud.resolver_vod_origen_clip(carpeta_p, meta_h, _clips_dir().parent)
+                    if vod is None:
+                        raise FileNotFoundError("No se encontró el VOD original. Usá «Elegir VOD».")
+                    ini_raw = meta_h.get("inicio")
+                    fin_raw = meta_h.get("fin")
+                    if ini_raw is None or fin_raw is None:
+                        raise ValueError("El clip no tiene rango inicio/fin en metadata.json.")
+                    ini_f, fin_f = float(ini_raw), float(fin_raw)
+                    if fin_f <= ini_f:
+                        raise ValueError("Rango inicio/fin inválido en metadata.json.")
+                    casts = _hab_hud.detectar_casts(vod, ini_f, fin_f, ffmpeg_bin=ff)
+                    if casts:
+                        _hab_hud.guardar_casts_clip(carpeta_p, casts)
+
+                n_casts = len(casts)
+                if casts:
+                    enc_args = None
+                    try:
+                        import render_graficos as _rg_h
+                        enc_nom = _rg_h._detectar_encoder_video(ff)
+                        enc_args = list(_rg_h._ENCODER_ARGS_MAP.get(enc_nom, [])) or None
+                    except Exception:
+                        enc_args = None
+                    res_h = _hab_hud.renderizar_casts_en_clip(
+                        vp,
+                        casts,
+                        ffmpeg_bin=ff,
+                        enc_args=enc_args,
+                        config=config,
+                        guardar_backup_pre_hab=True,
+                    )
+                    aplicado = bool(res_h.get("aplicado"))
+                    if not aplicado and res_h.get("error"):
+                        raise RuntimeError(str(res_h["error"]))
+                    if aplicado:
+                        jp = carpeta_p / "metadata.json"
+                        data_m: dict = {}
+                        if jp.is_file():
+                            try:
+                                cargado = json.loads(jp.read_text(encoding="utf-8"))
+                                if isinstance(cargado, dict):
+                                    data_m = cargado
+                            except Exception:
+                                data_m = {}
+                        data_m["habilidades_aplicadas"] = True
+                        data_m["habilidades_casts"] = int(n_casts)
+                        try:
+                            jp.write_text(json.dumps(data_m, indent=2, ensure_ascii=False), encoding="utf-8")
+                        except OSError:
+                            pass
+            except Exception as ex:
+                err = str(ex)
+
+            def _ui() -> None:
+                _set_botones_hab_disabled(False)
+                _recargar_video_player_galeria(vp)
+                if err:
+                    lbl_hab_estado.value = f"Error: {err[:120]}"
+                    lbl_hab_estado.color = RED
+                    mostrar_toast(err[:120], tipo="error", page=page)
+                elif n_casts == 0:
+                    lbl_hab_estado.value = "No se detectaron casts Q/W/E/R en este clip."
+                    lbl_hab_estado.color = MUTED
+                    mostrar_toast("Sin casts detectados en este clip.", page=page)
+                else:
+                    _actualizar_estado_habilidades_gal(carpeta_p)
+                    mostrar_toast(f"Habilidades aplicadas ({n_casts} casts) ✓", page=page)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            _dispatch_ui(_ui)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    def _quitar_habilidades_clip_click(_e=None) -> None:
+        vp = _video_path_galeria()
+        if vp is None:
+            mostrar_toast("Seleccioná primero un clip.", tipo="error", page=page)
+            return
+        carpeta_p = vp.parent
+        _set_botones_hab_disabled(True)
+        lbl_hab_estado.value = "Quitando habilidades..."
+        lbl_hab_estado.color = GOLD
+        _liberar_reproductor_galeria("Quitando habilidades...")
+
+        def _worker() -> None:
+            res_q: dict = {}
+            try:
+                import habilidades_hud as _hab_hud
+                time.sleep(0.3)
+                res_q = _hab_hud.quitar_overlay_habilidades(vp)
+            except Exception as ex:
+                res_q = {"quitado": False, "error": str(ex)}
+
+            def _ui() -> None:
+                _set_botones_hab_disabled(False)
+                _recargar_video_player_galeria(vp)
+                if res_q.get("quitado"):
+                    _actualizar_estado_habilidades_gal(carpeta_p)
+                    mostrar_toast("Habilidades quitadas ✓", page=page)
+                else:
+                    msg_e = str(res_q.get("error") or "No se pudo quitar el overlay.")
+                    lbl_hab_estado.value = f"Error: {msg_e[:120]}"
+                    lbl_hab_estado.color = RED
+                    mostrar_toast(msg_e[:120], tipo="error", page=page)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            _dispatch_ui(_ui)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
+    btn_aplicar_hab = boton(
+        "Aplicar habilidades",
+        icono=ft.Icons.AUTO_FIX_HIGH,
+        on_click=_aplicar_habilidades_clip_click,
+    )
+    btn_quitar_hab = boton(
+        "Quitar",
+        icono=ft.Icons.UNDO,
+        on_click=_quitar_habilidades_clip_click,
+    )
+    btn_quitar_hab.visible = False
+    btn_elegir_vod_hab = boton(
+        "Elegir VOD",
+        icono=ft.Icons.VIDEO_FILE,
+        on_click=_elegir_vod_habilidades_click,
+    )
+    btn_elegir_vod_hab.visible = False
+
+    tarjeta_habilidades_corte = tarjeta(
+        titulo_seccion("Habilidades del HUD (Q/W/E/R)", ft.Icons.SPORTS_ESPORTS),
+        lbl_hab_estado,
+        ft.Row([btn_aplicar_hab, btn_quitar_hab, btn_elegir_vod_hab], spacing=8, wrap=True),
+        padding=12,
+    )
+
     gal_tab_corte = ft.Column(
         [
             tarjeta(
@@ -4093,7 +4379,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 lbl_audio_gritos,
                 padding=12,
             ),
-            metadata_panel,
+            tarjeta_habilidades_corte,
         ],
         spacing=10,
         scroll=ft.ScrollMode.AUTO,
@@ -4250,6 +4536,14 @@ def construir_vista_galeria(ctx: dict) -> dict:
             "on_tap_foco": _on_tap_foco,
             "lanzar_preview": _lanzar_preview_edicion,
             "lanzar_generar": _lanzar_generar_version,
+        },
+        "habilidades_corte": {
+            "tarjeta": tarjeta_habilidades_corte,
+            "lbl_estado": lbl_hab_estado,
+            "btn_aplicar": btn_aplicar_hab,
+            "btn_quitar": btn_quitar_hab,
+            "btn_elegir_vod": btn_elegir_vod_hab,
+            "actualizar_estado": _actualizar_estado_habilidades_gal,
         },
     }
 

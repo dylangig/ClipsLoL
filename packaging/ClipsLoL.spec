@@ -20,7 +20,7 @@ _COMMON_HIDDEN = [
     'publicador', 'pub_metadata', 'pub_portada', 'pub_youtube', 'pub_tiktok',
     'subir_video_largo', 'titulos_ia', 'banco_estilo', 'ia_clientes',
     'detector_jugadas', 'detector_ritmo', 'detector_fps_audio', 'detector_valorant', 'render_graficos', 'config_utils', 'transcripcion', 'lol_logger',
-    'radar_camara', 'subtitulos_ass', 'compilador', 'gameplay_largo', 'perfiles_juego', 'psutil',
+    'radar_camara', 'subtitulos_ass', 'compilador', 'gameplay_largo', 'perfiles_juego', 'cache_analisis', 'habilidades_hud', 'psutil',
     'tzdata', 'zoneinfo',
     'google.oauth2.credentials', 'google_auth_oauthlib.flow',
     'google.auth.transport.requests', 'googleapiclient.discovery', 'googleapiclient.http',

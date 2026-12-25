@@ -1,4 +1,5 @@
 import json
+import pytest
 import subprocess
 from pathlib import Path
 
@@ -96,6 +97,7 @@ def test_reordenamiento_y_recorte_por_segmento():
     assert rec[1]["fin"] == 15.0  # acotado a duracion_clip
 
 
+@pytest.mark.slow
 def test_compilador_montaje_ffmpeg_real_con_contador_png(tmp_path):
     # 1) Validar PNG transparente 1/3
     badge_png = compilador.generar_contador_png(1, 3, tmp_path / "badge.png")

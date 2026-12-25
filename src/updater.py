@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -15,11 +16,19 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.3"
+APP_VERSION = "4.6.4"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.6.4": (
+        "Aviso de actualizaciones en vivo, habilidades por clip y caché más rápido",
+        [
+            "Aviso de nuevas versiones en tiempo real estilo Discord con botón Actualizar ahora y progreso en vivo desde cualquier pestaña.",
+            "Habilidades del HUD (Q/W/E/R) por clip directamente en Galería > Corte (con botón Aplicar / Quitar y soporte en ediciones _vN).",
+            "Caché de análisis por clip (Visión, radar de cámara y habilidades) para re-renderizar más rápido y ahorrar cuota de IA.",
+        ],
+    ),
     "4.6.3": (
         "Cambio de fuentes y estilos directo en Galería > Subtítulos",
         [
@@ -61,6 +70,29 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.6.4": {
+        "fecha": "25 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Aviso de actualizaciones en vivo (estilo Discord).",
+                "La app detecta nuevas releases mientras está abierta sin reiniciar ni agotar la cuota de GitHub, muestra un banner verde con botón 'Actualizar ahora' y progreso en vivo desde cualquier pestaña.",
+            ),
+            (
+                "Habilidades del HUD (Q/W/E/R) por clip en Galería > Corte.",
+                "Ahora podés aplicar o quitar los badges de habilidades sobre un clip puntual directo desde Corte (reemplazando la tarjeta de metadata). También se remapean automáticamente en ediciones _vN.",
+            ),
+            (
+                "Caché de análisis por clip.",
+                "Visión IA, radar de cámara y detección de habilidades ahora se cachean en disco para re-renderizar más rápido y ahorrar tokens.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Suite de tests hermética y textos UTF-8 limpios.",
+                "Los tests ya no leen tu config.json ni consumen APIs reales, corren en segundos con -m \"not slow\" y se limpió el encoding en updater.py.",
+            ),
+        ],
+    },
     "4.6.3": {
         "fecha": "25 de diciembre de 2026",
         "nuevas": [
@@ -244,7 +276,7 @@ def parsear_version(version_str: str) -> tuple[int, ...]:
 
 
 def _verificar_via_web_redirect(repo_final: str, timeout: int, resultado: dict) -> dict:
-    """Fallback sin API: sigue la redirecciÃ³n de /releases/latest en github.com."""
+    """Fallback sin API: sigue la redirección de /releases/latest en github.com."""
     web_url = f"https://github.com/{repo_final}/releases/latest"
     req = urllib.request.Request(
         web_url,
@@ -285,8 +317,12 @@ def _verificar_via_web_redirect(repo_final: str, timeout: int, resultado: dict) 
     return resultado
 
 
-def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
-    """Consulta GitHub Releases y compara la Ãºltima versiÃ³n con APP_VERSION."""
+def verificar_actualizacion(repo: str | None = None, timeout: int = 8, etag: str | None = None) -> dict:
+    """Consulta GitHub Releases y compara la última versión con APP_VERSION.
+
+    Si se pasa ``etag``, envía ``If-None-Match`` y ante HTTP 304 devuelve
+    ``{"disponible": False, "sin_cambios": True, ...}`` sin consumir cuota.
+    """
     repo_final = _normalizar_repo(repo or _leer_repo_desde_config())
     url = f"https://api.github.com/repos/{repo_final}/releases/latest"
     resultado = {
@@ -297,14 +333,22 @@ def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
         "notas": "",
     }
     try:
-        req = urllib.request.Request(
-            url,
-            headers={
-                "Accept": "application/vnd.github+json",
-                "User-Agent": "ClipsLoL-Updater",
-            },
-        )
+        headers = {
+            "Accept": "application/vnd.github+json",
+            "User-Agent": "ClipsLoL-Updater",
+        }
+        if etag:
+            headers["If-None-Match"] = str(etag)
+        req = urllib.request.Request(url, headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
+            resp_headers = getattr(resp, "headers", None)
+            if resp_headers is not None:
+                try:
+                    etag_resp = resp_headers.get("ETag") or resp_headers.get("etag")
+                except Exception:
+                    etag_resp = None
+                if etag_resp:
+                    resultado["etag"] = str(etag_resp)
             data = json.loads(resp.read().decode("utf-8"))
 
         tag = str(data.get("tag_name") or "").strip()
@@ -329,8 +373,19 @@ def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
             }
         )
     except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, OSError) as exc:
-        if isinstance(exc, urllib.error.HTTPError) and exc.code == 404:
-            return resultado
+        if isinstance(exc, urllib.error.HTTPError):
+            if exc.code == 304:
+                return {
+                    "disponible": False,
+                    "sin_cambios": True,
+                    "version_actual": APP_VERSION,
+                    "version_nueva": APP_VERSION,
+                    "url_zip": "",
+                    "notas": "",
+                    "etag": str(etag or ""),
+                }
+            if exc.code == 404:
+                return resultado
         try:
             return _verificar_via_web_redirect(repo_final, timeout, resultado)
         except Exception as fallback_exc:
@@ -340,8 +395,83 @@ def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
     return resultado
 
 
+INTERVALO_MONITOR_DEFECTO_S = 90.0
+
+
+class MonitorActualizaciones:
+    """Sondea GitHub Releases en segundo plano usando ETag (304) y avisa al instante."""
+
+    def __init__(
+        self,
+        on_nueva_version: Callable[[dict], None],
+        *,
+        repo: str | None = None,
+        repo_fn: Callable[[], str | None] | None = None,
+        intervalo_s: float = INTERVALO_MONITOR_DEFECTO_S,
+        timeout: int = 8,
+        verificar_fn: Callable | None = None,
+        min_intervalo_s: float = 15.0,
+    ):
+        self._on_nueva_version = on_nueva_version
+        self._repo = repo
+        self._repo_fn = repo_fn
+        self._intervalo_s = max(float(min_intervalo_s), float(intervalo_s))
+        self._timeout = int(timeout)
+        self._verificar_fn = verificar_fn or verificar_actualizacion
+        self._etag: str = ""
+        self._ultima_version_notificada: str = ""
+        self._detener_ev = threading.Event()
+        self._hilo: threading.Thread | None = None
+
+    def verificar_una_vez(self) -> dict:
+        repo_actual = self._repo_fn() if callable(self._repo_fn) else self._repo
+        try:
+            res = self._verificar_fn(
+                repo=repo_actual,
+                timeout=self._timeout,
+                etag=self._etag or None,
+            )
+        except TypeError:
+            res = self._verificar_fn(repo=repo_actual, timeout=self._timeout)
+        if not isinstance(res, dict):
+            return {}
+        if res.get("etag"):
+            self._etag = str(res["etag"])
+        if res.get("sin_cambios"):
+            return res
+        if res.get("disponible"):
+            vn = str(res.get("version_nueva") or "").strip()
+            if vn and vn != self._ultima_version_notificada:
+                self._ultima_version_notificada = vn
+                try:
+                    self._on_nueva_version(dict(res))
+                except Exception:
+                    pass
+        return res
+
+    def _bucle(self) -> None:
+        while not self._detener_ev.is_set():
+            try:
+                self.verificar_una_vez()
+            except Exception:
+                pass
+            if self._detener_ev.wait(self._intervalo_s):
+                break
+
+    def iniciar(self) -> "MonitorActualizaciones":
+        if self._hilo is not None and self._hilo.is_alive():
+            return self
+        self._detener_ev.clear()
+        self._hilo = threading.Thread(target=self._bucle, daemon=True, name="MonitorActualizaciones")
+        self._hilo.start()
+        return self
+
+    def detener(self) -> None:
+        self._detener_ev.set()
+
+
 def _encontrar_origen_actualizacion(carpeta_extraida: Path) -> Path:
-    """Busca dinÃ¡micamente la carpeta que contiene motor.exe y la subcarpeta ClipsLoL/."""
+    """Busca dinámicamente la carpeta que contiene motor.exe y la subcarpeta ClipsLoL/."""
     cola: list[Path] = [carpeta_extraida]
     visitados: list[Path] = []
     while cola:
@@ -377,7 +507,7 @@ def descargar_e_instalar_actualizacion(
 ) -> bool:
     """Descarga el .zip en %TEMP%\\ClipsLoL_Update\\, lo descomprime y lanza actualizar_clipslol.bat."""
     if not url_zip:
-        raise ValueError("URL del paquete .zip vacÃ­a.")
+        raise ValueError("URL del paquete .zip vacía.")
 
     base_app = Path(ruta_base_app).resolve()
     temp_dir = Path(tempfile.gettempdir())
@@ -420,7 +550,7 @@ def descargar_e_instalar_actualizacion(
     tiene_motor_interno = (origen / "ClipsLoL" / "motor.exe").is_file()
     if not ((origen / "ClipsLoL").is_dir() and (tiene_motor_raiz or tiene_motor_interno)):
         raise FileNotFoundError(
-            f"El paquete de actualizaciÃ³n no contiene 'ClipsLoL/' y 'motor.exe' (origen: {origen})."
+            f"El paquete de actualización no contiene 'ClipsLoL/' y 'motor.exe' (origen: {origen})."
         )
 
     origen_str = str(origen.resolve()).rstrip("\\/")

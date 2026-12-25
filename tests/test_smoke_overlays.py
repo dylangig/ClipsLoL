@@ -6,6 +6,7 @@ import pytest
 import main
 
 
+@pytest.mark.slow
 def test_smoke_ffmpeg_overlays(tmp_path):
     ffmpeg = "ffmpeg"
     # synthetic video 4s

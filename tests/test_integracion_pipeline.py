@@ -18,6 +18,7 @@ def _make_video(tmp_path):
     return video
 
 
+@pytest.mark.slow
 def test_pipeline_wiring(tmp_path, monkeypatch):
     video = _make_video(tmp_path)
 

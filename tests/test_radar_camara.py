@@ -1,5 +1,6 @@
 import json
 import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -145,6 +146,7 @@ def test_trayectoria_limites():
         assert 0 <= v <= MAX_IZQUIERDA
 
 
+@pytest.mark.slow
 def test_debug_video_generado(tmp_path):
     # generar video sintético con barras de colores correctos vía ffmpeg raw
     fps = 15
@@ -176,7 +178,7 @@ def test_debug_video_generado(tmp_path):
     _generar_video_rgb(full_frames, video, fps=30)
     salida = tmp_path / "out"
     import subprocess
-    r = subprocess.run(["python", "radar_camara.py", str(video), "--salida", str(salida), "--fps", str(fps)],
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "src" / "radar_camara.py"), str(video), "--salida", str(salida), "--fps", str(fps)],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert (salida / "radar_debug.mp4").exists()
@@ -191,6 +193,7 @@ def test_debug_video_generado(tmp_path):
     assert abs(d - dur) < 1.0
 
 
+@pytest.mark.slow
 def test_calibrar(tmp_path):
     # reusar generación mínima
     fps = 15
@@ -204,7 +207,7 @@ def test_calibrar(tmp_path):
     video = tmp_path / "clip2.mp4"
     _generar_video_rgb(frames, video, fps=30)
     salida = tmp_path / "cal"
-    r = subprocess.run(["python", "radar_camara.py", str(video), "--salida", str(salida),
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve().parent.parent / "src" / "radar_camara.py"), str(video), "--salida", str(salida),
                         "--fps", str(fps), "--calibrar"], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     assert (salida / "calibracion.json").exists()
@@ -228,6 +231,7 @@ def test_expresion_ffmpeg_basica():
     assert "nan" not in expr.lower()
 
 
+@pytest.mark.slow
 def test_ffmpeg_acepta_expresion_crop(tmp_path):
     fps = 15
     dur = 3
@@ -310,6 +314,7 @@ def test_trayectoria_casteo_impacto_lejano():
     assert abs(x[i_ret] - ancla) < 80
 
 
+@pytest.mark.slow
 def test_obtener_trayectoria_clip_directo_ventana(tmp_path):
     from radar_camara import obtener_trayectoria_clip
 
