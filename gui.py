@@ -462,7 +462,7 @@ def comando_logger() -> list[str]:
     return [sys.executable, str(ruta_main_py), "--logger"]
 
 CONFIG_DEFECTO = {
-    "github_repo": "dylangig/ClipsLoL",
+    "github_repo": "dylangig/kira-clips",
     "proveedores": {
         "gemini": "",
         "cloudflare_account": "",

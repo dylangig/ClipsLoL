@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Callable
 
 APP_VERSION = "4.6.1"
-GITHUB_REPO = "dylangig/ClipsLoL"
+GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {

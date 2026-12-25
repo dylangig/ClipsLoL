@@ -10,9 +10,9 @@ Compatible con **League of Legends**, **Valorant**, **Teamfight Tactics (TFT)** 
 
 ## Descarga rápida (Windows)
 
-**[Descargar última versión para Windows (`ClipsLoL_Tester.zip`)](https://github.com/dylangig/ClipsLoL/releases/latest/download/ClipsLoL_Tester.zip)**
+**[Descargar última versión para Windows (`ClipsLoL_Tester.zip`)](https://github.com/dylangig/kira-clips/releases/latest/download/ClipsLoL_Tester.zip)**
 
-También podés ver el historial completo de versiones en [Releases](https://github.com/dylangig/ClipsLoL/releases).
+También podés ver el historial completo de versiones en [Releases](https://github.com/dylangig/kira-clips/releases).
 
 > La app incluye un actualizador integrado que avisa y descarga automáticamente cuando sale una nueva versión.
 
@@ -39,7 +39,7 @@ También podés ver el historial completo de versiones en [Releases](https://git
 
 ## Cómo empezar
 
-1. Descargá y descomprimí el paquete desde [Releases](https://github.com/dylangig/ClipsLoL/releases/latest).
+1. Descargá y descomprimí el paquete desde [Releases](https://github.com/dylangig/kira-clips/releases/latest).
 2. Ejecutá `ClipsLoL\ClipsLoL.exe`.
 3. Entrá a **Configuración** para cargar tu clave gratuita de IA (Gemini / Groq / OpenAI — modelo *Bring Your Own Key*) y ajustar tu encuadre y estilo de texto con la vista previa en vivo.
 4. En **Procesar**, elegí tu juego arriba a la derecha, pegá el link de Twitch/YouTube o elegí tu grabación de OBS y dale a **Recortar clips**.
