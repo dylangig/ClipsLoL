@@ -29,11 +29,16 @@ except Exception:  # pragma: no cover - OpenCV es opcional en tiempo de import
 
 # Region de la barra (Q..R) en un frame normalizado a 1920x1080 y posicion de cada icono dentro de ella.
 REGION = (800, 988, 180, 42)  # x, y, w, h
-SLOTS = {"Q": (5, 2, 40, 36), "W": (50, 2, 40, 36), "E": (92, 2, 40, 36), "R": (136, 2, 40, 36)}
+SLOTS = {"Q": (6, 4, 36, 32), "W": (51, 4, 36, 32), "E": (95, 4, 36, 32), "R": (139, 4, 36, 32)}
 FPS_ANALISIS = 15
 MAX_CASTS = 12
-DEBOUNCE_S = 1.0
-BADGE_S = 0.95
+DEBOUNCE_S = 0.85
+PRE_LEAD_S = 0.08
+BADGE_S = 1.85
+COMBO_GAP_S = 1.80
+COMBO_HOLD_MAX_S = 2.85
+MAX_EN_FILA = 4
+CACHE_VERSION = 2
 SIDECAR_CASTS = "habilidades_casts.json"
 PRE_HAB_SUFFIX = ".pre_hab.mp4"
 VIDEO_EXTS = {".mp4", ".mov", ".mkv", ".m4v", ".flv", ".webm", ".ts", ".avi"}
@@ -306,7 +311,8 @@ def detectar_casts(
 ) -> list[dict]:
     """Devuelve ``[{'t': seg_relativo_al_clip, 'tecla': 'Q', 'icono': ndarray BGR}, ...]`` ordenado por t.
 
-    Cast = la habilidad estaba lista (borde dorado) y pasa a cooldown de forma sostenida.
+    Analiza el interior de cada icono (evita sangrado de bordes vecinos y numeros de cooldown):
+    registra un cast cuando una habilidad pasa de "lista" a cooldown azul o a estado atenuado/activo.
     """
     if cv2 is None or np is None or fin <= inicio:
         return []
@@ -324,7 +330,7 @@ def detectar_casts(
             inicio,
             fin,
             extra={"region": list(reg), "fps": FPS_ANALISIS},
-            version=1,
+            version=CACHE_VERSION,
         )
         hit = _cache_analisis.cargar_cache_analisis(clave)
         if isinstance(hit, dict) and isinstance(hit.get("casts"), list):
@@ -336,18 +342,33 @@ def detectar_casts(
             _cache_analisis.guardar_cache_analisis(clave, {"casts": []})
         return []
     hsv = np.array([cv2.cvtColor(f, cv2.COLOR_BGR2HSV) for f in frames])
-    umbral, min_lista, min_cd = 0.05, 2, 6
+    min_lista, min_cd = 2, 4
     casts: list[dict] = []
-    for tecla, slot in SLOTS.items():
-        lista = _serie_lista(hsv, slot) > umbral
+    for tecla, (sx, sy, sw, sh) in SLOTS.items():
+        z = hsv[:, sy + 4:sy + sh - 4, sx + 4:sx + sw - 4]
+        v_mean = z[..., 2].mean(axis=(1, 2))
+        blue_cd = ((z[..., 0] >= 92) & (z[..., 0] <= 128) & (z[..., 1] >= 55) & (z[..., 2] <= 180)).mean(axis=(1, 2))
+        red_mask = (((z[..., 0] < 8) | (z[..., 0] > 172)) & (z[..., 1] > 100) & (z[..., 2] > 80)).mean(axis=(1, 2))
+
+        no_cd = (blue_cd < 0.45) & (red_mask < 0.15)
+        if not no_cd.any():
+            continue
+        v_ready_ref = float(np.percentile(v_mean[no_cd], 75))
+        en_cd = blue_cd >= 0.52
+        en_dim = (~en_cd) & (v_ready_ref >= 60.0) & (v_mean < v_ready_ref * 0.65)
+        lista = (~en_cd) & (~en_dim) & (red_mask < 0.15)
+
         ultimo = -999.0
         for i in range(min_lista, len(lista) - min_cd):
             if lista[i - min_lista:i].all() and not lista[i:i + min_cd].any():
-                if _tinte_rojo(hsv[i + 2], slot) > 0.15:  # muerte/silencio: icono rojo, no es un cast
+                if red_mask[i + 1] > 0.15 or red_mask[i + 2] > 0.15:
+                    continue
+                salto_azul = (blue_cd[i:i + min_cd].mean() - blue_cd[i - min_lista:i].mean()) >= 0.30
+                caida_v = (v_mean[i - min_lista:i].mean() - v_mean[i:i + min_cd].mean()) >= max(20.0, v_ready_ref * 0.28)
+                if not (salto_azul or caida_v):
                     continue
                 t = i / FPS_ANALISIS
                 if t - ultimo >= DEBOUNCE_S:
-                    sx, sy, sw, sh = slot
                     icono = frames[max(0, i - 2), sy:sy + sh, sx:sx + sw].copy()
                     casts.append({"t": round(t, 2), "tecla": tecla, "icono": icono})
                     ultimo = t
@@ -356,6 +377,60 @@ def detectar_casts(
     if usar_cache and _cache_analisis is not None and clave is not None:
         _cache_analisis.guardar_cache_analisis(clave, {"casts": serializar_casts(resultado)})
     return resultado
+
+
+def planificar_layout_combo(
+    casts: list[dict],
+    *,
+    ancho_canvas: int = 1080,
+    ancho_badge: int = 116,
+    sep: int = 14,
+    max_en_fila: int = MAX_EN_FILA,
+    badge_s: float = BADGE_S,
+    pre_lead_s: float = PRE_LEAD_S,
+    combo_gap_s: float = COMBO_GAP_S,
+    combo_hold_max_s: float = COMBO_HOLD_MAX_S,
+) -> list[dict]:
+    """Agrupa casts consecutivos en filas compactas centradas (sin huecos) y calcula ``x, t0, t1``."""
+    ordenados = sorted(
+        (dict(c) for c in (casts or []) if isinstance(c, dict) and "t" in c),
+        key=lambda c: float(c["t"]),
+    )
+    if not ordenados:
+        return []
+
+    grupos: list[list[dict]] = []
+    for c in ordenados:
+        if not grupos or len(grupos[-1]) >= max_en_fila or (float(c["t"]) - float(grupos[-1][-1]["t"])) > combo_gap_s:
+            grupos.append([c])
+        else:
+            grupos[-1].append(c)
+
+    plan: list[dict] = []
+    for g_idx, grupo in enumerate(grupos):
+        m = len(grupo)
+        total_w = m * ancho_badge + (m - 1) * sep
+        x_ini = (ancho_canvas - total_w) // 2
+        chunk_last_t0 = max(0.0, float(grupo[-1]["t"]) - pre_lead_s)
+        next_t0: float | None = None
+        if g_idx + 1 < len(grupos):
+            next_t0 = max(0.0, float(grupos[g_idx + 1][0]["t"]) - pre_lead_s)
+
+        for k, c in enumerate(grupo):
+            t0 = max(0.0, float(c["t"]) - pre_lead_s)
+            t1 = max(t0 + badge_s, min(chunk_last_t0 + 1.15, t0 + combo_hold_max_s))
+            if next_t0 is not None:
+                t1 = min(t1, max(t0 + 0.55, next_t0 - 0.12))
+            x = x_ini + k * (ancho_badge + sep)
+            plan.append({
+                **c,
+                "x": int(x),
+                "t0": round(t0, 2),
+                "t1": round(t1, 2),
+                "slot_idx": k,
+                "grupo_len": m,
+            })
+    return plan
 
 
 def calcular_y_pos(config: dict | None = None, y_pos: int | None = None) -> int:
@@ -457,28 +532,27 @@ def renderizar_casts_en_clip(
             fuente_render = clip
 
     y_eff = calcular_y_pos(config, y_pos)
+    plan = planificar_layout_combo(casts, ancho_badge=104 + 12, sep=14)
     tmp_png: list[Path] = []
     cmd = [ffmpeg_bin, "-y", "-i", str(fuente_render)]
     partes: list[str] = []
     last = "0:v"
     n = 0
-    orden = {t: i for i, t in enumerate(SLOTS)}
-    ancho_badge = 104 + 12
-    sep = 16
-    x_ini = (1080 - (4 * ancho_badge + 3 * sep)) // 2
-    for c in casts:
+    for c in plan:
         png = clip.parent / f"_hab_{clip.stem}_{n}.png"
         if not _badge_png(c["icono"], c["tecla"], png):
             continue
         tmp_png.append(png)
-        t0 = max(0.0, float(c["t"]))
-        t1 = t0 + BADGE_S
-        cmd += ["-itsoffset", f"{t0:.2f}", "-loop", "1", "-t", f"{BADGE_S + 0.2:.2f}", "-i", str(png)]
+        t0 = float(c["t0"])
+        t1 = float(c["t1"])
+        dur_in = max(0.4, (t1 - t0) + 0.2)
+        fade_out_st = max(t0 + 0.08, t1 - 0.22)
+        cmd += ["-itsoffset", f"{t0:.2f}", "-loop", "1", "-t", f"{dur_in:.2f}", "-i", str(png)]
         n += 1
-        x = x_ini + orden.get(c["tecla"], 0) * (ancho_badge + sep)
-        out = "vout" if n == len(casts) else f"vh{n}"
+        x = int(c["x"])
+        out = "vout" if n == len(plan) else f"vh{n}"
         partes.append(
-            f"[{n}:v]format=rgba,fade=t=in:st={t0:.2f}:d=0.08:alpha=1,fade=t=out:st={t1 - 0.2:.2f}:d=0.2:alpha=1[hb{n}]"
+            f"[{n}:v]format=rgba,fade=t=in:st={t0:.2f}:d=0.06:alpha=1,fade=t=out:st={fade_out_st:.2f}:d=0.22:alpha=1[hb{n}]"
         )
         partes.append(f"[{last}][hb{n}]overlay={x}:{y_eff}:eof_action=pass:enable='between(t,{t0:.2f},{t1:.2f})':format=auto[{out}]")
         last = out

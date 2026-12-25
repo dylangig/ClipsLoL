@@ -16,18 +16,17 @@ def _crear_frame_barra(q_lista=False, w_roja=False):
     """Genera un frame BGR 42x180 simulando la barra Q..R."""
     h, w = habilidades_hud.REGION[3], habilidades_hud.REGION[2]
     frame = np.full((h, w, 3), 25, dtype=np.uint8)
-    # Q lista: borde dorado (BGR ~ (30, 180, 220))
+    sx, sy, sw, sh = habilidades_hud.SLOTS["Q"]
     if q_lista:
-        sx, sy, sw, sh = habilidades_hud.SLOTS["Q"]
-        dorado = (30, 180, 220)
-        frame[sy:sy + sh - 4, sx:sx + 3] = dorado
-        frame[sy:sy + sh - 4, sx + sw - 3:sx + sw] = dorado
-        frame[sy:sy + 3, sx:sx + sw] = dorado
-        frame[sy + 4:sy + sh - 4, sx + 4:sx + sw - 4] = (200, 120, 40)
+        # Q lista: interior brillante
+        frame[sy + 4:sy + sh - 4, sx + 4:sx + sw - 4] = (40, 180, 220)
+    else:
+        # Q en cooldown: interior azul oscuro
+        frame[sy + 4:sy + sh - 4, sx + 4:sx + sw - 4] = (140, 70, 20)
     # W con tinte rojo (muerte/silencio)
     if w_roja:
-        sx, sy, sw, sh = habilidades_hud.SLOTS["W"]
-        frame[sy + 4:sy + sh - 4, sx + 4:sx + sw - 4] = (20, 20, 220)
+        wx, wy, ww, wh = habilidades_hud.SLOTS["W"]
+        frame[wy + 4:wy + wh - 4, wx + 4:wx + ww - 4] = (20, 20, 220)
     return frame
 
 
@@ -460,4 +459,36 @@ def test_galeria_corte_reemplaza_metadata_por_habilidades(tmp_path):
     hab["actualizar_estado"](clip_dir)
     assert "3 casts" in hab["lbl_estado"].value
     assert hab["btn_quitar"].visible is True
+
+
+def test_habilidades_layout_combo_junto_sin_huecos_y_sin_solape():
+    # Dos casts no adyacentes (Q y R) deben quedar pegados en el centro sin hueco de W/E
+    plan2 = habilidades_hud.planificar_layout_combo(
+        [{"t": 1.0, "tecla": "Q"}, {"t": 1.6, "tecla": "R"}],
+        ancho_canvas=1080,
+        ancho_badge=116,
+        sep=14,
+    )
+    assert [p["tecla"] for p in plan2] == ["Q", "R"]
+    assert plan2[1]["x"] - plan2[0]["x"] == 116 + 14
+    total_w = 2 * 116 + 14
+    assert plan2[0]["x"] == (1080 - total_w) // 2
+    assert abs(plan2[0]["t0"] - (1.0 - habilidades_hud.PRE_LEAD_S)) < 1e-2
+    assert plan2[0]["t1"] - plan2[0]["t0"] >= habilidades_hud.BADGE_S
+
+    # Un combo de 4 casts seguido de un 5º cast inicia un segundo combo sin solaparse
+    casts5 = [
+        {"t": 1.0, "tecla": "Q"},
+        {"t": 1.4, "tecla": "R"},
+        {"t": 1.9, "tecla": "E"},
+        {"t": 2.4, "tecla": "W"},
+        {"t": 3.4, "tecla": "Q"},
+    ]
+    plan5 = habilidades_hud.planificar_layout_combo(casts5)
+    assert len(plan5) == 5
+    assert plan5[0]["grupo_len"] == 4
+    assert plan5[4]["grupo_len"] == 1
+    assert plan5[4]["slot_idx"] == 0
+    assert max(p["t1"] for p in plan5[:4]) < plan5[4]["t0"]
+
 
