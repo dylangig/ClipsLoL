@@ -156,7 +156,7 @@ def verificar_actualizacion(repo: str | None = None, timeout: int = 8) -> dict:
             nombre = str(asset.get("name") or "").lower()
             if nombre.endswith(".zip"):
                 url_zip = str(asset.get("browser_download_url") or "")
-                if "clipslol" in nombre:
+                if "kiraclips" in nombre or "kira-clips" in nombre or "clipslol" in nombre:
                     break
 
         disponible = parsear_version(version_nueva) > parsear_version(APP_VERSION)
