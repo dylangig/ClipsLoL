@@ -16,11 +16,19 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.4"
+APP_VERSION = "4.6.5"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.6.5": (
+        "Habilidades Q/W/E/R en cola sin huecos y timing preciso",
+        [
+            "Detección mejorada leyendo el interior de cada ícono del HUD (sin desfase en habilidades con duración activa ni falsos positivos por bordes vecinos).",
+            "Íconos siempre limpios sin números de cooldown, con aparición inmediata al castear y mayor duración legible en pantalla.",
+            "Los badges se muestran en cola compacta pegados en el orden real del combo (sin huecos vacíos entre teclas).",
+        ],
+    ),
     "4.6.4": (
         "Aviso de actualizaciones en vivo, habilidades por clip y caché más rápido",
         [
@@ -70,6 +78,25 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.6.5": {
+        "fecha": "25 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Habilidades Q/W/E/R en cola compacta sin huecos.",
+                "Los badges ahora aparecen pegados uno al lado del otro en el orden real en que casteás el combo (ej. [Q][R][E][W]), centrados y sin solaparse entre combos.",
+            ),
+            (
+                "Timing inmediato y mayor duración legible.",
+                "Cada ícono aparece apenas empieza el cast (0.08 s de anticipación) y se mantiene al menos 1.85 s (hasta 2.85 s en combo) con fade suave.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Sin desfase en habilidades activas ni números de cooldown.",
+                "El detector ahora analiza el interior de cada ícono (evitando sangrado de bordes vecinos), detecta al instante habilidades atenuadas como la W de Akali y captura siempre el ícono limpio antes del cooldown.",
+            ),
+        ],
+    },
     "4.6.4": {
         "fecha": "25 de diciembre de 2026",
         "nuevas": [
