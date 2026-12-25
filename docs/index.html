@@ -135,29 +135,10 @@
     /* Hero */
     .hero {
       position: relative;
-      padding: 88px 0 72px;
+      padding: 64px 0 48px;
       text-align: center;
     }
     .hero > .container { position: relative; z-index: 1; }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-      padding: 6px 14px;
-      border-radius: 999px;
-      background: var(--accent-soft);
-      border: 1px solid rgba(91, 91, 214, 0.30);
-      color: var(--accent-light);
-      font-size: 12.5px;
-      font-weight: 600;
-      margin-bottom: 22px;
-    }
-    .pill-dot {
-      width: 7px;
-      height: 7px;
-      border-radius: 50%;
-      background: var(--accent);
-    }
     h1 {
       font-size: clamp(36px, 6vw, 60px);
       font-weight: 800;
@@ -192,7 +173,7 @@
 
     /* Showcase real de la app (capturas) */
     .app-showcase {
-      margin: 52px auto 0;
+      margin: 0 auto;
       max-width: 1020px;
       background: #0c0c11;
       border: 1px solid var(--border);
@@ -261,9 +242,14 @@
       display: none;
       width: 100%;
       height: 100%;
-      object-fit: cover;
     }
     .showcase-shot.active { display: block; }
+    .showcase-shot img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
     .showcase-caption {
       display: flex;
       align-items: center;
@@ -278,12 +264,33 @@
 
     /* Comparativa visual Antes / Después (16:9 vs 9:16) */
     .compare-wrap {
+      margin: 44px auto 0;
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: 20px;
-      padding: 28px;
-      box-shadow: 0 24px 70px rgba(0, 0, 0, 0.45);
+      padding: 24px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.55);
+      text-align: left;
     }
+    .sound-pill {
+      position: absolute;
+      right: 10px;
+      bottom: 14px;
+      z-index: 3;
+      background: rgba(10, 10, 15, 0.82);
+      backdrop-filter: blur(8px);
+      color: #ffffff;
+      border: 1px solid rgba(177, 169, 255, 0.4);
+      border-radius: 999px;
+      padding: 5px 11px;
+      font-family: inherit;
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.12s ease;
+    }
+    .sound-pill:hover { background: rgba(91, 91, 214, 0.9); transform: translateY(-1px); }
+    .media-box.after { cursor: pointer; }
     .compare-grid {
       display: grid;
       grid-template-columns: minmax(0, 1.55fr) auto minmax(220px, 268px);
@@ -559,11 +566,14 @@
     .foot-links a:hover { color: var(--text); }
 
     @media (max-width: 880px) {
+      .compare-wrap { padding: 18px; margin-top: 32px; }
       .compare-grid { grid-template-columns: 1fr; }
       .compare-arrow { flex-direction: row; padding: 4px 0; }
       .compare-arrow-circle { transform: rotate(90deg); }
       .media-box.after { max-width: 280px; margin: 0 auto; width: 100%; }
       .showcase-dots { display: none; }
+      .showcase-frame { aspect-ratio: auto; }
+      .showcase-shot img { height: auto; }
       .grid-3, .grid-4, .grid-2 { grid-template-columns: 1fr; }
       .nav-links { display: none; }
     }
@@ -578,9 +588,9 @@
       </a>
       <nav class="nav-links">
         <a href="#comparativa">Antes / Después</a>
+        <a href="#capturas">La app</a>
         <a href="#como-funciona">Cómo funciona</a>
         <a href="#juegos">Juegos</a>
-        <a href="#descarga">Gratis</a>
         <a href="#faq">FAQ</a>
         <a href="https://github.com/dylangig/kira-clips" target="_blank" rel="noopener">GitHub</a>
       </nav>
@@ -594,15 +604,11 @@
     <section class="hero">
       <div class="hero-glow"></div>
       <div class="container">
-        <div class="pill">
-          <span class="pill-dot"></span>
-          <span>v4.6.1 · Gratis para Windows · Video procesado en tu PC</span>
-        </div>
         <h1>
           <span class="gradient-text">Tu stream de 3 horas, convertido en Shorts</span> listos para subir.
         </h1>
         <p class="hero-sub">
-          Kira Clips encuentra tus jugadas en LoL, Valorant y TFT, las pasa a vertical y les pone subtítulos. Gratis en tu PC con tu propia API key gratuita.
+          Kira Clips encuentra tus jugadas en LoL, Valorant y TFT, las pasa a vertical con tu cámara y les pone subtítulos. Corre en tu PC con tu propia API key gratuita.
         </p>
         <div class="hero-actions">
           <a class="btn btn-primary" href="https://github.com/dylangig/kira-clips/releases/latest/download/ClipsLoL_Tester.zip">
@@ -619,66 +625,8 @@
           Tu video completo no se envía a la IA; solo el audio, texto o capturas necesarias.
         </div>
 
-        <!-- Capturas reales de la app Kira Clips -->
-        <div class="app-showcase" id="capturas">
-          <div class="showcase-bar">
-            <div class="showcase-dots" aria-hidden="true">
-              <span></span><span></span><span></span>
-            </div>
-            <div class="showcase-tabs" role="tablist" aria-label="Vistas de Kira Clips">
-              <button class="showcase-tab active" type="button" role="tab" aria-selected="true" data-shot="galeria">
-                Galería y editor
-              </button>
-              <button class="showcase-tab" type="button" role="tab" aria-selected="false" data-shot="procesar">
-                Procesar VOD
-              </button>
-              <button class="showcase-tab" type="button" role="tab" aria-selected="false" data-shot="largos">
-                Videos Largos y miniaturas
-              </button>
-            </div>
-            <span class="chip vio">Captura real · v4.6.1</span>
-          </div>
-
-          <div class="showcase-frame">
-            <img
-              src="assets/app_galeria.png"
-              alt="Kira Clips — Vista Galería con lista de clips, reproductor vertical 9:16, recorte fino y metadata"
-              class="showcase-shot active"
-              data-shot="galeria"
-            />
-            <img
-              src="assets/app_procesar.png"
-              alt="Kira Clips — Vista Procesar VOD con pipeline de 6 etapas, logger de partidas y consola en vivo"
-              class="showcase-shot"
-              data-shot="procesar"
-              loading="lazy"
-            />
-            <img
-              src="assets/app_largos.png"
-              alt="Kira Clips — Vista Videos Largos con creador rápido de miniaturas 1280x720 en vivo"
-              class="showcase-shot"
-              data-shot="largos"
-              loading="lazy"
-            />
-          </div>
-
-          <div class="showcase-caption">
-            <span id="showcase-desc"><strong>Galería y editor:</strong> revisá tus clips 9:16, ajustá cortes, ganchos, subtítulos, zoom y metadata de TikTok desde un solo lugar.</span>
-            <span>Windows 10 / 11 · Modo oscuro nativo</span>
-          </div>
-        </div>
-      </div>
-    </section>
-
-    <section id="comparativa">
-      <div class="container">
-        <div class="sec-head">
-          <div class="sec-tag">Antes y después</div>
-          <h2>De un VOD horizontal 16:9 a un Short vertical 9:16</h2>
-          <p>El mismo instante exacto de partida, detectado y reencuadrado automáticamente por Kira Clips sin tocar un editor.</p>
-        </div>
-
-        <div class="compare-wrap">
+        <!-- Comparativa visual Antes / Después inmediatamente debajo de los botones -->
+        <div class="compare-wrap" id="comparativa">
           <div class="compare-grid">
             <div class="compare-col">
               <div class="compare-head">
@@ -699,7 +647,7 @@
               <div class="compare-chips">
                 <span class="chip">Stream completo sin editar</span>
                 <span class="chip">Formato horizontal</span>
-                <span class="chip">Jugadas perdidas entre horas de VOD</span>
+                <span class="chip">Jugadas perdidas en horas de VOD</span>
               </div>
             </div>
 
@@ -713,7 +661,7 @@
                 <span class="compare-badge after">Después · Clip 9:16</span>
                 <span class="compare-res">9:16 · 1080×1920</span>
               </div>
-              <div class="media-box after">
+              <div class="media-box after" id="after-box" title="Clic para activar o silenciar el audio">
                 <video
                   id="vid-after"
                   src="demo_clip.mp4"
@@ -723,22 +671,85 @@
                   muted
                   playsinline
                 ></video>
-                <div class="mock-progress"></div>
+                <button type="button" class="sound-pill" id="btn-sound-pill">🔇 Activar sonido</button>
               </div>
               <div class="compare-chips">
-                <span class="chip vio">Encuadre vertical</span>
-                <span class="chip vio">Barra KDA + marca</span>
-                <span class="chip vio">Listo para Shorts / TikTok</span>
+                <span class="chip vio">Webcam + vertical</span>
+                <span class="chip vio">Subtítulos + avatar</span>
+                <span class="chip vio">Gancho + audio real</span>
               </div>
             </div>
           </div>
 
           <div class="compare-controls">
-            <span>Ambos videos muestran el mismo segundo de partida (06:08 · Akali vs. Gwen).</span>
+            <span>Mismo instante real de partida (27:33 · Sylas Double Kill) · 9 s con subtítulos, avatar, webcam y sonido.</span>
             <div class="compare-btns">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-sound-toggle">Activar sonido</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-toggle">Pausar</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-restart">Reiniciar juntos</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-restart">Reiniciar</button>
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="capturas">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">La app por dentro</div>
+          <h2>Procesá, revisá y armá miniaturas desde un solo lugar</h2>
+          <p>Capturas reales de Kira Clips en Windows. Cambiá de pestaña para ver cada etapa del flujo.</p>
+        </div>
+
+        <!-- Capturas reales de la app Kira Clips -->
+        <div class="app-showcase">
+          <div class="showcase-bar">
+            <div class="showcase-dots" aria-hidden="true">
+              <span></span><span></span><span></span>
+            </div>
+            <div class="showcase-tabs" role="tablist" aria-label="Vistas de Kira Clips">
+              <button class="showcase-tab active" type="button" role="tab" aria-selected="true" data-shot="procesar">
+                Procesar VOD
+              </button>
+              <button class="showcase-tab" type="button" role="tab" aria-selected="false" data-shot="galeria">
+                Galería y editor
+              </button>
+              <button class="showcase-tab" type="button" role="tab" aria-selected="false" data-shot="largos">
+                Videos Largos y miniaturas
+              </button>
+            </div>
+            <span class="chip vio">Captura real</span>
+          </div>
+
+          <div class="showcase-frame">
+            <picture class="showcase-shot active" data-shot="procesar">
+              <source media="(max-width: 720px)" srcset="assets/app_procesar_mobile.png" />
+              <img
+                src="assets/app_procesar.png"
+                alt="Kira Clips — Vista Procesar VOD en acción con barra de progreso en 6 etapas y consola detectando clips"
+              />
+            </picture>
+            <picture class="showcase-shot" data-shot="galeria">
+              <source media="(max-width: 720px)" srcset="assets/app_galeria_mobile.png" />
+              <img
+                src="assets/app_galeria.png"
+                alt="Kira Clips — Vista Galería con lista de clips, reproductor vertical 9:16, recorte fino y metadata"
+                loading="lazy"
+              />
+            </picture>
+            <picture class="showcase-shot" data-shot="largos">
+              <source media="(max-width: 720px)" srcset="assets/app_largos_mobile.png" />
+              <img
+                src="assets/app_largos.png"
+                alt="Kira Clips — Vista Videos Largos con creador rápido de miniaturas 1280x720 en vivo"
+                loading="lazy"
+              />
+            </picture>
+          </div>
+
+          <div class="showcase-caption">
+            <span id="showcase-desc"><strong>Procesar VOD:</strong> pegá un link de Twitch o elegí una grabación local; el pipeline recorre Whisper, eventos del juego, IA y render FFmpeg en vivo.</span>
+            <span>Modo oscuro nativo · Windows 10 / 11</span>
           </div>
         </div>
       </div>
@@ -902,10 +913,31 @@
 
       const vBefore = document.getElementById('vid-before');
       const vAfter = document.getElementById('vid-after');
+      const afterBox = document.getElementById('after-box');
+      const btnSoundPill = document.getElementById('btn-sound-pill');
+      const btnSoundToggle = document.getElementById('btn-sound-toggle');
       const btnToggle = document.getElementById('btn-sync-toggle');
       const btnRestart = document.getElementById('btn-sync-restart');
 
       if (vBefore && vAfter) {
+        const updateSoundUI = function () {
+          const muted = vAfter.muted;
+          if (btnSoundPill) btnSoundPill.textContent = muted ? '🔇 Activar sonido' : '🔊 Sonido activo';
+          if (btnSoundToggle) btnSoundToggle.textContent = muted ? 'Activar sonido' : 'Silenciar';
+        };
+        const toggleSound = function (ev) {
+          if (ev) ev.stopPropagation();
+          vAfter.muted = !vAfter.muted;
+          if (!vAfter.muted && vAfter.paused) {
+            vBefore.play();
+            vAfter.play();
+          }
+          updateSoundUI();
+        };
+        if (btnSoundPill) btnSoundPill.addEventListener('click', toggleSound);
+        if (btnSoundToggle) btnSoundToggle.addEventListener('click', toggleSound);
+        if (afterBox) afterBox.addEventListener('click', toggleSound);
+
         const syncDrift = function () {
           if (Math.abs(vBefore.currentTime - vAfter.currentTime) > 0.25) {
             vAfter.currentTime = vBefore.currentTime;
