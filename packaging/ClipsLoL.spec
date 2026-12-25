@@ -5,6 +5,10 @@ from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_data_files
 import flet_video
 
+ROOT = Path(SPECPATH).resolve().parent
+SRC = ROOT / 'src'
+ASSETS = ROOT / 'assets'
+
 flet_datas = collect_data_files('flet')
 flet_desktop_datas, flet_desktop_binaries, flet_desktop_hiddenimports = collect_all('flet_desktop')
 playwright_datas, playwright_binaries, playwright_hiddenimports = collect_all('playwright')
@@ -24,17 +28,17 @@ _COMMON_HIDDEN = [
 _COMMON_EXCLUDES = ['tkinter', 'matplotlib', 'scipy', 'pandas', 'PyQt5', 'PyQt6', 'IPython']
 
 a = Analysis(
-    ['gui.py'],
-    pathex=['.'],
+    [str(SRC / 'gui.py')],
+    pathex=[str(SRC)],
     binaries=flet_desktop_binaries,
     datas=[
         (str(Path(flet_video.__file__).resolve().parent), 'flet_video'),
-        ('assets/logos', 'assets/logos'),
-        ('assets/logos', 'fuente/assets/logos'),
-        ('assets/fonts', 'assets/fonts'),
-        ('assets/fonts', 'fuente/assets/fonts'),
-        ('assets/kira_logo.png', 'assets'),
-        ('assets/icono.ico', 'assets'),
+        (str(ASSETS / 'logos'), 'assets/logos'),
+        (str(ASSETS / 'logos'), 'fuente/assets/logos'),
+        (str(ASSETS / 'fonts'), 'assets/fonts'),
+        (str(ASSETS / 'fonts'), 'fuente/assets/fonts'),
+        (str(ASSETS / 'kira_logo.png'), 'assets'),
+        (str(ASSETS / 'icono.ico'), 'assets'),
     ] + fw_datas + tzdata_datas + flet_datas + flet_desktop_datas,
     hiddenimports=_COMMON_HIDDEN + [
         'ui', 'ui.tema', 'ui.procesar', 'ui.galeria', 'ui.publicador', 'ui.videos_largos', 'ui.biblioteca',
@@ -55,7 +59,7 @@ exe = EXE(
     [],
     exclude_binaries=True,
     name='ClipsLoL',
-    icon='assets/icono.ico',
+    icon=str(ASSETS / 'icono.ico'),
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -70,14 +74,14 @@ exe = EXE(
 
 # Motor unificado (comparte el mismo _internal/ que ClipsLoL.exe -> ~227 MB menos y arranque instantáneo)
 a_motor = Analysis(
-    ['main.py'],
-    pathex=['.'],
+    [str(SRC / 'main.py')],
+    pathex=[str(SRC)],
     binaries=playwright_binaries,
     datas=playwright_datas + tzdata_datas + fw_datas + [
-        ('assets/logos', 'assets/logos'),
-        ('assets/logos', 'fuente/assets/logos'),
-        ('assets/fonts', 'assets/fonts'),
-        ('assets/fonts', 'fuente/assets/fonts'),
+        (str(ASSETS / 'logos'), 'assets/logos'),
+        (str(ASSETS / 'logos'), 'fuente/assets/logos'),
+        (str(ASSETS / 'fonts'), 'assets/fonts'),
+        (str(ASSETS / 'fonts'), 'fuente/assets/fonts'),
     ],
     hiddenimports=_COMMON_HIDDEN + playwright_hiddenimports,
     hookspath=[],

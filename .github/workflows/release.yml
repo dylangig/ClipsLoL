@@ -44,7 +44,7 @@ jobs:
           if not tag:
               raise SystemExit("TAG_NAME vacío tras quitar prefijo 'v'")
 
-          updater_path = Path("updater.py")
+          updater_path = Path("src/updater.py")
           text = updater_path.read_text(encoding="utf-8")
           new_text, count = re.subn(
               r'^APP_VERSION\s*=\s*"[^"]*"',
@@ -63,13 +63,13 @@ jobs:
       - name: Build ClipsLoL.exe and motor.exe
         shell: pwsh
         run: |
-          pyinstaller --noconfirm --clean ClipsLoL.spec
-          pyinstaller --noconfirm --clean motor.spec
+          pyinstaller --noconfirm --clean packaging/ClipsLoL.spec
+          pyinstaller --noconfirm --clean packaging/motor.spec
           if (-not (Test-Path "dist\ClipsLoL\ClipsLoL.exe")) { throw "Falta dist\ClipsLoL\ClipsLoL.exe" }
           if (-not (Test-Path "dist\ClipsLoL\_internal\flet\controls\material\icons.json")) { throw "Falta icons.json de Flet en _internal" }
           if (-not (Test-Path "dist\motor.exe")) { throw "Falta dist\motor.exe" }
 
-      - name: Package ClipsLoL_Tester.zip for updater
+      - name: Package kira_clips.zip for updater
         shell: pwsh
         run: |
           @'
@@ -77,7 +77,7 @@ jobs:
           from pathlib import Path
 
           dist_dir = Path("dist")
-          zip_path = Path("ClipsLoL_Tester.zip")
+          zip_path = Path("kira_clips.zip")
           if zip_path.exists():
               zip_path.unlink()
 
@@ -96,5 +96,5 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: ClipsLoL_Tester.zip
+          files: kira_clips.zip
           generate_release_notes: true

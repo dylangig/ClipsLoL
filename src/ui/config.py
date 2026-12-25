@@ -1370,7 +1370,7 @@ def construir_vista_config(ctx: dict) -> dict:
             )
 
             right_img = ft.Image(
-                src=str(Path(__file__).resolve().parent.parent / "marca_agua.png"),
+                src=str(Path(__file__).resolve().parent.parent.parent / "assets" / "marca_agua.png"),
                 width=216,
                 height=384,
                 fit=ft.BoxFit.CONTAIN,

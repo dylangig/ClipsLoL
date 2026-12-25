@@ -1,9 +1,14 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 
+from pathlib import Path
+
+ROOT = Path(SPECPATH).resolve().parent
+SRC = ROOT / 'src'
+
 a = Analysis(
-    ['lol_logger.py'],
-    pathex=[],
+    [str(SRC / 'lol_logger.py')],
+    pathex=[str(SRC)],
     binaries=[],
     datas=[],
     hiddenimports=[],

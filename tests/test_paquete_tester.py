@@ -64,7 +64,7 @@ def _crear_app(tmp_path: Path) -> Path:
 
 def test_paquete_tester_basico(tmp_path):
     app = _crear_app(tmp_path)
-    salida = tmp_path / "ClipsLoL_Tester.zip"
+    salida = tmp_path / "kira_clips.zip"
     resultado = crear_paquete_tester.construir_paquete_tester(app, salida)
     assert Path(resultado) == salida
     assert salida.exists()
@@ -127,7 +127,7 @@ def test_paquete_tester_sin_config(tmp_path):
 
 
 def test_leeme_y_logger_flag(tmp_path):
-    main_py = Path(__file__).resolve().parent.parent / "main.py"
+    main_py = Path(__file__).resolve().parent.parent / "src" / "main.py"
     contenido = main_py.read_text(encoding="utf-8")
     assert "--logger" in contenido
     assert "lol_logger" in contenido

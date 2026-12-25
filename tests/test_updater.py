@@ -70,7 +70,7 @@ def test_fallback_403_rate_limit_resuelve_tag_desde_web_redirect():
     assert llamadas[1][2] == "ClipsLoL-Updater"
     assert res["disponible"] is True
     assert res["version_nueva"] == "99.0.0"
-    assert res["url_zip"] == "https://github.com/dylangig/ClipsLoL/releases/download/v99.0.0/ClipsLoL_Tester.zip"
+    assert res["url_zip"] == "https://github.com/dylangig/ClipsLoL/releases/download/v99.0.0/kira_clips.zip"
     assert "error" not in res
 
 
@@ -184,8 +184,8 @@ def test_descargar_e_instalar_genera_bat_robusto_con_espacios(tmp_path: Path, pr
 
 
 def test_obtener_notas_patch_estructuradas():
-    notas = updater.obtener_notas_patch("4.6.1")
-    assert notas["version"] == "4.6.1"
+    notas = updater.obtener_notas_patch("4.6.2")
+    assert notas["version"] == "4.6.2"
     assert notas["fecha"]
     assert len(notas["nuevas"]) >= 1
     assert len(notas["corregido"]) >= 1

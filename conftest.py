@@ -2,9 +2,11 @@ import os
 import sys
 from pathlib import Path
 
-_ROOT = str(Path(__file__).resolve().parent)
-if _ROOT not in sys.path:
-    sys.path.insert(0, _ROOT)
+_ROOT_PATH = Path(__file__).resolve().parent
+for _p in (_ROOT_PATH / "src", _ROOT_PATH / "scripts", _ROOT_PATH):
+    _s = str(_p)
+    if _s not in sys.path:
+        sys.path.insert(0, _s)
 
 import pytest
 

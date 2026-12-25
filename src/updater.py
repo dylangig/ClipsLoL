@@ -15,11 +15,20 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.1"
+APP_VERSION = "4.6.2"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.6.2": (
+        "Mejor primer uso, chequeo previo y novedades renovadas",
+        [
+            "Chequeo previo en Procesar: avisa con botón directo si falta API key o modelo de voz, y deshabilita Recortar clips sin VOD.",
+            "Guía clara de API keys en Configuración (Gemini recomendada + links gratis) y defaults calibrados (score 6.5 y margen manual apagado).",
+            "Galería pulida: 5 pestañas en 1 fila, subtítulos automáticos al elegir clip, Zoom y Montaje abiertos de una y cero botones cortados.",
+            "Nuevo panel de Novedades en español al tocar la versión y paquete oficial renombrado a kira_clips.zip.",
+        ],
+    ),
     "4.6.1": (
         "Configuración más limpia, miniaturas reales y mejor soporte para pantallas chicas",
         [
@@ -44,6 +53,45 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.6.2": {
+        "fecha": "25 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Chequeo antes de recortar.",
+                "Si falta tu API key o el modelo de voz, la app te avisa con un botón directo para resolverlo y deshabilita Recortar clips sin VOD.",
+            ),
+            (
+                "Guía simple de API keys.",
+                "Con una sola key gratis de Gemini alcanza; sumamos links directos para obtener Gemini y Groq en Configuración > Proveedores de IA.",
+            ),
+            (
+                "Subtítulos automáticos en Galería.",
+                "Al elegir un clip se cargan solos sus subtítulos sin tener que buscar el archivo .srt a mano.",
+            ),
+            (
+                "Zoom y Montaje abiertos de una.",
+                "Las pestañas de edición muestran sus controles directamente y las 5 pestañas entran en una sola fila.",
+            ),
+            (
+                "Nuevo panel de Novedades.",
+                "Tocá el número de versión en la barra lateral cuando quieras revisar qué cambió en cada actualización.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Valores por defecto calibrados.",
+                "La exigencia inicial ahora arranca en 6.5/10 (en vez de 8.0) y Modo margen manual viene apagado por defecto, atenuando gancho y CTA si se prende.",
+            ),
+            (
+                "Textos y botones sin cortes.",
+                "Se arreglaron el botón cortado en Gancho, el panel de Zoom, los rótulos en Miniaturas y Parámetros, los selectores angostos y la barra de progreso.",
+            ),
+            (
+                "Indicador del logger en gris.",
+                "Cuando está detenido ya no aparece en rojo para no confundirse con un error.",
+            ),
+        ],
+    },
     "4.6.1": {
         "fecha": "25 de diciembre de 2026",
         "nuevas": [
@@ -198,7 +246,7 @@ def _verificar_via_web_redirect(repo_final: str, timeout: int, resultado: dict) 
 
     tag = urllib.parse.unquote(m.group(1)).strip()
     version_nueva = tag.lstrip("vV") or APP_VERSION
-    url_zip = f"https://github.com/{repo_final}/releases/download/{tag}/ClipsLoL_Tester.zip"
+    url_zip = f"https://github.com/{repo_final}/releases/download/{tag}/kira_clips.zip"
     disponible = parsear_version(version_nueva) > parsear_version(APP_VERSION)
     resultado.update(
         {

@@ -16,11 +16,11 @@ import sys
 import urllib.request
 from pathlib import Path
 
-FUENTE_DIR = Path(__file__).resolve().parent
+FUENTE_DIR = Path(__file__).resolve().parent.parent
 RAIZ_DIR = FUENTE_DIR.parent
-UPDATER_PATH = FUENTE_DIR / "updater.py"
-CREAR_PAQUETE_PATH = FUENTE_DIR / "crear_paquete_tester.py"
-ZIP_PATH = RAIZ_DIR / "ClipsLoL_Tester.zip"
+UPDATER_PATH = FUENTE_DIR / "src" / "updater.py"
+CREAR_PAQUETE_PATH = Path(__file__).resolve().parent / "crear_paquete_tester.py"
+ZIP_PATH = RAIZ_DIR / "kira_clips.zip"
 
 
 def actualizar_app_version(tag: str) -> str:
@@ -48,7 +48,7 @@ def obtener_repo() -> str:
 
 
 def regenerar_paquete() -> Path:
-    print("[publicar_release] Regenerando ClipsLoL_Tester.zip...")
+    print("[publicar_release] Regenerando kira_clips.zip...")
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0
     subprocess.run([sys.executable, str(CREAR_PAQUETE_PATH)], check=True, creationflags=flags)
     if not ZIP_PATH.exists():

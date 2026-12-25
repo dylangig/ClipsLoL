@@ -2317,6 +2317,7 @@ def main(page: ft.Page) -> None:
             import ctypes as _ctypes
             _ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("dylangig.KiraClips.App")
         for _cand_ico in (
+            Path(__file__).resolve().parent.parent / "assets" / "icono.ico",
             Path(__file__).resolve().parent / "assets" / "icono.ico",
             Path(getattr(sys, "_MEIPASS", "")) / "assets" / "icono.ico",
         ):
@@ -2903,6 +2904,7 @@ def main(page: ft.Page) -> None:
     _logo_klyp_ctrl: ft.Control = ft.Icon(ft.Icons.BOLT_ROUNDED, size=22, color=GOLD)
     try:
         for _cand_logo in (
+            Path(__file__).resolve().parent.parent / "assets" / "kira_logo.png",
             Path(__file__).resolve().parent / "assets" / "kira_logo.png",
             Path(getattr(sys, "_MEIPASS", "")) / "assets" / "kira_logo.png",
         ):

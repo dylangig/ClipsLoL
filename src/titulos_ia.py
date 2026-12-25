@@ -43,9 +43,12 @@ try:
         if _BASE_T.name.lower() == "clipslol":
             _BASE_T = _BASE_T.parent
     else:
-        _BASE_T = (_Path_t(__file__).resolve().parent.parent / "App")
-        if not _BASE_T.exists():
-            _BASE_T = _Path_t(__file__).resolve().parent
+        _src_t = _Path_t(__file__).resolve().parent
+        _BASE_T = _src_t
+        for _cand_base in (_src_t.parent / "App", _src_t.parent.parent / "App"):
+            if _cand_base.exists():
+                _BASE_T = _cand_base
+                break
     LOGS_DIR = _Path_t(os.environ.get("LOGS_DIR") or (_BASE_T / "logs"))
 except Exception:
     LOGS_DIR = Path("logs")

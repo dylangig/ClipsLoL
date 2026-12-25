@@ -1,16 +1,26 @@
 # -*- mode: python ; coding: utf-8 -*-
 
 
+from pathlib import Path
 from PyInstaller.utils.hooks import collect_all, collect_data_files
+
+ROOT = Path(SPECPATH).resolve().parent
+SRC = ROOT / 'src'
+ASSETS = ROOT / 'assets'
 
 playwright_datas, playwright_binaries, playwright_hiddenimports = collect_all('playwright')
 tzdata_datas = collect_data_files('tzdata')
 
 a = Analysis(
-    ['main.py'],
-    pathex=['.'],
+    [str(SRC / 'main.py')],
+    pathex=[str(SRC)],
     binaries=playwright_binaries,
-    datas=playwright_datas + tzdata_datas + collect_data_files('faster_whisper') + [('assets/logos', 'assets/logos'), ('assets/logos', 'fuente/assets/logos'), ('assets/fonts', 'assets/fonts'), ('assets/fonts', 'fuente/assets/fonts')],
+    datas=playwright_datas + tzdata_datas + collect_data_files('faster_whisper') + [
+        (str(ASSETS / 'logos'), 'assets/logos'),
+        (str(ASSETS / 'logos'), 'fuente/assets/logos'),
+        (str(ASSETS / 'fonts'), 'assets/fonts'),
+        (str(ASSETS / 'fonts'), 'fuente/assets/fonts'),
+    ],
     hiddenimports=[
         'publicador',
         'pub_metadata',

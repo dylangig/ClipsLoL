@@ -48,6 +48,7 @@ def debe_mostrar_onboarding(config: dict[str, Any] | None) -> bool:
 
 def _resolver_logo_kira() -> str | None:
     for cand in (
+        Path(__file__).resolve().parent.parent.parent / "assets" / "kira_logo.png",
         Path(__file__).resolve().parent.parent / "assets" / "kira_logo.png",
         Path(getattr(sys, "_MEIPASS", "")) / "assets" / "kira_logo.png",
     ):

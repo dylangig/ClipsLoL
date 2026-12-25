@@ -10,7 +10,7 @@ Compatible con **League of Legends**, **Valorant**, **Teamfight Tactics (TFT)** 
 
 ## Descarga rápida (Windows)
 
-**[Descargar última versión para Windows (`ClipsLoL_Tester.zip`)](https://github.com/dylangig/kira-clips/releases/latest/download/ClipsLoL_Tester.zip)**
+**[Descargar última versión para Windows (`kira_clips.zip`)](https://github.com/dylangig/kira-clips/releases/latest/download/kira_clips.zip)**
 
 También podés ver el historial completo de versiones en [Releases](https://github.com/dylangig/kira-clips/releases).
 
@@ -49,7 +49,7 @@ También podés ver el historial completo de versiones en [Releases](https://git
 Requisitos: Python 3.11+ en Windows y FFmpeg disponible.
 
 ```powershell
-python fuente/gui.py
+python src/gui.py
 ```
 
 ---

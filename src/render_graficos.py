@@ -140,6 +140,7 @@ def _logos_plataforma_dir() -> Path:
             pass
     else:
         try:
+            candidatos.append(Path(__file__).resolve().parent.parent / "assets" / "logos")
             candidatos.append(Path(__file__).resolve().parent / "assets" / "logos")
         except Exception:
             pass
@@ -151,7 +152,7 @@ def _logos_plataforma_dir() -> Path:
             continue
     # fallback: carpeta fuente por defecto
     try:
-        return Path(__file__).resolve().parent / "assets" / "logos"
+        return Path(__file__).resolve().parent.parent / "assets" / "logos"
     except Exception:
         return Path("fuente/assets/logos")
 
@@ -1417,7 +1418,10 @@ def _resolver_ruta_fuente_texto(fuente_id: str, custom_path: str = "") -> str | 
     archivo = meta[1] if meta else None
     if not archivo:
         return None
-    raices: list[Path] = [Path(__file__).resolve().parent / "assets" / "fonts"]
+    raices: list[Path] = [
+        Path(__file__).resolve().parent.parent / "assets" / "fonts",
+        Path(__file__).resolve().parent / "assets" / "fonts",
+    ]
     try:
         raices.append(Path(BASE_DIR) / "assets" / "fonts")
         raices.append(Path(BASE_DIR) / "fuente" / "assets" / "fonts")

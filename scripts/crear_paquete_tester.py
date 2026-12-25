@@ -1,13 +1,18 @@
-"""Genera un paquete limpio para testers externos (ClipsLoL_Tester.zip)."""
+"""Genera un paquete limpio para distribuir Kira Clips (kira_clips.zip)."""
 
 from __future__ import annotations
 
 import copy
 import json
 import os
+import sys
 import zipfile
 from pathlib import Path
 from typing import Any
+
+_SRC_DIR = Path(__file__).resolve().parent.parent / "src"
+if str(_SRC_DIR) not in sys.path:
+    sys.path.insert(0, str(_SRC_DIR))
 
 EXCLUDED_NAMES = {
     "VODs",
@@ -306,7 +311,7 @@ def _agregar_directorio_zip(zf: zipfile.ZipFile, arcname: str) -> None:
 
 
 def construir_paquete_tester(app_dir, salida_zip) -> Path:
-    """Construye ``ClipsLoL_Tester.zip`` limpio a partir de ``app_dir``."""
+    """Construye ``kira_clips.zip`` limpio a partir de ``app_dir``."""
     app_dir = Path(app_dir)
     salida_zip = Path(salida_zip)
     salida_zip.parent.mkdir(parents=True, exist_ok=True)
@@ -379,9 +384,9 @@ def construir_paquete_tester(app_dir, salida_zip) -> Path:
 
 
 def main() -> None:
-    proyecto = Path(__file__).resolve().parent.parent
+    proyecto = Path(__file__).resolve().parent.parent.parent
     app_dir = proyecto / "App"
-    salida = proyecto / "ClipsLoL_Tester.zip"
+    salida = proyecto / "kira_clips.zip"
     resultado = construir_paquete_tester(app_dir, salida)
     vad_asset = "ClipsLoL/_internal/faster_whisper/assets/silero_vad_v6.onnx"
     with zipfile.ZipFile(resultado, "r") as zf:
