@@ -15,11 +15,20 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.0"
+APP_VERSION = "4.6.1"
 GITHUB_REPO = "dylangig/ClipsLoL"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.6.1": (
+        "Configuración más limpia, miniaturas reales y mejor soporte para pantallas chicas",
+        [
+            "Configuración renovada con 5 pestañas arriba (chau doble barra lateral): mucho más espacio y sección propia para Textos y fuentes.",
+            "Miniaturas reales automáticas en la lista de Galería para todos tus clips.",
+            "Arreglados botones y textos que se cortaban en ventanas medianas o pantallas chicas (Galería, Procesar, Publicador y Encuadre).",
+            "Interfaz más prolija y consistente en Biblioteca, Videos Largos y Estadísticas.",
+        ],
+    ),
     "4.6.0": (
         "Bienvenida a Kira Clips — Rediseño completo y mejoras visuales",
         [
