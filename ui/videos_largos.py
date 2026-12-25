@@ -1032,7 +1032,7 @@ def _construir_panel_miniatura_partida(
         label="Posición del texto",
         value=str(cfg_prev.get("posicion_texto", "auto")),
         options=[
-            ft.DropdownOption(key="auto", text="Auto (recomendado)"),
+            ft.DropdownOption(key="auto", text="Auto"),
             ft.DropdownOption(key="arriba_izq", text="Arriba izquierda"),
             ft.DropdownOption(key="arriba_der", text="Arriba derecha"),
             ft.DropdownOption(key="arriba_centro", text="Arriba centro"),
@@ -1046,7 +1046,7 @@ def _construir_panel_miniatura_partida(
         },
         text_size=12.5,
         label_style=ft.TextStyle(size=11.5, color=MUTED),
-        width=185,
+        width=195,
         dense=True,
     )
 
@@ -1469,6 +1469,7 @@ def _construir_panel_miniatura_partida(
             ),
             ft.Container(
                 expand=True,
+                padding=ft.Padding.only(top=10),
                 content=ft.Column(
                     [
                         ft.Row([txt_titulo], spacing=8),

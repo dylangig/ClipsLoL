@@ -183,4 +183,14 @@ def test_descargar_e_instalar_genera_bat_robusto_con_espacios(tmp_path: Path, pr
     assert b"\r\r\n" not in bat_path.read_bytes()
 
 
+def test_obtener_notas_patch_estructuradas():
+    notas = updater.obtener_notas_patch("4.6.1")
+    assert notas["version"] == "4.6.1"
+    assert notas["fecha"]
+    assert len(notas["nuevas"]) >= 1
+    assert len(notas["corregido"]) >= 1
+    assert "releases" in notas["url_releases"]
+
+
+
 

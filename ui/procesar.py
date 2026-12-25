@@ -1,6 +1,7 @@
 """ui/procesar.py — Vista Procesar y Consola en vivo."""
 
 import asyncio
+import importlib.util
 import os
 import re
 import shutil
@@ -9,6 +10,7 @@ import threading
 import time
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import flet as ft
 
@@ -811,6 +813,118 @@ class ControladorConsola:
             )
 
 
+_ENV_KEYS_IA = (
+    "GEMINI_API_KEY",
+    "GROQ_API_KEY",
+    "COHERE_API_KEY",
+    "CLOUDFLARE_API_TOKEN",
+    "SAMBANOVA_API_KEY",
+    "NVIDIA_API_KEY",
+    "MISTRAL_API_KEY",
+    "OPENROUTER_API_KEY",
+    "OPENAI_API_KEY",
+)
+
+
+def diagnosticar_requisitos_proceso(
+    config: dict | None,
+    base_dir: Path | str,
+    fuente_vod: str = "",
+    *,
+    env: dict[str, str] | None = None,
+    tiene_faster_whisper: bool | None = None,
+) -> list[dict[str, Any]]:
+    """Devuelve los requisitos faltantes para recortar un VOD (ordenados por prioridad).
+
+    Cada item contiene: ``id``, ``texto``, ``accion``, ``seccion_config`` y ``bloqueante``.
+    """
+    cfg = config if isinstance(config, dict) else {}
+    entorno = env if env is not None else os.environ
+    faltantes: list[dict[str, Any]] = []
+
+    # 1) API key de al menos un proveedor de IA
+    provs = cfg.get("proveedores") if isinstance(cfg.get("proveedores"), dict) else {}
+    tiene_key = any(str(v or "").strip() for k, v in provs.items() if k != "cloudflare_account")
+    if not tiene_key:
+        for k_legacy in ("gemini_api_key", "openai_api_key"):
+            if str(cfg.get(k_legacy, "") or "").strip():
+                tiene_key = True
+                break
+    if not tiene_key:
+        tiene_key = any(str(entorno.get(k, "") or "").strip() for k in _ENV_KEYS_IA)
+    if not tiene_key:
+        faltantes.append(
+            {
+                "id": "api_key",
+                "texto": "Falta tu API key gratuita de IA",
+                "accion": "Configurar",
+                "seccion_config": "Proveedores de IA",
+                "bloqueante": True,
+            }
+        )
+
+    # 2) Modelo local de Whisper (whisper.cpp ggml-*.bin o fallback faster-whisper)
+    base_p = Path(base_dir)
+    w_dir = base_p / "whisper.cpp"
+    tiene_ggml = False
+    try:
+        env_mod = str(entorno.get("WHISPER_CPP_MODEL", "") or "").strip()
+        if env_mod:
+            p_env = Path(env_mod)
+            if not p_env.is_absolute():
+                p_env = w_dir / env_mod
+            if p_env.is_file() and p_env.stat().st_size > 1_000_000:
+                tiene_ggml = True
+        if not tiene_ggml and w_dir.is_dir():
+            for p_bin in w_dir.glob("ggml-*.bin"):
+                if p_bin.is_file() and p_bin.stat().st_size > 1_000_000:
+                    tiene_ggml = True
+                    break
+    except OSError:
+        pass
+
+    if not tiene_ggml:
+        if tiene_faster_whisper is None:
+            try:
+                tiene_faster_whisper = importlib.util.find_spec("faster_whisper") is not None
+            except Exception:
+                tiene_faster_whisper = False
+        if not tiene_faster_whisper:
+            faltantes.append(
+                {
+                    "id": "whisper",
+                    "texto": "Falta descargar el modelo de Whisper",
+                    "accion": "Descargar",
+                    "seccion_config": "Avanzado",
+                    "bloqueante": True,
+                }
+            )
+        else:
+            faltantes.append(
+                {
+                    "id": "whisper",
+                    "texto": "El modelo de voz se descarga solo al procesar (~466 MB)",
+                    "accion": "Descargar",
+                    "seccion_config": "Avanzado",
+                    "bloqueante": False,
+                }
+            )
+
+    # 3) VOD o link de entrada
+    if not str(fuente_vod or "").strip():
+        faltantes.append(
+            {
+                "id": "vod",
+                "texto": "Elegí un VOD o pegá un link de Twitch",
+                "accion": "",
+                "seccion_config": "",
+                "bloqueante": True,
+            }
+        )
+
+    return faltantes
+
+
 def construir_vista_procesar(ctx: dict) -> dict:
     """Construye la vista Procesar junto con la Consola en vivo y devuelve controles/callbacks."""
     page = ctx["page"]
@@ -839,6 +953,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
     chip_procesando = ctx["chip_procesando"]
     actualizar_barra_estado_fn = ctx["actualizar_barra_estado_fn"]
     ir_a_fn = ctx["ir_a_fn"]
+    ir_a_config_fn = ctx.get("ir_a_config_fn")
     idx_galeria = ctx["idx_galeria"]
     cargar_galeria_fn = ctx["cargar_galeria_fn"]
 
@@ -1224,6 +1339,97 @@ def construir_vista_procesar(ctx: dict) -> dict:
         expand=True,
     )
 
+    banner_requisitos_col = ft.Column(spacing=6, tight=True)
+    banner_requisitos = ft.Container(
+        visible=False,
+        bgcolor=ft.Colors.with_opacity(0.09, AMBER),
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.35, AMBER)),
+        border_radius=10,
+        padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+        content=banner_requisitos_col,
+    )
+
+    def _resolver_requisito(seccion: str) -> None:
+        if callable(ir_a_config_fn):
+            try:
+                ir_a_config_fn(seccion)
+            except Exception:
+                pass
+
+    def refrescar_requisitos(actualizar_ui: bool = True) -> list[dict[str, Any]]:
+        fuente_actual = (vod_input.value or "").strip()
+        faltantes = diagnosticar_requisitos_proceso(config, BASE_DIR, fuente_actual)
+        cfg_items = [it for it in faltantes if it["id"] != "vod"]
+
+        banner_requisitos_col.controls.clear()
+        hay_bloqueante_cfg = any(it.get("bloqueante") for it in cfg_items)
+        for it in cfg_items:
+            color_it = RED if it.get("bloqueante") else AMBER
+            ico_it = ft.Icons.ERROR_OUTLINE if it.get("bloqueante") else ft.Icons.INFO_OUTLINE
+            fila_ctrls: list[ft.Control] = [
+                ft.Icon(ico_it, size=15, color=color_it),
+                ft.Text(it["texto"], size=11.5, color=TEXT, expand=True),
+            ]
+            if it.get("seccion_config") and callable(ir_a_config_fn):
+                sec = str(it["seccion_config"])
+                fila_ctrls.append(
+                    ft.TextButton(
+                        content=f"{it.get('accion') or 'Resolver'} >",
+                        style=ft.ButtonStyle(
+                            color="#B1A9FF",
+                            padding=ft.Padding.symmetric(horizontal=8, vertical=2),
+                            text_style=ft.TextStyle(size=11.5, weight=ft.FontWeight.W_600),
+                        ),
+                        on_click=lambda _e, s=sec: _resolver_requisito(s),
+                    )
+                )
+            banner_requisitos_col.controls.append(
+                ft.Row(fila_ctrls, spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+            )
+        banner_requisitos.visible = bool(cfg_items)
+        banner_requisitos.bgcolor = ft.Colors.with_opacity(0.10, RED if hay_bloqueante_cfg else AMBER)
+        banner_requisitos.border = ft.Border.all(
+            1, ft.Colors.with_opacity(0.40, RED if hay_bloqueante_cfg else AMBER)
+        )
+
+        # Estado visual del botón principal "Recortar clips"
+        try:
+            if estado.get("procesando"):
+                btn_procesar.disabled = True
+                btn_procesar.bgcolor = SURFACE_ALT
+                btn_procesar.color = MUTED
+                btn_procesar.icon_color = MUTED
+                btn_procesar.opacity = 0.55
+                btn_procesar.tooltip = "Procesamiento en curso"
+            else:
+                bloqueantes = [it for it in faltantes if it.get("bloqueante")]
+                deshab = bool(bloqueantes)
+                btn_procesar.disabled = deshab
+                btn_procesar.bgcolor = SURFACE_ALT if deshab else GOLD
+                btn_procesar.color = MUTED if deshab else "#FFFFFF"
+                btn_procesar.icon_color = MUTED if deshab else "#FFFFFF"
+                btn_procesar.opacity = 0.62 if deshab else 1.0
+                btn_procesar.tooltip = bloqueantes[0]["texto"] if bloqueantes else "Iniciar recorte de clips"
+        except Exception:
+            pass
+
+        if actualizar_ui:
+            try:
+                page.update()
+            except Exception:
+                pass
+        return faltantes
+
+    try:
+        vod_input.on_change = lambda _e: refrescar_requisitos(True)
+    except Exception:
+        pass
+
+    def _on_vod_dropdown_select(e) -> None:
+        val = getattr(e.control, "value", None) or getattr(e, "value", None) or ""
+        vod_input.value = val
+        refrescar_requisitos(True)
+
     vod_dropdown = ft.Dropdown(
         label="VODs detectados",
         hint_text="Sueltos o en sesiones VOD_*",
@@ -1231,7 +1437,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
             ft.DropdownOption(key=str(p), text=etiqueta)
             for p, etiqueta in escanear_vods()
         ],
-        on_select=lambda e: (setattr(vod_input, "value", (getattr(e.control, "value", None) or getattr(e, "value", None) or "")), page.update()),
+        on_select=_on_vod_dropdown_select,
         expand=True,
         dense=True,
         height=40,
@@ -1299,6 +1505,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
                             if (vod_input.value or "").strip() == sel_raw:
                                 vod_input.value = ""
                         refrescar_vod_dropdown()
+                        refrescar_requisitos(False)
                         liberado = formatear_tamano_archivo(res.get("bytes_liberados", 0))
                         extra = ""
                         if res.get("carpeta_eliminada") is not None:
@@ -1364,7 +1571,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
             if path:
                 def _upd():
                     vod_input.value = path
-                    page.update()
+                    refrescar_requisitos(True)
                 dispatch_ui_fn(_upd)
         threading.Thread(target=_worker, daemon=True).start()
 
@@ -1686,6 +1893,46 @@ def construir_vista_procesar(ctx: dict) -> dict:
         fuente = (vod_input.value or "").strip()
         if not fuente:
             log_fn("[AVISO] Pegá un link de Twitch o elegí un archivo primero.")
+            mostrar_toast("Elegí un VOD o pegá un link de Twitch primero.", tipo="error", page=page)
+            refrescar_requisitos(True)
+            return
+
+        faltantes_bloq = [
+            it for it in diagnosticar_requisitos_proceso(config, BASE_DIR, fuente)
+            if it.get("bloqueante") and it["id"] != "vod"
+        ]
+        if faltantes_bloq:
+            primero = faltantes_bloq[0]
+            log_fn(f"[AVISO] {primero['texto']}.")
+            refrescar_requisitos(True)
+            sec_obj = str(primero.get("seccion_config") or "Proveedores de IA")
+
+            def _ir_resolver(_ev=None):
+                cerrar_dialogo(dlg_req, page)
+                _resolver_requisito(sec_obj)
+
+            acciones_dlg: list[ft.Control] = [
+                ft.TextButton(content="Cerrar", on_click=lambda _ev: cerrar_dialogo(dlg_req, page)),
+            ]
+            if callable(ir_a_config_fn):
+                acciones_dlg.append(
+                    boton(
+                        f"{primero.get('accion') or 'Resolver'} >",
+                        icono=ft.Icons.SETTINGS,
+                        primario=True,
+                        on_click=_ir_resolver,
+                    )
+                )
+            dlg_req = ft.AlertDialog(
+                modal=True,
+                title=ft.Text("Falta configurar antes de recortar"),
+                content=ft.Text(
+                    "\n".join(f"• {it['texto']}" for it in faltantes_bloq),
+                    size=13,
+                ),
+                actions=acciones_dlg,
+            )
+            abrir_dialogo(dlg_req, page)
             return
 
         _limpiar_flag_pausa()
@@ -1863,6 +2110,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
                     except Exception:
                         pass
                     btn_procesar.disabled = False
+                    refrescar_requisitos(False)
                     _actualizar_botones_control(False)
                     proc_progress_ring.visible = False
                     estados_stepper[:] = cerrar_stepper_al_finalizar(
@@ -2065,10 +2313,13 @@ def construir_vista_procesar(ctx: dict) -> dict:
 
     tarjeta_vod = tarjeta(
         titulo_seccion("Recortar VOD", ft.Icons.MOVIE_CREATION),
+        banner_requisitos,
         ft.Row([vod_input, btn_elegir], spacing=8),
         ft.Row([vod_dropdown, btn_eliminar_vod], spacing=8),
         btn_procesar,
     )
+
+    refrescar_requisitos(False)
 
     gancho_input = campo(
         "Gancho inicial (vacío = automático variado)",
@@ -2170,6 +2421,7 @@ def construir_vista_procesar(ctx: dict) -> dict:
         "alternar_logger": alternar_logger,
         "bombear_logs": bombear_logs,
         "refrescar_vod_dropdown": refrescar_vod_dropdown,
+        "refrescar_requisitos": refrescar_requisitos,
     }
 
 
@@ -2180,6 +2432,7 @@ __all__ = [
     "construir_vista_procesar",
     "detectar_clips_nuevos_corrida",
     "detener_arbol_procesos",
+    "diagnosticar_requisitos_proceso",
     "eliminar_vod_seguro",
     "formatear_tamano_archivo",
     "iterar_lineas_stream_bytes",

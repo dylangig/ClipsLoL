@@ -42,6 +42,12 @@ EXCLUDED_NAMES = {
     "uso_ia.json",
     "marca_agua.png",
     ".pausa_motor.flag",
+    "banco_estilo.json",
+    "presets_edicion.json",
+    "glosario_lol.json",
+    "cache_riot",
+    "analytics_cache.json",
+    "estadisticas_cache.json",
 }
 
 EXCLUDED_SUFFIXES = {
@@ -129,17 +135,18 @@ PLANTILLA_CONFIG: dict[str, Any] = {
     "max_publicaciones_dia": 2,
     "quemar_gancho_video": True,
     "quemar_cta_cierre": True,
+    "modo_margen_manual": False,
     "ab_layout": "off",
 }
 
 LEEME_TXT = (
-    "ClipsLoL Tester\n"
+    "Kira Clips — Guía rápida\n"
     "\n"
-    "a) Abre ClipsLoL\\ClipsLoL.exe e ir a Configuracion.\n"
-    "b) Obtener gratis la clave principal de Google Gemini (https://aistudio.google.com/apikey) "
-    "y la clave gratuita de respaldo de Cohere (https://dashboard.cohere.com/api-keys).\n"
-    "c) Apreta el boton \"Iniciar Logger\" dentro de la app antes de abrir una partida de LoL.\n"
-    "d) Configura link/CTA/hashtags en Publicador y vincula TikTok con \"Conectar TikTok\".\n"
+    "1) Abrí ClipsLoL\\ClipsLoL.exe e ingresá a Configuración → Proveedores de IA.\n"
+    "2) Obtené gratis tu clave de Google Gemini (https://aistudio.google.com/apikey) — con una sola alcanza.\n"
+    "   Opcionalmente podés sumar Groq gratis (https://console.groq.com/keys) o Cohere (https://dashboard.cohere.com/api-keys).\n"
+    "3) Si jugás LoL, activá \"Iniciar Logger\" dentro de la app antes de empezar tu partida.\n"
+    "4) Elegí tu VOD o pegá un link de Twitch y tocá \"Recortar clips\".\n"
 )
 
 
@@ -277,6 +284,7 @@ def _sanitizar_config(app_dir: Path) -> dict[str, Any]:
     sanitized["max_publicaciones_dia"] = 2
     sanitized["quemar_gancho_video"] = True
     sanitized["quemar_cta_cierre"] = True
+    sanitized["modo_margen_manual"] = False
     sanitized["ab_layout"] = "off"
     # Preset por defecto para testers.
     sanitized["layout_preset"] = "Clásico LoL v2 (Gameplay 69%)"

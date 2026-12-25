@@ -122,10 +122,12 @@ def test_paquete_tester_sin_config(tmp_path):
         assert config_out["mover_al_publicar"] is True
         assert config_out["auto_rellenar_cola"] is True
         assert config_out["proveedores"]["gemini"] == ""
+        assert config_out["modo_margen_manual"] is False
+        assert "banco_estilo.json" in crear_paquete_tester.EXCLUDED_NAMES
 
 
 def test_leeme_y_logger_flag(tmp_path):
-    main_py = Path(__file__).resolve().parent / "main.py"
+    main_py = Path(__file__).resolve().parent.parent / "main.py"
     contenido = main_py.read_text(encoding="utf-8")
     assert "--logger" in contenido
     assert "lol_logger" in contenido
@@ -137,4 +139,4 @@ def test_leeme_y_logger_flag(tmp_path):
         leeme = zf.read("LEEME.txt").decode("utf-8")
     assert "Iniciar Logger" in leeme
     assert "aistudio.google.com/apikey" in leeme
-    assert "dashboard.cohere.com/api-keys" in leeme
+    assert "console.groq.com/keys" in leeme

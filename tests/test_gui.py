@@ -114,3 +114,39 @@ def test_consola_filtrado_y_limpieza():
     consola["limpiar"]()
     assert hist == []
     assert len(consola["log_view"].controls) >= 1
+
+
+def test_diagnosticar_requisitos_proceso_detecta_faltantes(tmp_path):
+    from ui.procesar import diagnosticar_requisitos_proceso
+
+    # Sin key, sin whisper.cpp, sin faster_whisper y sin VOD -> 3 bloqueantes
+    falt = diagnosticar_requisitos_proceso(
+        {"proveedores": {"gemini": ""}},
+        tmp_path,
+        fuente_vod="",
+        env={},
+        tiene_faster_whisper=False,
+    )
+    ids = [f["id"] for f in falt]
+    assert ids == ["api_key", "whisper", "vod"]
+    assert all(f["bloqueante"] for f in falt)
+
+    # Con key + modelo ggml > 1MB + VOD -> sin faltantes
+    wdir = tmp_path / "whisper.cpp"
+    wdir.mkdir()
+    (wdir / "ggml-small.bin").write_bytes(b"0" * 1_100_000)
+    ok = diagnosticar_requisitos_proceso(
+        {"proveedores": {"gemini": "test-key"}},
+        tmp_path,
+        fuente_vod="VODs/demo.mp4",
+        env={},
+        tiene_faster_whisper=False,
+    )
+    assert ok == []
+
+
+def test_modo_margen_manual_apagado_por_defecto():
+    import config_utils
+
+    assert config_utils.modo_margen_manual_activo({}) is False
+    assert config_utils.modo_margen_manual_activo({"modo_margen_manual": True}) is True

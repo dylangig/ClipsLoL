@@ -479,7 +479,7 @@ CONFIG_DEFECTO = {
     "duracion_tope": 42,
     "pre_roll": 8.0,
     "post_roll": 5.0,
-    "modo_margen_manual": True,
+    "modo_margen_manual": False,
     "score_minimo": 6.5,
     "max_publicaciones_dia": 2,
     "quemar_gancho_video": True,
@@ -700,7 +700,7 @@ def entorno_desde_config(config: dict) -> dict:
         valor = (config.get("proveedores", {}).get(clave) or "").strip()
         if valor:
             env[var] = valor
-    env["SCORE_MINIMO"] = str(config.get("score_minimo", 8.0))
+    env["SCORE_MINIMO"] = str(config.get("score_minimo", 6.5))
     env["SEPARACION_MINIMA"] = str(config.get("separacion_minima", 25.0))
     env["MODO_ANALISIS"] = str(config.get("modo_analisis", "candidatos"))
     env["VISION"] = "1" if config.get("vision", True) else "0"
@@ -2365,7 +2365,7 @@ def main(page: ft.Page) -> None:
         cola_logs.put(mensaje)
 
     # ---------------------------------------------------------- Estado del logger (header)
-    logger_dot = ft.Container(width=8, height=8, border_radius=4, bgcolor=RED)
+    logger_dot = ft.Container(width=8, height=8, border_radius=4, bgcolor=MUTED)
     logger_estado = ft.Text("Logger detenido", size=12, color=MUTED)
     logger_action_icon = ft.Icon(ft.Icons.PLAY_ARROW, size=16, color=MUTED)
     chip_logger = ft.Container(
@@ -2386,7 +2386,7 @@ def main(page: ft.Page) -> None:
     )
 
     def refrescar_chip(activo: bool) -> None:
-        logger_dot.bgcolor = GREEN if activo else RED
+        logger_dot.bgcolor = GREEN if activo else MUTED
         logger_estado.value = "Logger activo" if activo else "Logger detenido"
         logger_estado.color = GREEN if activo else MUTED
         logger_action_icon.icon = ft.Icons.STOP if activo else ft.Icons.PLAY_ARROW
@@ -2437,6 +2437,7 @@ def main(page: ft.Page) -> None:
             "chip_procesando": chip_procesando,
             "actualizar_barra_estado_fn": lambda activo, texto="": _actualizar_barra_estado_global(activo, texto),
             "ir_a_fn": lambda idx: ir_a(idx),
+            "ir_a_config_fn": lambda sec="Proveedores de IA": (ir_a(IDX_CONFIG), _ir_seccion_config(sec)),
             "idx_galeria": 1,
             "cargar_galeria_fn": lambda: cargar_galeria(),
         }
@@ -2445,6 +2446,7 @@ def main(page: ft.Page) -> None:
     alternar_logger = _proc_ui["alternar_logger"]
     bombear_logs = _proc_ui["bombear_logs"]
     refrescar_vod_dropdown = _proc_ui["refrescar_vod_dropdown"]
+    refrescar_requisitos_procesar = _proc_ui["refrescar_requisitos"]
     globals()["_CONSOLA_ACTUAL"] = estado.get("consola")
 
     # ---------------------------------------------------------- Vista 2: Galería
@@ -2661,7 +2663,12 @@ def main(page: ft.Page) -> None:
             lbl_titulo_vista.value = NAV_ITEMS[indice][0]
         except Exception:
             pass
-        if indice == IDX_PUBLICADOR:
+        if indice == IDX_PROCESAR:
+            try:
+                refrescar_requisitos_procesar(False)
+            except Exception:
+                pass
+        elif indice == IDX_PUBLICADOR:
             try:
                 refrescar_estado_plataformas()
             except Exception:
@@ -2906,6 +2913,14 @@ def main(page: ft.Page) -> None:
         pass
 
     _app_ver_lbl = str(getattr(updater, "APP_VERSION", "4.5.0") if updater is not None else "4.5.0")
+
+    def _abrir_novedades_sidebar(_e=None) -> None:
+        try:
+            from ui.onboarding import abrir_dialogo_novedades
+            abrir_dialogo_novedades(page, config, _app_ver_lbl, guardar_config)
+        except Exception:
+            pass
+
     sidebar_brand_txt = ft.Row(
         [
             ft.Text("Kira Clips", size=15.5, weight=ft.FontWeight.BOLD, color=TEXT),
@@ -2913,6 +2928,9 @@ def main(page: ft.Page) -> None:
                 bgcolor=ft.Colors.with_opacity(0.14, GOLD),
                 border_radius=6,
                 padding=ft.Padding.symmetric(horizontal=6, vertical=1),
+                ink=True,
+                tooltip="Ver novedades de esta versión",
+                on_click=_abrir_novedades_sidebar,
                 content=ft.Text(f"v{_app_ver_lbl}", size=10, color="#B1A9FF", weight=ft.FontWeight.W_600),
             ),
         ],

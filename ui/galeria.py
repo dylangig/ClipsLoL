@@ -799,7 +799,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         cta_edit_input,
                         gal_chips_cta_lbl,
                         gal_chips_cta,
-                        ft.Row([btn_generar_ideas_edit, btn_rerender_gancho], spacing=8),
+                        ft.Row([btn_generar_ideas_edit, btn_rerender_gancho], spacing=8, run_spacing=8, wrap=True),
                     ],
                     spacing=10,
                     expand=True,
@@ -817,9 +817,9 @@ def construir_vista_galeria(ctx: dict) -> dict:
         label="Posición vertical",
         value="1340",
         options=[
-            ft.DropdownOption(key="1340", text="Abajo seguro (recomendado)"),
+            ft.DropdownOption(key="1340", text="Abajo seguro"),
             ft.DropdownOption(key="1180", text="Centro del juego"),
-            ft.DropdownOption(key="960", text="Arriba (bajo el gancho)"),
+            ft.DropdownOption(key="960", text="Arriba (bajo gancho)"),
         ],
         width=210,
         dense=True,
@@ -841,7 +841,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
             ft.DropdownOption(key="normal", text="Normal (4–6 pal.)"),
             ft.DropdownOption(key="rapido", text="Rápido (2–3 pal.)"),
         ],
-        width=165,
+        width=185,
         dense=True,
         filled=True,
         fill_color=SURFACE_ALT,
@@ -990,10 +990,11 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 )
             )
 
-    def _cargar_srt_clip_editor(_e=None) -> None:
+    def _cargar_srt_clip_editor(_e=None, *, silencioso: bool = False) -> None:
         carp = clip_actual.get("carpeta")
         if not carp:
-            mostrar_toast("Seleccioná primero un clip en la galería.", tipo="error", page=page)
+            if not silencioso:
+                mostrar_toast("Seleccioná primero un clip en la galería.", tipo="error", page=page)
             return
         carp_p = Path(carp)
         srt_cand = None
@@ -1003,12 +1004,20 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 srt_cand = p
                 break
         if srt_cand is None:
-            sub_estado_lbl.value = "Este clip no tiene subtitulos.srt en su carpeta."
-            sub_estado_lbl.color = AMBER
-            try:
-                page.update()
-            except Exception:
-                pass
+            sub_state["bloques"] = []
+            sub_state["srt_path"] = None
+            _poblar_filas_subtitulos([])
+            sub_estado_lbl.value = (
+                "Este clip no tiene subtítulos (.srt) todavía."
+                if silencioso
+                else "Este clip no tiene subtitulos.srt en su carpeta."
+            )
+            sub_estado_lbl.color = MUTED if silencioso else AMBER
+            if not silencioso:
+                try:
+                    page.update()
+                except Exception:
+                    pass
             return
         import re as _re_sub
         raw = srt_cand.read_text(encoding="utf-8", errors="replace")
@@ -1037,10 +1046,11 @@ def construir_vista_galeria(ctx: dict) -> dict:
         _poblar_filas_subtitulos(bloques, asignaciones=asignaciones)
         sub_estado_lbl.value = f"Cargadas {len(bloques)} líneas desde {srt_cand.name}."
         sub_estado_lbl.color = GREEN
-        try:
-            page.update()
-        except Exception:
-            pass
+        if not silencioso:
+            try:
+                page.update()
+            except Exception:
+                pass
 
     def _aplicar_subtitulos_iconos_click(_e=None) -> None:
         carp = clip_actual.get("carpeta")
@@ -1621,6 +1631,10 @@ def construir_vista_galeria(ctx: dict) -> dict:
         _actualizar_restaurar_gal()
         try:
             _sincronizar_edicion_rapida(carpeta, meta_clip_d)
+        except Exception:
+            pass
+        try:
+            _cargar_srt_clip_editor(silencioso=True)
         except Exception:
             pass
         page.update()
@@ -2580,7 +2594,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         except Exception:
             return Path(".")
 
-    ed_foco_w, ed_foco_h = 162, 288
+    ed_foco_w, ed_foco_h = 114, 202
     ed_foco_state = {"fx": 0.5, "fy": 0.5}
     ed_presets_cache = (
         _rg_mod.cargar_presets_edicion(_base_dir_edicion())
@@ -2630,8 +2644,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
         width=150,
     )
     ed_pulso_sw = ft.Switch(label="Pulso de impacto", value=False, active_color=GOLD)
-    ed_slowmo_sw = ft.Switch(label="Slow-mo breve (0.5x)", value=False, active_color=GOLD)
-    ed_setup_sw = ft.Switch(label="Acelerar setup previo (1.3x)", value=False, active_color=GOLD)
+    ed_slowmo_sw = ft.Switch(label="Slow-mo (0.5x)", value=False, active_color=GOLD)
+    ed_setup_sw = ft.Switch(label="Acelerar setup (1.3x)", value=False, active_color=GOLD)
     ed_estado_lbl = ft.Text("", size=11.5, color=MUTED)
     ed_foco_lbl = ft.Text("Foco: (0.50, 0.50)", size=11, color=MUTED)
 
@@ -3110,7 +3124,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         content=ft.ExpansionTile(
             title=titulo_seccion("Edición rápida (v2)", ft.Icons.ZOOM_IN),
             subtitle=ft.Text("Zoom de impacto, foco interactivo y efectos no destructivos (_vN)", size=11, color=MUTED),
-            expanded=False,
+            expanded=True,
             dense=True,
             icon_color=GOLD,
             collapsed_icon_color=MUTED,
@@ -3143,15 +3157,18 @@ def construir_vista_galeria(ctx: dict) -> dict:
                                         ft.Row(
                                             [
                                                 ft.TextButton(
-                                                    content="Centrar (0.5, 0.5)",
+                                                    content="Centrar",
+                                                    style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=6, vertical=2)),
                                                     on_click=lambda ev: _actualizar_marcador_foco(0.5, 0.5),
                                                 ),
                                                 ft.TextButton(
                                                     content="Capturar frame",
+                                                    style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=6, vertical=2)),
                                                     on_click=_reintentar_frame_foco,
                                                 ),
                                             ],
                                             spacing=2,
+                                            wrap=True,
                                             tight=True,
                                         ),
                                     ],
@@ -3166,15 +3183,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
                                         ed_slowmo_sw,
                                         ed_setup_sw,
                                     ],
-                                    spacing=6,
+                                    spacing=4,
                                     tight=True,
                                     expand=True,
                                 ),
                             ],
-                            spacing=14,
+                            spacing=10,
                             vertical_alignment=ft.CrossAxisAlignment.START,
                         ),
-                        ft.Row([btn_ed_preview, btn_ed_generar, btn_ed_quedarse], spacing=8, wrap=True),
+                        ft.Row([btn_ed_preview, btn_ed_generar, btn_ed_quedarse], spacing=8, run_spacing=8, wrap=True),
                         ed_estado_lbl,
                     ],
                     spacing=10,
@@ -3427,7 +3444,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         content=ft.ExpansionTile(
             title=titulo_seccion("Compilador de montajes", ft.Icons.VIDEO_COLLECTION),
             subtitle=ft.Text("Uní jugadas de una partida o contra una víctima con contador 1/N y gancho único", size=11, color=MUTED),
-            expanded=False,
+            expanded=True,
             dense=True,
             icon_color=GOLD,
             collapsed_icon_color=MUTED,
@@ -3965,11 +3982,11 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
     for idx_g, (etq_g, ico_g) in enumerate(
         (
-            ("1. Corte", ft.Icons.CONTENT_CUT),
-            ("2. Gancho", ft.Icons.AUTO_AWESOME),
-            ("3. Subtítulos", ft.Icons.CLOSED_CAPTION),
-            ("4. Zoom", ft.Icons.ZOOM_IN),
-            ("5. Montaje", ft.Icons.VIDEO_LIBRARY),
+            ("Corte", ft.Icons.CONTENT_CUT),
+            ("Gancho", ft.Icons.AUTO_AWESOME),
+            ("Subtítulos", ft.Icons.CLOSED_CAPTION),
+            ("Zoom", ft.Icons.ZOOM_IN),
+            ("Montaje", ft.Icons.VIDEO_LIBRARY),
         )
     ):
         act_ini = idx_g == 0
@@ -3986,7 +4003,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
                     shape=ft.RoundedRectangleBorder(radius=8),
                     side=ft.BorderSide(1, ft.Colors.with_opacity(0.35, GOLD) if act_ini else BORDER),
                     elevation=0,
-                    padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                    padding=ft.Padding.symmetric(horizontal=7, vertical=4),
                     text_style=ft.TextStyle(size=11.5, weight=ft.FontWeight.W_600 if act_ini else ft.FontWeight.W_500),
                 ),
             )

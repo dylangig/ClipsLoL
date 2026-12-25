@@ -104,7 +104,7 @@ def construir_vista_config(ctx: dict) -> dict:
         min=1,
         max=10,
         divisions=18,
-        value=float(config.get("score_minimo", 8.0)),
+        value=float(config.get("score_minimo", 6.5)),
         label="{value}",
         active_color=GOLD,
         inactive_color=BORDER,
@@ -148,9 +148,9 @@ def construir_vista_config(ctx: dict) -> dict:
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
     )
     max_clips_field = campo(
-        "Máximo de clips por VOD",
+        "Máx. clips por VOD",
         value=str(config.get("max_clips_por_vod", 20)),
-        width=260,
+        width=185,
     )
     max_clips_ayuda = ft.Text("0 = sin límite", size=11, color=MUTED)
     perfil_juego_dropdown = ft.Dropdown(
@@ -194,10 +194,63 @@ def construir_vista_config(ctx: dict) -> dict:
     )
     modo_margen_manual_switch = ft.Switch(
         label="Modo margen manual (exportar limpio sin textos para recortar primero)",
-        value=bool(config.get("modo_margen_manual", True)),
+        value=bool(config.get("modo_margen_manual", False)),
         active_color=GOLD,
         active_track_color=ft.Colors.with_opacity(0.4, GOLD),
     )
+
+    _quemar_previo = {
+        "gancho": True if bool(config.get("modo_margen_manual", False)) and not bool(config.get("quemar_gancho_video", True)) else bool(config.get("quemar_gancho_video", True)),
+        "cta": True if bool(config.get("modo_margen_manual", False)) and not bool(config.get("quemar_cta_cierre", True)) else bool(config.get("quemar_cta_cierre", True)),
+    }
+    lbl_margen_bloqueo = ft.Row(
+        [
+            ft.Icon(ft.Icons.INFO_OUTLINE, size=14, color=AMBER),
+            ft.Text("Desactivado por el modo margen manual.", size=11.5, color=AMBER),
+        ],
+        spacing=6,
+        visible=False,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+    fila_quemar_textos = ft.Row(
+        [quemar_gancho_switch, quemar_cta_switch],
+        spacing=10,
+        opacity=1.0,
+    )
+
+    def _sincronizar_margen_manual(actualizar_ui: bool = True, desde_toggle: bool = False) -> None:
+        activo = bool(modo_margen_manual_switch.value)
+        if activo:
+            if desde_toggle:
+                _quemar_previo["gancho"] = bool(quemar_gancho_switch.value)
+                _quemar_previo["cta"] = bool(quemar_cta_switch.value)
+            quemar_gancho_switch.disabled = True
+            quemar_cta_switch.disabled = True
+            quemar_gancho_switch.value = False
+            quemar_cta_switch.value = False
+            fila_quemar_textos.opacity = 0.42
+            lbl_margen_bloqueo.visible = True
+            tip = "Desactivado por el modo margen manual (exporta limpio sin textos)."
+            quemar_gancho_switch.tooltip = tip
+            quemar_cta_switch.tooltip = tip
+        else:
+            quemar_gancho_switch.disabled = False
+            quemar_cta_switch.disabled = False
+            if desde_toggle:
+                quemar_gancho_switch.value = bool(_quemar_previo["gancho"])
+                quemar_cta_switch.value = bool(_quemar_previo["cta"])
+            fila_quemar_textos.opacity = 1.0
+            lbl_margen_bloqueo.visible = False
+            quemar_gancho_switch.tooltip = None
+            quemar_cta_switch.tooltip = None
+        if actualizar_ui:
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    modo_margen_manual_switch.on_change = lambda _e: _sincronizar_margen_manual(True, desde_toggle=True)
+    _sincronizar_margen_manual(False, desde_toggle=False)
     normalizar_audio_switch = ft.Switch(
         label="Normalizar volumen de clips (-14 LUFS para Shorts/TikTok)",
         value=bool(config.get("normalizar_audio_clips", False)),
@@ -260,9 +313,10 @@ def construir_vista_config(ctx: dict) -> dict:
         max_clips_field.value = str(max_clips_val)
         config["proveedores"] = {k: (v.value or "").strip() for k, v in campos_proveedor.items()}
         config["score_minimo"] = round(float(score_slider.value), 1)
-        config["quemar_gancho_video"] = bool(quemar_gancho_switch.value)
-        config["quemar_cta_cierre"] = bool(quemar_cta_switch.value)
-        config["modo_margen_manual"] = bool(modo_margen_manual_switch.value)
+        manual_activo = bool(modo_margen_manual_switch.value)
+        config["modo_margen_manual"] = manual_activo
+        config["quemar_gancho_video"] = False if manual_activo else bool(quemar_gancho_switch.value)
+        config["quemar_cta_cierre"] = False if manual_activo else bool(quemar_cta_switch.value)
         config["normalizar_audio_clips"] = bool(normalizar_audio_switch.value)
         config["ab_layout"] = ab_layout_dropdown.value or "off"
         config["separacion_minima"] = round(float(separacion_slider.value), 1)
@@ -355,7 +409,21 @@ def construir_vista_config(ctx: dict) -> dict:
 
         threading.Thread(target=_worker, daemon=True).start()
 
-    def _fila_proveedor(clave: str, nombre: str, orden: int) -> ft.Container:
+    def _abrir_link_key(url: str) -> None:
+        try:
+            import webbrowser as _wb
+            _wb.open(url)
+        except Exception:
+            pass
+
+    def _fila_proveedor(
+        clave: str,
+        nombre: str,
+        orden: int,
+        *,
+        url_key: str = "",
+        recomendada: bool = False,
+    ) -> ft.Container:
         campos_proveedor[clave].height = 40
         campos_proveedor[clave].password = True
         campos_proveedor[clave].can_reveal_password = True
@@ -371,26 +439,61 @@ def construir_vista_config(ctx: dict) -> dict:
             style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=8), padding=ft.Padding.symmetric(horizontal=12, vertical=6)),
             on_click=lambda e, c=clave: _probar_proveedor(c),
         )
+        controles_fila: list[ft.Control] = [
+            ft.Text(str(orden), width=20, size=12, color=MUTED),
+            ft.Row(
+                [
+                    ft.Text(nombre, size=12, color=TEXT, weight=ft.FontWeight.W_600 if recomendada else ft.FontWeight.W_400),
+                    *(
+                        [
+                            ft.Container(
+                                bgcolor=ft.Colors.with_opacity(0.16, GOLD),
+                                border=ft.Border.all(1, ft.Colors.with_opacity(0.35, GOLD)),
+                                border_radius=6,
+                                padding=ft.Padding.symmetric(horizontal=6, vertical=2),
+                                content=ft.Text("Recomendada", size=10, color="#B1A9FF", weight=ft.FontWeight.W_600),
+                            )
+                        ]
+                        if recomendada
+                        else []
+                    ),
+                ],
+                spacing=6,
+                width=148,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            campos_proveedor[clave],
+            badge,
+            btn_probar,
+        ]
+        if url_key:
+            controles_fila.append(
+                ft.TextButton(
+                    content="Obtener key gratis" if recomendada or clave == "groq" else "Obtener key",
+                    icon=ft.Icons.OPEN_IN_NEW,
+                    icon_color="#B1A9FF",
+                    style=ft.ButtonStyle(
+                        color="#B1A9FF",
+                        padding=ft.Padding.symmetric(horizontal=8, vertical=4),
+                        text_style=ft.TextStyle(size=11.5, weight=ft.FontWeight.W_600),
+                    ),
+                    on_click=lambda _e, u=url_key: _abrir_link_key(u),
+                )
+            )
         return ft.Container(
             height=44,
             content=ft.Row(
-                [
-                    ft.Text(str(orden), width=20, size=12, color=MUTED),
-                    ft.Text(nombre, width=90, size=12, color=TEXT),
-                    campos_proveedor[clave],
-                    badge,
-                    btn_probar,
-                ],
+                controles_fila,
                 spacing=8,
                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
             ),
         )
 
-    # Proveedores principales
+    # Proveedores principales (Gemini recomendada + Groq respaldo gratis + Cohere)
     filas_principales = [
-        _fila_proveedor("gemini", "Gemini", 1),
-        _fila_proveedor("groq", "Groq", 2),
-        _fila_proveedor("cohere", "Cohere", 3),
+        _fila_proveedor("gemini", "Gemini", 1, url_key="https://aistudio.google.com/apikey", recomendada=True),
+        _fila_proveedor("groq", "Groq", 2, url_key="https://console.groq.com/keys"),
+        _fila_proveedor("cohere", "Cohere", 3, url_key="https://dashboard.cohere.com/api-keys"),
     ]
 
     # Secundarios agrupados
@@ -419,12 +522,12 @@ def construir_vista_config(ctx: dict) -> dict:
     tarjeta_proveedores = tarjeta(
         titulo_seccion("Proveedores de IA", ft.Icons.BOLT),
         subtitulo(
-            "Cargá la key del proveedor que quieras usar. Las que queden vacías no se usan: "
-            "el script arma la cadena de respaldo solo con las que tengan key."
+            "Con una sola key gratis alcanza para usar Kira Clips. Te recomendamos Google Gemini; "
+            "si cargás otra (como Groq), sirve de respaldo automático si la primera llega al límite."
         ),
         *filas_principales,
         expansion_secundarios,
-        max_width=880,
+        max_width=940,
     )
 
     score_label = ft.Text(
@@ -467,8 +570,8 @@ def construir_vista_config(ctx: dict) -> dict:
     except Exception:
         pass
 
-    max_clips_field.width = 130
-    max_clips_field.height = 40
+    max_clips_field.width = 185
+    max_clips_field.height = 46
     vision_switch.active_color = GOLD
 
     btn_perfil_retencion = boton(
@@ -497,7 +600,7 @@ def construir_vista_config(ctx: dict) -> dict:
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         ),
         vision_switch,
-        ft.Row([quemar_gancho_switch, quemar_cta_switch], spacing=10),
+        ft.Column([fila_quemar_textos, lbl_margen_bloqueo], spacing=2, tight=True),
         modo_margen_manual_switch,
         normalizar_audio_switch,
         ab_layout_dropdown,
@@ -859,7 +962,7 @@ def construir_vista_config(ctx: dict) -> dict:
     import render_graficos as _rg_wm_init
     watermark_estilo = ft.Dropdown(
         label="Estilo del logo / marca",
-        width=270,
+        width=320,
         dense=True,
         options=[ft.DropdownOption(k, lbl) for k, lbl in _rg_wm_init.listar_estilos_watermark()],
         value=_rg_wm_init.obtener_estilo_watermark_activo(config),
@@ -1529,7 +1632,7 @@ def construir_vista_config(ctx: dict) -> dict:
                     _tf.value = (config.get("proveedores", {}) or {}).get(_k, _tf.value)
                 except Exception:
                     pass
-            score_slider.value = config.get("score_minimo", 8.0)
+            score_slider.value = config.get("score_minimo", 6.5)
             separacion_slider.value = config.get("separacion_minima", separacion_slider.value)
             modo_dropdown.value = config.get("modo_analisis", modo_dropdown.value)
             vision_switch.value = bool(config.get("vision", vision_switch.value))
@@ -2084,7 +2187,7 @@ def construir_vista_config(ctx: dict) -> dict:
         label="Fuente de ganchos y subtítulos",
         value=_est_txt_ini["fuente"],
         options=[ft.DropdownOption(key=k, text=lbl) for k, lbl in _rg_cfg.listar_fuentes_texto()],
-        width=270,
+        width=310,
         dense=True,
     )
     txt_fuente_custom = ft.TextField(
@@ -2099,13 +2202,13 @@ def construir_vista_config(ctx: dict) -> dict:
         label="Estilo visual del texto",
         value=_est_txt_ini["estilo_tarjeta"],
         options=[ft.DropdownOption(key=k, text=lbl) for k, lbl in _rg_cfg.listar_estilos_tarjeta()],
-        width=310,
+        width=340,
         dense=True,
     )
     dd_color_acento_texto = ft.Dropdown(
         label="Color de acento / borde",
         value=_est_txt_ini["color_acento"],
-        options=[ft.DropdownOption(key=hx, text=f"{nom} ({hx})") for hx, nom in _rg_cfg.COLORES_ACENTO_TEXTO],
+        options=[ft.DropdownOption(key=hx, text=nom) for hx, nom in _rg_cfg.COLORES_ACENTO_TEXTO],
         width=220,
         dense=True,
     )
@@ -2113,10 +2216,10 @@ def construir_vista_config(ctx: dict) -> dict:
         label="Ritmo de subtítulos (todos los juegos)",
         value=_est_txt_ini["ritmo_subtitulos"],
         options=[
-            ft.DropdownOption(key="normal", text="Normal (4–6 palabras por golpe)"),
-            ft.DropdownOption(key="rapido", text="Rápido estilo Shooter (2–3 palabras)"),
+            ft.DropdownOption(key="normal", text="Normal (4–6 palabras)"),
+            ft.DropdownOption(key="rapido", text="Rápido (2–3 palabras)"),
         ],
-        width=270,
+        width=240,
         dense=True,
     )
     sw_resaltar_kw = ft.Switch(
@@ -2125,7 +2228,7 @@ def construir_vista_config(ctx: dict) -> dict:
         active_color=GOLD,
     )
     sw_barra_progreso = ft.Switch(
-        label="Barra de progreso (0%→100%)",
+        label="Barra de progreso (0 a 100%)",
         value=bool(_est_txt_ini["barra_progreso"]),
         active_color=GOLD,
     )

@@ -13,6 +13,7 @@ import flet as ft
 from ui.tema import (
     BORDER,
     GOLD,
+    GREEN,
     MUTED,
     PRIMARY_BTN_BG,
     PRIMARY_BTN_TEXT,
@@ -389,14 +390,25 @@ def abrir_dialogo_novedades(
     version_actual: str,
     guardar_config_fn: Callable[[dict[str, Any]], Any],
 ) -> ft.AlertDialog:
-    """Muestra un cartel breve y claro con las novedades de la actualización recién instalada."""
+    """Muestra un modal de Novedades estilo patch notes (banner + NUEVAS + CORREGIDO)."""
     ver = str(version_actual or "").strip().lstrip("vV")
     try:
         import updater as _upd_nov
-        sub_nov, bullets = _upd_nov.obtener_novedades_version(ver)
+        notas = _upd_nov.obtener_notas_patch(ver)
     except Exception:
-        sub_nov = "Mejoras y novedades"
-        bullets = ["Mejoras visuales, nuevos estilos y correcciones generales."]
+        notas = {
+            "version": ver or "4.6.1",
+            "fecha": "",
+            "nuevas": [("Mejoras generales.", "Nuevos ajustes visuales y de rendimiento en Kira Clips.")],
+            "corregido": [],
+            "url_releases": "https://github.com/dylangig/kira-clips/releases",
+        }
+
+    ver_mostrar = str(notas.get("version") or ver or "4.6.1")
+    fecha_txt = str(notas.get("fecha") or "").strip()
+    nuevas = list(notas.get("nuevas") or [])
+    corregido = list(notas.get("corregido") or [])
+    url_releases = str(notas.get("url_releases") or "https://github.com/dylangig/kira-clips/releases")
 
     def _cerrar_y_marcar(_e=None) -> None:
         if ver:
@@ -407,64 +419,204 @@ def abrir_dialogo_novedades(
                 pass
         cerrar_dialogo(dlg, page)
 
-    filas_bullets: list[ft.Control] = []
-    for item in bullets:
-        filas_bullets.append(
+    def _abrir_todos_los_cambios(_e=None) -> None:
+        try:
+            webbrowser.open(url_releases)
+        except Exception:
+            pass
+
+    def _bloque_seccion(titulo_sec: str, color_sec: str, items: list[tuple[str, str]]) -> list[ft.Control]:
+        if not items:
+            return []
+        controles: list[ft.Control] = [
             ft.Row(
                 [
-                    ft.Icon(ft.Icons.CHECK_CIRCLE_OUTLINE, size=16, color="#B1A9FF"),
-                    ft.Text(str(item), size=12.5, color=TEXT, expand=True),
+                    ft.Text(
+                        titulo_sec,
+                        size=11.5,
+                        weight=ft.FontWeight.BOLD,
+                        color=color_sec,
+                    ),
+                    ft.Container(
+                        expand=True,
+                        height=1,
+                        bgcolor=ft.Colors.with_opacity(0.28, color_sec),
+                    ),
                 ],
-                spacing=9,
-                vertical_alignment=ft.CrossAxisAlignment.START,
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
-        )
+        ]
+        for tit, desc in items:
+            spans: list[ft.TextSpan] = [
+                ft.TextSpan("•  ", style=ft.TextStyle(color=TEXT, weight=ft.FontWeight.BOLD)),
+            ]
+            if str(tit or "").strip():
+                spans.append(
+                    ft.TextSpan(
+                        str(tit).strip() + " ",
+                        style=ft.TextStyle(color="#FFFFFF", weight=ft.FontWeight.BOLD),
+                    )
+                )
+            if str(desc or "").strip():
+                spans.append(
+                    ft.TextSpan(
+                        str(desc).strip(),
+                        style=ft.TextStyle(color="#D4D4DC", weight=ft.FontWeight.W_400),
+                    )
+                )
+            controles.append(
+                ft.Container(
+                    padding=ft.Padding.only(left=4),
+                    content=ft.Text(spans=spans, size=12.8),
+                )
+            )
+        return controles
 
     logo_p = _resolver_logo_kira()
-    icono_hdr: ft.Control = (
-        ft.Image(src=logo_p, width=28, height=28, border_radius=7)
-        if logo_p
-        else ft.Icon(ft.Icons.NEW_RELEASES_OUTLINED, size=24, color=GOLD)
+    logo_banner: ft.Control = ft.Icon(ft.Icons.BOLT_ROUNDED, size=44, color="#FFFFFF")
+    if logo_p:
+        try:
+            import base64 as _b64_nov
+            b64_logo = _b64_nov.b64encode(Path(logo_p).read_bytes()).decode("ascii")
+            logo_banner = ft.Image(
+                src=f"data:image/png;base64,{b64_logo}",
+                width=50,
+                height=50,
+                border_radius=12,
+                fit=ft.BoxFit.CONTAIN,
+            )
+        except Exception:
+            logo_banner = ft.Image(src=logo_p, width=50, height=50, border_radius=12)
+
+    banner_hero = ft.Container(
+        height=110,
+        border_radius=12,
+        clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+        gradient=ft.LinearGradient(
+            begin=ft.Alignment(-1.0, -0.6),
+            end=ft.Alignment(1.0, 0.8),
+            colors=["#5865F2", "#6C6CE0", "#4E56D8"],
+        ),
+        content=ft.Stack(
+            [
+                # Aros decorativos sutiles al estilo Discord
+                ft.Container(
+                    width=140,
+                    height=140,
+                    border_radius=70,
+                    left=-38,
+                    top=18,
+                    border=ft.Border.all(14, ft.Colors.with_opacity(0.10, "#FFFFFF")),
+                ),
+                ft.Container(
+                    width=130,
+                    height=130,
+                    border_radius=65,
+                    right=-26,
+                    top=-32,
+                    border=ft.Border.all(14, ft.Colors.with_opacity(0.10, "#FFFFFF")),
+                ),
+                ft.Container(
+                    alignment=ft.Alignment.CENTER,
+                    content=ft.Row(
+                        [
+                            logo_banner,
+                            ft.Text(
+                                ver_mostrar,
+                                size=32,
+                                weight=ft.FontWeight.BOLD,
+                                color="#FFFFFF",
+                            ),
+                        ],
+                        spacing=14,
+                        alignment=ft.MainAxisAlignment.CENTER,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ),
+            ]
+        ),
     )
+
+    cuerpo_items: list[ft.Control] = [banner_hero]
+    if nuevas:
+        cuerpo_items.append(ft.Container(height=4))
+        cuerpo_items.extend(_bloque_seccion("NUEVAS", GREEN, nuevas))
+    if corregido:
+        cuerpo_items.append(ft.Container(height=6))
+        cuerpo_items.extend(_bloque_seccion("CORREGIDO", "#F87171", corregido))
 
     dlg = ft.AlertDialog(
         modal=False,
-        bgcolor=SURFACE,
-        title=ft.Column(
+        bgcolor="#181922",
+        shape=ft.RoundedRectangleBorder(radius=14),
+        title_padding=ft.Padding.only(left=22, right=14, top=18, bottom=8),
+        content_padding=ft.Padding.symmetric(horizontal=22, vertical=6),
+        actions_padding=ft.Padding.only(left=18, right=22, top=10, bottom=18),
+        title=ft.Row(
             [
-                ft.Row(
+                ft.Column(
                     [
-                        icono_hdr,
-                        ft.Text("Novedades en Kira Clips", size=16.5, weight=ft.FontWeight.BOLD, color=TEXT),
-                        ft.Container(
-                            bgcolor=ft.Colors.with_opacity(0.16, GOLD),
-                            border_radius=6,
-                            padding=ft.Padding.symmetric(horizontal=7, vertical=2),
-                            content=ft.Text(f"v{ver}", size=11, color="#B1A9FF", weight=ft.FontWeight.W_600),
+                        ft.Text("Novedades", size=19, weight=ft.FontWeight.BOLD, color="#FFFFFF"),
+                        *(
+                            [ft.Text(fecha_txt, size=12.5, color=MUTED)]
+                            if fecha_txt
+                            else []
                         ),
                     ],
-                    spacing=9,
-                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    spacing=2,
+                    tight=True,
                 ),
-                ft.Text(sub_nov, size=12, color=MUTED),
+                ft.IconButton(
+                    icon=ft.Icons.CLOSE,
+                    icon_size=18,
+                    icon_color=MUTED,
+                    tooltip="Cerrar",
+                    on_click=_cerrar_y_marcar,
+                ),
             ],
-            spacing=4,
-            tight=True,
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.START,
         ),
         content=ft.Container(
-            width=470,
-            content=ft.Column(filas_bullets, spacing=10, tight=True),
+            width=450,
+            content=ft.Column(
+                cuerpo_items,
+                spacing=9,
+                tight=True,
+                scroll=ft.ScrollMode.AUTO,
+            ),
         ),
         actions=[
-            ft.Button(
-                content="¡Entendido!",
-                bgcolor=PRIMARY_BTN_BG,
-                color=PRIMARY_BTN_TEXT,
-                style=ft.ButtonStyle(shape=ft.RoundedRectangleBorder(radius=9), elevation=0),
-                on_click=_cerrar_y_marcar,
-            ),
+            ft.Row(
+                [
+                    ft.TextButton(
+                        content="Ver todos los cambios",
+                        style=ft.ButtonStyle(
+                            color="#60A5FA",
+                            padding=ft.Padding.symmetric(horizontal=4, vertical=4),
+                            text_style=ft.TextStyle(size=12.5, weight=ft.FontWeight.W_500),
+                        ),
+                        on_click=_abrir_todos_los_cambios,
+                    ),
+                    ft.Button(
+                        content="Entiendo",
+                        bgcolor="#5865F2",
+                        color="#FFFFFF",
+                        height=38,
+                        style=ft.ButtonStyle(
+                            shape=ft.RoundedRectangleBorder(radius=8),
+                            padding=ft.Padding.symmetric(horizontal=20, vertical=8),
+                            elevation=0,
+                            text_style=ft.TextStyle(size=13, weight=ft.FontWeight.W_600),
+                        ),
+                        on_click=_cerrar_y_marcar,
+                    ),
+                ],
+                alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
         ],
-        actions_alignment=ft.MainAxisAlignment.END,
         on_dismiss=_cerrar_y_marcar,
     )
     abrir_dialogo(dlg, page)

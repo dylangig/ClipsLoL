@@ -42,6 +42,69 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 }
 
 
+# Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
+NOTAS_VERSION: dict[str, dict] = {
+    "4.6.1": {
+        "fecha": "25 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Chequeo antes de recortar.",
+                "Si falta tu API key o el modelo de Whisper, la app te avisa con un botón directo para resolverlo.",
+            ),
+            (
+                "Guía simple de API keys.",
+                "Con una sola key gratis de Gemini alcanza; sumamos links directos para obtener Gemini y Groq en Configuración > Proveedores de IA.",
+            ),
+            (
+                "Subtítulos automáticos en Galería.",
+                "Al elegir un clip se cargan solos sus subtítulos sin tener que buscar el archivo .srt a mano.",
+            ),
+            (
+                "Zoom y Montaje abiertos de una.",
+                "Las pestañas de edición muestran sus controles directamente y las 5 pestañas entran en una sola fila.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Sin opciones contradictorias.",
+                "Modo margen manual ahora viene apagado por defecto y desactiva gancho y CTA automáticamente si lo prendés.",
+            ),
+            (
+                "Textos y botones sin cortes.",
+                "Se arreglaron el botón cortado en Gancho, los rótulos en Miniaturas y Parámetros, los selectores angostos y la barra de progreso.",
+            ),
+            (
+                "Indicador del logger en gris.",
+                "Cuando está detenido ya no aparece en rojo para no confundirse con un error.",
+            ),
+        ],
+    },
+    "4.6.0": {
+        "fecha": "23 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Nueva identidad Kira Clips.",
+                "Diseño Deep Indigo con barra lateral más cómoda y logo propio en Windows.",
+            ),
+            (
+                "Textos y fuentes personalizables.",
+                "5 fuentes nuevas, carga de fuentes propias, modo sin fondo sobre el juego y vista previa en vivo.",
+            ),
+            (
+                "Soporte multi-juego.",
+                "League of Legends, Valorant (con Agentes y Killfeed), TFT y perfil genérico desde el selector superior.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Miniaturas reales en Galería.",
+                "Cada clip muestra su vista previa automática y transiciones suaves en ganchos y cierres.",
+            ),
+        ],
+    },
+}
+
+
 def obtener_novedades_version(version: str | None = None) -> tuple[str, list[str]]:
     """Devuelve (subtitulo, lista_de_bullets) en lenguaje claro para la versión indicada."""
     v = str(version or APP_VERSION).strip().lstrip("vV")
@@ -51,6 +114,28 @@ def obtener_novedades_version(version: str | None = None) -> tuple[str, list[str
         ultimo_k = list(NOVEDADES_VERSION.keys())[-1]
         return NOVEDADES_VERSION[ultimo_k]
     return ("Mejoras generales y correcciones", ["Mejoras de estabilidad y rendimiento en toda la app."])
+
+
+def obtener_notas_patch(version: str | None = None) -> dict:
+    """Devuelve notas estructuradas (fecha, nuevas, corregido) para el modal Novedades."""
+    v = str(version or APP_VERSION).strip().lstrip("vV")
+    if v in NOTAS_VERSION:
+        datos = NOTAS_VERSION[v]
+        return {
+            "version": v,
+            "fecha": str(datos.get("fecha") or ""),
+            "nuevas": list(datos.get("nuevas") or []),
+            "corregido": list(datos.get("corregido") or []),
+            "url_releases": f"https://github.com/{GITHUB_REPO}/releases",
+        }
+    sub, bullets = obtener_novedades_version(v)
+    return {
+        "version": v or APP_VERSION,
+        "fecha": sub,
+        "nuevas": [("", str(b)) for b in bullets],
+        "corregido": [],
+        "url_releases": f"https://github.com/{GITHUB_REPO}/releases",
+    }
 
 
 def _normalizar_repo(repo: str | None) -> str:

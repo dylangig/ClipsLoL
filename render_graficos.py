@@ -1157,7 +1157,7 @@ QUEMAR_CTA_CIERRE = True
 AB_LAYOUT = "off"
 PRE_ROLL = 8.0
 POST_ROLL = 5.0
-MODO_MARGEN_MANUAL = True
+MODO_MARGEN_MANUAL = False
 
 
 def construir_comando_ffmpeg_overlays(video_entrada, salida, hook_png=None, cta_png=None, duracion=10.0, quemar_gancho=True, quemar_cta=True, ffmpeg_bin="ffmpeg"):

@@ -244,9 +244,9 @@ def modo_margen_manual_activo(config=None):
         if not isinstance(config, dict):
             config = {}
         cfg = merge_config_defaults(config)
-        return bool(cfg.get("modo_margen_manual", True))
+        return bool(cfg.get("modo_margen_manual", False))
     except Exception:
-        return True
+        return False
 
 
 # --- Topes de duración (Shorts/TikTok vs margen manual / YouTube largo / teamfights) ---
@@ -321,7 +321,7 @@ DEFAULTS_CONFIG_NUEVOS = {
     "post_roll": 5.0,
     "pre_roll_teamfight": 20.0,
     "post_roll_teamfight": 10.0,
-    "modo_margen_manual": True,
+    "modo_margen_manual": False,
     "max_clips_por_vod": 0,
     "score_minimo": 6.2,
     "max_publicaciones_dia": 2,
