@@ -15,11 +15,19 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.2"
+APP_VERSION = "4.6.3"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.6.3": (
+        "Cambio de fuentes y estilos directo en Galería > Subtítulos",
+        [
+            "Ahora podés cambiar la fuente, el estilo visual y el color de acento directamente en Galería > Subtítulos para probar cómo queda sobre tu clip real.",
+            "Al volver a aplicar subtítulos con otra fuente, la app usa el respaldo limpio (.orig.mp4) para no encimar subtítulos anteriores.",
+            "Botón 'Usar como default' para guardar tu combinación favorita para futuros clips y ganchos en un clic.",
+        ],
+    ),
     "4.6.2": (
         "Mejor primer uso, chequeo previo y novedades renovadas",
         [
@@ -53,6 +61,25 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.6.3": {
+        "fecha": "25 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Cambiar fuentes desde Galería > Subtítulos.",
+                "Elegí la fuente (incluidas o tu .ttf/.otf), el estilo visual y el color de acento directo junto al reproductor para ver cómo queda en tu clip real.",
+            ),
+            (
+                "Guardar como predeterminado en un clic.",
+                "Usá el botón 'Usar como default' para conservar la fuente y estilo que te gustaron en futuros clips y ganchos.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Probar varias fuentes sin encimar subtítulos.",
+                "Al volver a aplicar subtítulos sobre un clip, Kira Clips parte siempre del respaldo limpio (.orig.mp4) para que nunca se superpongan textos viejos.",
+            ),
+        ],
+    },
     "4.6.2": {
         "fecha": "25 de diciembre de 2026",
         "nuevas": [

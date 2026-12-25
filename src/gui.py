@@ -2484,6 +2484,8 @@ def main(page: ft.Page) -> None:
             "extraer_campeon_clip_galeria": _extraer_campeon_clip_galeria,
             "formatear_clip_legible": _formatear_clip_legible,
             "es_vista_activa_fn": lambda: _vista_activa_idx["idx"] == 1,
+            "guardar_config": guardar_config,
+            "seleccionar_archivo_nativo_windows": seleccionar_archivo_nativo_windows,
         }
     )
     vista_galeria = _gal_ui["vista"]

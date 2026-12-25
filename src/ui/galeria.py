@@ -83,6 +83,8 @@ def construir_vista_galeria(ctx: dict) -> dict:
     main_mod = ctx.get("main_mod")
     publicador = ctx.get("publicador")
     titulos_ia = ctx.get("titulos_ia")
+    guardar_config_fn = ctx.get("guardar_config")
+    seleccionar_archivo_nativo_windows = ctx.get("seleccionar_archivo_nativo_windows")
     banco_estilo = ctx.get("banco_estilo")
     TIENE_VIDEO = ctx["TIENE_VIDEO"]
     Video = ctx.get("Video")
@@ -834,6 +836,125 @@ def construir_vista_galeria(ctx: dict) -> dict:
     )
     import render_graficos as _rg_gal_sub
     _est_sub_gal = _rg_gal_sub.obtener_estilo_texto_activo(config)
+    sub_fuente_custom_state = {"path": str(_est_sub_gal.get("fuente_custom_path") or "")}
+
+    _dd_border_sub = {
+        ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+        ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
+    }
+
+    sub_dd_fuente = ft.Dropdown(
+        label="Fuente",
+        value=str(_est_sub_gal.get("fuente") or "montserrat"),
+        options=[ft.DropdownOption(key=k, text=lbl) for k, lbl in _rg_gal_sub.listar_fuentes_texto()],
+        width=260,
+        dense=True,
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=_dd_border_sub,
+        text_size=12,
+        label_style=ft.TextStyle(size=11, color=MUTED),
+    )
+    sub_dd_estilo = ft.Dropdown(
+        label="Estilo visual",
+        value=str(_est_sub_gal.get("estilo_tarjeta") or "clasico"),
+        options=[ft.DropdownOption(key=k, text=lbl) for k, lbl in _rg_gal_sub.listar_estilos_tarjeta()],
+        width=335,
+        dense=True,
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=_dd_border_sub,
+        text_size=12,
+        label_style=ft.TextStyle(size=11, color=MUTED),
+    )
+    sub_dd_color = ft.Dropdown(
+        label="Color acento",
+        value=str(_est_sub_gal.get("color_acento") or "#FACC15"),
+        options=[ft.DropdownOption(key=hx, text=nom) for hx, nom in _rg_gal_sub.COLORES_ACENTO_TEXTO],
+        width=180,
+        dense=True,
+        filled=True,
+        fill_color=SURFACE_ALT,
+        border=_dd_border_sub,
+        text_size=12,
+        label_style=ft.TextStyle(size=11, color=MUTED),
+    )
+
+    def _elegir_fuente_custom_sub(_e=None) -> None:
+        if not callable(seleccionar_archivo_nativo_windows):
+            mostrar_toast("Elegí una fuente .ttf/.otf desde Configuración > Textos y fuentes.", page=page)
+            return
+
+        def _worker_f() -> None:
+            ruta = seleccionar_archivo_nativo_windows("Fuentes (*.ttf;*.otf)\0*.ttf;*.otf\0")
+            if not ruta:
+                return
+
+            def _upd_f() -> None:
+                sub_fuente_custom_state["path"] = str(ruta)
+                sub_btn_fuente_custom.tooltip = str(ruta)
+                sub_estado_lbl.value = f"Fuente seleccionada: {Path(ruta).name}"
+                sub_estado_lbl.color = GREEN
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            _dispatch_ui(_upd_f)
+
+        threading.Thread(target=_worker_f, daemon=True).start()
+
+    sub_btn_fuente_custom = ft.TextButton(
+        content="Elegir .ttf/.otf",
+        icon=ft.Icons.UPLOAD_FILE,
+        visible=(str(sub_dd_fuente.value or "") == "custom"),
+        tooltip=sub_fuente_custom_state["path"] or "Seleccionar archivo de fuente propio",
+        on_click=_elegir_fuente_custom_sub,
+    )
+
+    def _on_sub_fuente_change(_e=None) -> None:
+        sub_btn_fuente_custom.visible = (str(sub_dd_fuente.value or "") == "custom")
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    sub_dd_fuente.on_select = _on_sub_fuente_change
+
+    def _estilo_sub_actual() -> dict[str, Any]:
+        base_est = _rg_gal_sub.obtener_estilo_texto_activo(config)
+        return _rg_gal_sub.normalizar_estilo_texto(
+            {
+                **base_est,
+                "fuente": str(sub_dd_fuente.value or base_est.get("fuente") or "montserrat"),
+                "fuente_custom_path": str(sub_fuente_custom_state.get("path") or base_est.get("fuente_custom_path") or ""),
+                "estilo_tarjeta": str(sub_dd_estilo.value or base_est.get("estilo_tarjeta") or "clasico"),
+                "color_acento": str(sub_dd_color.value or base_est.get("color_acento") or "#FACC15"),
+                "ritmo_subtitulos": str(sub_dd_ritmo.value or base_est.get("ritmo_subtitulos") or "normal"),
+                "barra_progreso": bool(sub_sw_barra.value),
+            }
+        )
+
+    def _guardar_estilo_sub_default(_e=None) -> None:
+        est = _estilo_sub_actual()
+        if isinstance(config, dict):
+            config["estilo_texto"] = est
+        if callable(guardar_config_fn):
+            try:
+                guardar_config_fn(config)
+            except Exception as ex_g:
+                mostrar_toast(f"No se pudo guardar: {ex_g}", tipo="error", page=page)
+                return
+        mostrar_toast("Fuente y estilo guardados como predeterminados ✓", page=page)
+
+    sub_btn_guardar_default = ft.TextButton(
+        content="Usar como default",
+        icon=ft.Icons.BOOKMARK_ADDED_OUTLINED,
+        tooltip="Guardar esta fuente y estilo para futuros clips y ganchos",
+        on_click=_guardar_estilo_sub_default,
+        visible=callable(guardar_config_fn),
+    )
+
     sub_dd_ritmo = ft.Dropdown(
         label="Ritmo",
         value=str(_est_sub_gal.get("ritmo_subtitulos") or "normal"),
@@ -845,10 +966,7 @@ def construir_vista_galeria(ctx: dict) -> dict:
         dense=True,
         filled=True,
         fill_color=SURFACE_ALT,
-        border={
-            ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
-            ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
-        },
+        border=_dd_border_sub,
         text_size=12,
         label_style=ft.TextStyle(size=11, color=MUTED),
     )
@@ -1042,6 +1160,12 @@ def construir_vista_galeria(ctx: dict) -> dict:
         sc = meta_c.get("subtitulos_config") if isinstance(meta_c.get("subtitulos_config"), dict) else {}
         if sc.get("y_centro_px"):
             sub_dd_posicion.value = str(sc["y_centro_px"])
+        est_sync = _rg_gal_sub.obtener_estilo_texto_activo(config)
+        sub_dd_fuente.value = str(sc.get("fuente") or est_sync.get("fuente") or "montserrat")
+        sub_fuente_custom_state["path"] = str(sc.get("fuente_custom_path") or est_sync.get("fuente_custom_path") or "")
+        sub_btn_fuente_custom.visible = (sub_dd_fuente.value == "custom")
+        sub_dd_estilo.value = str(sc.get("estilo_tarjeta") or est_sync.get("estilo_tarjeta") or "clasico")
+        sub_dd_color.value = str(sc.get("color_acento") or est_sync.get("color_acento") or "#FACC15")
         asignaciones = sc.get("campeones_por_linea") if isinstance(sc.get("campeones_por_linea"), list) else None
         _poblar_filas_subtitulos(bloques, asignaciones=asignaciones)
         sub_estado_lbl.value = f"Cargadas {len(bloques)} líneas desde {srt_cand.name}."
@@ -1081,10 +1205,15 @@ def construir_vista_galeria(ctx: dict) -> dict:
                 campeones_linea.append(camp_val)
 
         y_centro = int(str(sub_dd_posicion.value or "1340"))
+        estilo_sub_elegido = _estilo_sub_actual()
         cfg_sub = {
             "modo": "burbujas",
             "y_centro_px": y_centro,
             "campeones_por_linea": campeones_linea,
+            "fuente": estilo_sub_elegido["fuente"],
+            "fuente_custom_path": estilo_sub_elegido["fuente_custom_path"],
+            "estilo_tarjeta": estilo_sub_elegido["estilo_tarjeta"],
+            "color_acento": estilo_sub_elegido["color_acento"],
         }
         sub_ring.visible = True
         sub_estado_lbl.value = "Generando burbujas PNG y aplicando al video..."
@@ -1161,26 +1290,31 @@ def construir_vista_galeria(ctx: dict) -> dict:
                         icono_path=ic_p,
                         tamano_icono=84,
                         font_size=42,
+                        estilo_texto=estilo_sub_elegido,
                     )
                     burbujas.append({"inicio": b["inicio"], "fin": b["fin"], "png_path": png_p})
 
-                ffmpeg_bin = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
-                rg.aplicar_burbujas_subtitulo_clip(
-                    vp,
-                    out_mp4,
-                    burbujas=burbujas,
-                    y_centro_px=y_centro,
-                    ffmpeg_bin=ffmpeg_bin,
-                    barra_progreso=bool(sub_sw_barra.value),
-                )
-
-                # Reemplazar video.mp4 atómicamente para que Publicador suba el clip con subtítulos
+                # Usar respaldo limpio (.orig.mp4) si ya existe para poder probar distintas fuentes sin encimar subtítulos
                 orig_sub_bak = vp.with_name(vp.stem + ".orig" + vp.suffix)
                 if not orig_sub_bak.exists():
                     try:
                         shutil.copy2(vp, orig_sub_bak)
                     except Exception:
                         pass
+                video_fuente_sub = orig_sub_bak if orig_sub_bak.is_file() else vp
+
+                ffmpeg_bin = _ubicar_binario_edicion("ffmpeg") if callable(_ubicar_binario_edicion) else "ffmpeg"
+                rg.aplicar_burbujas_subtitulo_clip(
+                    video_fuente_sub,
+                    out_mp4,
+                    burbujas=burbujas,
+                    y_centro_px=y_centro,
+                    ffmpeg_bin=ffmpeg_bin,
+                    barra_progreso=bool(sub_sw_barra.value),
+                    color_barra=estilo_sub_elegido["color_acento"],
+                )
+
+                # Reemplazar video.mp4 atómicamente para que Publicador suba el clip con subtítulos
                 ultimo_err_rep: Exception | None = None
                 for _intento in range(10):
                     try:
@@ -1303,7 +1437,19 @@ def construir_vista_galeria(ctx: dict) -> dict:
 
     tarjeta_subtitulos_iconos = tarjeta(
         titulo_seccion("Subtítulos tipo burbuja con avatar de campeón", ft.Icons.CLOSED_CAPTION),
-        subtitulo("Elegí qué campeón dice cada línea (ej: Sylas en una, Heimerdinger en otra) y editá el texto."),
+        subtitulo("Elegí fuente, estilo, qué campeón dice cada línea y aplicá directo para verlo en el clip."),
+        ft.Row(
+            [
+                sub_dd_fuente,
+                sub_btn_fuente_custom,
+                sub_dd_estilo,
+                sub_dd_color,
+                sub_btn_guardar_default,
+            ],
+            spacing=8,
+            wrap=True,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
         ft.Row(
             [
                 sub_dd_posicion,

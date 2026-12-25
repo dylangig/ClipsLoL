@@ -90,7 +90,8 @@ def _resolver_base_dir() -> Path:
             return exe_dir.parent
         return exe_dir
     script_dir = Path(__file__).resolve().parent
-    for base_cand in (script_dir.parent, script_dir.parent.parent):
+    orden = (script_dir.parent.parent, script_dir.parent) if script_dir.name.lower() == "src" else (script_dir.parent, script_dir.parent.parent)
+    for base_cand in orden:
         app_dir = (base_cand / "App").resolve()
         if app_dir.exists():
             return app_dir

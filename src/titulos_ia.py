@@ -45,7 +45,8 @@ try:
     else:
         _src_t = _Path_t(__file__).resolve().parent
         _BASE_T = _src_t
-        for _cand_base in (_src_t.parent / "App", _src_t.parent.parent / "App"):
+        _orden_t = (_src_t.parent.parent / "App", _src_t.parent / "App") if _src_t.name.lower() == "src" else (_src_t.parent / "App", _src_t.parent.parent / "App")
+        for _cand_base in _orden_t:
             if _cand_base.exists():
                 _BASE_T = _cand_base
                 break
