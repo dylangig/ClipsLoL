@@ -168,8 +168,14 @@
     }
     .hero-note {
       font-size: 12.5px;
-      color: #71717a;
+      color: #8e8e9e;
     }
+    .hero-note a {
+      color: var(--accent-light);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+    .hero-note a:hover { color: var(--text); }
 
     /* Showcase real de la app (capturas) */
     .app-showcase {
@@ -331,7 +337,7 @@
     }
     .compare-res {
       font-size: 12px;
-      color: #7c7c8c;
+      color: #9292a4;
       font-weight: 500;
     }
     .media-box {
@@ -531,6 +537,95 @@
       margin-right: 10px;
     }
 
+    /* Bloque compacto de ejemplos de edición (Zoom / Habilidades / Montaje) */
+    .demos-card {
+      max-width: 920px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 24px;
+      box-shadow: 0 28px 80px rgba(0, 0, 0, 0.5);
+      display: grid;
+      grid-template-columns: minmax(220px, 268px) minmax(0, 1fr);
+      gap: 28px;
+      align-items: center;
+    }
+    .demos-player-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      align-items: center;
+    }
+    .demos-player-col .media-box.after { width: 100%; }
+    .demos-player-actions {
+      display: flex;
+      gap: 8px;
+      width: 100%;
+      justify-content: center;
+    }
+    .demos-tabs-col {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+    }
+    .demo-tab {
+      text-align: left;
+      width: 100%;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 16px 18px;
+      color: var(--text);
+      font-family: inherit;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease, transform 0.12s ease;
+    }
+    .demo-tab:hover { border-color: rgba(177, 169, 255, 0.35); transform: translateY(-1px); }
+    .demo-tab.active {
+      background: var(--accent-soft);
+      border-color: rgba(177, 169, 255, 0.5);
+      box-shadow: 0 10px 28px rgba(91, 91, 214, 0.16);
+    }
+    .demo-tab-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 6px;
+      flex-wrap: wrap;
+    }
+    .demo-tab-title {
+      font-size: 15.5px;
+      font-weight: 700;
+      color: var(--text);
+    }
+    .demo-tab-desc {
+      font-size: 13.5px;
+      color: var(--muted);
+      margin-bottom: 10px;
+      line-height: 1.5;
+    }
+    .demos-note {
+      font-size: 12px;
+      color: #8e8e9e;
+      margin-top: 2px;
+    }
+
+    /* CTA final */
+    .final-cta {
+      max-width: 760px;
+      margin: 48px auto 0;
+      background: linear-gradient(180deg, rgba(91, 91, 214, 0.10) 0%, var(--surface) 100%);
+      border: 1px solid rgba(91, 91, 214, 0.4);
+      border-radius: 18px;
+      padding: 32px 24px;
+      text-align: center;
+    }
+    .final-cta h2 { font-size: clamp(22px, 3vw, 28px); margin-bottom: 8px; }
+    .final-cta p { color: var(--muted); font-size: 14.5px; margin-bottom: 20px; }
+
     /* FAQ */
     .faq-box {
       max-width: 760px;
@@ -545,7 +640,7 @@
       border-radius: 12px;
       padding: 20px 22px;
     }
-    .faq-item h4 { font-size: 15px; font-weight: 700; margin-bottom: 6px; }
+    .faq-item h3 { font-size: 15px; font-weight: 700; margin-bottom: 6px; }
     .faq-item p { font-size: 14px; color: var(--muted); }
 
     /* Footer */
@@ -574,6 +669,8 @@
       .showcase-dots { display: none; }
       .showcase-frame { aspect-ratio: auto; }
       .showcase-shot img { height: auto; }
+      .demos-card { grid-template-columns: 1fr; padding: 18px; gap: 20px; }
+      .demos-player-col .media-box.after { max-width: 280px; }
       .grid-3, .grid-4, .grid-2 { grid-template-columns: 1fr; }
       .nav-links { display: none; }
     }
@@ -588,8 +685,8 @@
       </a>
       <nav class="nav-links">
         <a href="#comparativa">Antes / Después</a>
+        <a href="#ejemplos">Ejemplos</a>
         <a href="#capturas">La app</a>
-        <a href="#como-funciona">Cómo funciona</a>
         <a href="#juegos">Juegos</a>
         <a href="#faq">FAQ</a>
         <a href="https://github.com/dylangig/kira-clips" target="_blank" rel="noopener">GitHub</a>
@@ -619,7 +716,7 @@
           </a>
         </div>
         <div class="hero-note">
-          v4.6.4 · ~484 MB (kira_clips.zip, FFmpeg incluido · modelo de voz Whisper se descarga al primer uso) · Windows 10 / 11 · No inyecta ni lee memoria del juego
+          <a href="https://github.com/dylangig/kira-clips/releases/latest" target="_blank" rel="noopener">v4.6.4</a> · ~484 MB (kira_clips.zip, FFmpeg incluido · modelo de voz Whisper se descarga al primer uso) · Windows 10 / 11 · No inyecta ni lee memoria del juego
         </div>
         <div class="hero-note" style="margin-top:6px; color:#8b8b96;">
           Tu video completo no se envía a la IA; solo el audio, texto o capturas necesarias.
@@ -684,10 +781,106 @@
           <div class="compare-controls">
             <span>Mismo instante real de partida (27:33 · Sylas Double Kill) · 9 s con subtítulos, avatar, webcam y sonido.</span>
             <div class="compare-btns">
-              <button type="button" class="btn btn-secondary btn-sm" id="btn-sound-toggle">Activar sonido</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-toggle">Pausar</button>
               <button type="button" class="btn btn-secondary btn-sm" id="btn-sync-restart">Reiniciar</button>
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="ejemplos">
+      <div class="container">
+        <div class="sec-head">
+          <div class="sec-tag">Edición avanzada</div>
+          <h2>Zoom, habilidades y montajes en un clic</h2>
+          <p>Ejemplos reales generados por Kira Clips. Elegí cada modo para verlo sin recargar la página.</p>
+        </div>
+
+        <div class="demos-card">
+          <div class="demos-player-col">
+            <div class="media-box after" id="demo-mode-box" title="Clic para activar o silenciar el audio">
+              <video
+                id="vid-demo-mode"
+                poster="assets/demo_zoom.jpg"
+                preload="none"
+                loop
+                muted
+                playsinline
+              ></video>
+              <button type="button" class="sound-pill" id="btn-demo-sound">🔇 Activar sonido</button>
+            </div>
+            <div class="demos-player-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-demo-play">▶ Reproducir</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-demo-restart">Reiniciar</button>
+            </div>
+          </div>
+
+          <div class="demos-tabs-col" role="tablist" aria-label="Modos de edición de Kira Clips">
+            <button
+              class="demo-tab active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+              data-demo="zoom"
+              data-src="assets/demo_zoom.mp4"
+              data-poster="assets/demo_zoom.jpg"
+            >
+              <div class="demo-tab-head">
+                <span class="demo-tab-title">Zoom dinámico + pulso</span>
+                <span class="chip vio">Galería → Zoom</span>
+              </div>
+              <p class="demo-tab-desc">Acerca el foco al momento exacto de la jugada sin mover tu webcam ni el HUD. Mantiene la versión original intacta.</p>
+              <div class="compare-chips">
+                <span class="chip">Zoom 1.4×</span>
+                <span class="chip">Pulso de impacto</span>
+                <span class="chip">Versiones _vN</span>
+              </div>
+            </button>
+
+            <button
+              class="demo-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-demo="habilidades"
+              data-src="assets/demo_habilidades.mp4"
+              data-poster="assets/demo_habilidades.jpg"
+            >
+              <div class="demo-tab-head">
+                <span class="demo-tab-title">Habilidades del HUD (Q/W/E/R)</span>
+                <span class="chip vio">Galería → Corte</span>
+              </div>
+              <p class="demo-tab-desc">Lee tu barra de LoL y muestra los íconos reales de cada cast Q/W/E/R sincronizados. Aplicable o reversible por clip.</p>
+              <div class="compare-chips">
+                <span class="chip">Detección automática</span>
+                <span class="chip">Aplicable por clip</span>
+                <span class="chip">Caché local</span>
+              </div>
+            </button>
+
+            <button
+              class="demo-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+              data-demo="montaje"
+              data-src="assets/demo_montaje.mp4"
+              data-poster="assets/demo_montaje.jpg"
+            >
+              <div class="demo-tab-head">
+                <span class="demo-tab-title">Montaje automático con contador</span>
+                <span class="chip vio">Galería → Montaje</span>
+              </div>
+              <p class="demo-tab-desc">Junta varias kills contra el mismo rival en un compilado ágil con contador 1/6, 2/6… listo para TikTok o Shorts.</p>
+              <div class="compare-chips">
+                <span class="chip">Contador automático</span>
+                <span class="chip">Cortes al ritmo</span>
+                <span class="chip">Filtro por rival</span>
+              </div>
+            </button>
+
+            <p class="demos-note">Los demos se cargan recién cuando entran en pantalla o al elegir cada pestaña para mantener la página liviana.</p>
           </div>
         </div>
       </div>
@@ -792,7 +985,7 @@
         <div class="grid-4">
           <div class="card">
             <h3>League of Legends</h3>
-            <p>Logger local de partidas, seguimiento de cámara por radar, avatares de campeones y videos largos con capítulos.</p>
+            <p>Logger local de partidas, radar de cámara, badges de habilidades Q/W/E/R, zoom dinámico, montajes automáticos y videos largos con capítulos.</p>
           </div>
           <div class="card">
             <h3>Valorant</h3>
@@ -826,10 +1019,10 @@
               <p style="font-size:14px; color:var(--muted);">Todo el motor corriendo en tu PC con tus propias claves (BYOK).</p>
               <ul class="plan-list">
                 <li>LoL, Valorant, TFT y perfil genérico</li>
+                <li>Zoom dinámico, habilidades Q/W/E/R y montajes</li>
                 <li>Whisper local + FFmpeg 9:16 y Videos Largos</li>
                 <li>5 fuentes + fuentes propias + estilo sin fondo</li>
-                <li>Galería, subtítulos con avatares y publicador</li>
-                <li>Permitido para canales monetizados</li>
+                <li>Actualizaciones en vivo en 1 clic · apto monetización</li>
               </ul>
             </div>
             <a class="btn btn-primary" href="https://github.com/dylangig/kira-clips/releases/latest/download/kira_clips.zip">
@@ -848,21 +1041,38 @@
         </div>
         <div class="faq-box">
           <div class="faq-item">
-            <h4>¿Puedo usar Kira Clips si monetizo mi canal?</h4>
+            <h3>¿Qué requisitos tiene mi PC y tengo que pagar por la IA?</h3>
+            <p>Funciona en <strong>Windows 10 / 11</strong> (64 bits). Puede procesar solo con CPU y acelera automáticamente si tenés GPU NVIDIA, AMD o Intel. Para el análisis usa tu propia API key (BYOK): el tier gratuito de <strong>Google Gemini</strong> o <strong>Groq</strong> alcanza para uso diario sin tarjeta.</p>
+          </div>
+          <div class="faq-item">
+            <h3>¿Puedo usar Kira Clips si monetizo mi canal?</h3>
             <p><strong>Sí.</strong> Tenés permiso expreso para crear, editar y publicar clips, miniaturas y videos largos en canales monetizados (YouTube, Twitch, TikTok, etc.), incluyendo anuncios, suscripciones, sponsors y donaciones. Solo está prohibido revender la app o alojarla como servicio pago sin permiso.</p>
           </div>
           <div class="faq-item">
-            <h4>¿Es seguro usarlo con Vanguard u otros anti-cheats?</h4>
+            <h3>¿Es seguro usarlo con Vanguard u otros anti-cheats?</h3>
             <p>Kira Clips no inyecta código, no lee memoria ni modifica archivos del juego. Trabaja exclusivamente sobre tus VODs, audio y datos locales permitidos.</p>
           </div>
           <div class="faq-item">
-            <h4>¿Por qué Windows muestra el aviso de SmartScreen al abrirlo?</h4>
+            <h3>¿Por qué Windows muestra el aviso de SmartScreen al abrirlo?</h3>
             <p>Es normal en apps gratuitas sin certificado de firma pago. Hacé clic en <strong>Más información → Ejecutar de todas formas</strong>. Además, todo el código está publicado en GitHub para que cualquiera pueda revisarlo.</p>
             <p style="margin-top:8px; font-size:12px; color:#8b8b96; word-break:break-all;">SHA-256 (v4.6.4): <code style="color:#c4bff2;">26B8142C7A08E9BCEE08E53D9FE0D0FB1489056EF503B3AD60CFAE1DF1C66139</code></p>
           </div>
           <div class="faq-item">
-            <h4>¿Cómo se actualiza la aplicación?</h4>
-            <p>Kira Clips incluye un actualizador integrado. Cuando sale una versión nueva en GitHub, te avisa desde la app y la podés instalar en un clic sin perder tu configuración.</p>
+            <h3>¿Cómo se actualiza la aplicación?</h3>
+            <p>Kira Clips incluye un actualizador en tiempo real: cuando sale una nueva versión en GitHub, te avisa mientras la app está abierta con un banner y botón <strong>Actualizar ahora</strong> para instalarla en un clic sin perder tu configuración.</p>
+          </div>
+        </div>
+
+        <div class="final-cta">
+          <h2>Probá Kira Clips en tu próximo stream</h2>
+          <p>Descargalo gratis, pegá tu VOD o grabación local y sacá tus clips listos en minutos.</p>
+          <div class="hero-actions" style="margin-bottom:0;">
+            <a class="btn btn-primary" href="https://github.com/dylangig/kira-clips/releases/latest/download/kira_clips.zip">
+              Descargar gratis para Windows (v4.6.4)
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/dylangig/kira-clips" target="_blank" rel="noopener">
+              Ver código en GitHub
+            </a>
           </div>
         </div>
       </div>
@@ -878,6 +1088,7 @@
       <div class="foot-links">
         <a href="https://github.com/dylangig/kira-clips" target="_blank" rel="noopener">GitHub</a>
         <a href="https://github.com/dylangig/kira-clips/releases" target="_blank" rel="noopener">Releases</a>
+        <a href="https://github.com/dylangig/kira-clips/issues" target="_blank" rel="noopener">Reportar bug / Sugerencias</a>
         <a href="https://github.com/dylangig/kira-clips/blob/main/LICENSE" target="_blank" rel="noopener">Licencia</a>
       </div>
     </div>
@@ -888,7 +1099,7 @@
   <script>
     (function () {
       const captions = {
-        galeria: '<strong>Galería y editor:</strong> revisá tus clips 9:16, ajustá cortes, ganchos, subtítulos, zoom y metadata de TikTok desde un solo lugar.',
+        galeria: '<strong>Galería y editor:</strong> revisá tus clips 9:16, ajustá cortes, habilidades Q/W/E/R, ganchos, subtítulos con fuentes propias, zoom y montajes desde un solo lugar.',
         procesar: '<strong>Procesar VOD:</strong> pegá un link de Twitch o elegí una grabación local; el pipeline recorre Whisper, eventos del juego, IA y render FFmpeg en vivo.',
         largos: '<strong>Videos Largos y miniaturas:</strong> armá gameplays editados por partida y probá miniaturas 1280×720 con campeones, skins e ítems al instante.'
       };
@@ -915,7 +1126,6 @@
       const vAfter = document.getElementById('vid-after');
       const afterBox = document.getElementById('after-box');
       const btnSoundPill = document.getElementById('btn-sound-pill');
-      const btnSoundToggle = document.getElementById('btn-sound-toggle');
       const btnToggle = document.getElementById('btn-sync-toggle');
       const btnRestart = document.getElementById('btn-sync-restart');
 
@@ -923,7 +1133,6 @@
         const updateSoundUI = function () {
           const muted = vAfter.muted;
           if (btnSoundPill) btnSoundPill.textContent = muted ? '🔇 Activar sonido' : '🔊 Sonido activo';
-          if (btnSoundToggle) btnSoundToggle.textContent = muted ? 'Activar sonido' : 'Silenciar';
         };
         const toggleSound = function (ev) {
           if (ev) ev.stopPropagation();
@@ -935,7 +1144,6 @@
           updateSoundUI();
         };
         if (btnSoundPill) btnSoundPill.addEventListener('click', toggleSound);
-        if (btnSoundToggle) btnSoundToggle.addEventListener('click', toggleSound);
         if (afterBox) afterBox.addEventListener('click', toggleSound);
 
         const syncDrift = function () {
@@ -970,6 +1178,107 @@
             vAfter.play();
             if (btnToggle) btnToggle.textContent = 'Pausar';
           });
+        }
+      }
+
+      // Switcher lazy de ejemplos (Zoom / Habilidades / Montaje)
+      const demoTabs = document.querySelectorAll('.demo-tab');
+      const vDemo = document.getElementById('vid-demo-mode');
+      const demoBox = document.getElementById('demo-mode-box');
+      const btnDemoSound = document.getElementById('btn-demo-sound');
+      const btnDemoPlay = document.getElementById('btn-demo-play');
+      const btnDemoRestart = document.getElementById('btn-demo-restart');
+
+      if (vDemo && demoTabs.length) {
+        let currentSrc = '';
+        const updateDemoPlayUI = function () {
+          if (btnDemoPlay) btnDemoPlay.textContent = vDemo.paused ? '▶ Reproducir' : 'Pausar';
+        };
+        const updateDemoSoundUI = function () {
+          if (btnDemoSound) btnDemoSound.textContent = vDemo.muted ? '🔇 Activar sonido' : '🔊 Sonido activo';
+        };
+        const cargarDemo = function (tab, autoplay) {
+          const src = tab.getAttribute('data-src');
+          const poster = tab.getAttribute('data-poster');
+          if (poster) vDemo.setAttribute('poster', poster);
+          if (src && currentSrc !== src) {
+            currentSrc = src;
+            vDemo.src = src;
+            vDemo.load();
+          }
+          if (autoplay) {
+            const p = vDemo.play();
+            if (p && typeof p.catch === 'function') p.catch(function () {});
+          }
+          updateDemoPlayUI();
+        };
+        const activarTab = function (tab, autoplay) {
+          demoTabs.forEach(function (t) {
+            const on = t === tab;
+            t.classList.toggle('active', on);
+            t.setAttribute('aria-selected', on ? 'true' : 'false');
+          });
+          cargarDemo(tab, autoplay);
+        };
+
+        demoTabs.forEach(function (tab) {
+          tab.addEventListener('click', function () {
+            activarTab(tab, true);
+          });
+        });
+
+        const toggleDemoSound = function (ev) {
+          if (ev) ev.stopPropagation();
+          vDemo.muted = !vDemo.muted;
+          if (!vDemo.muted && vDemo.paused) {
+            const activeTab = document.querySelector('.demo-tab.active') || demoTabs[0];
+            cargarDemo(activeTab, true);
+          }
+          updateDemoSoundUI();
+        };
+        if (btnDemoSound) btnDemoSound.addEventListener('click', toggleDemoSound);
+        if (demoBox) demoBox.addEventListener('click', toggleDemoSound);
+
+        if (btnDemoPlay) {
+          btnDemoPlay.addEventListener('click', function () {
+            if (!currentSrc) {
+              const activeTab = document.querySelector('.demo-tab.active') || demoTabs[0];
+              cargarDemo(activeTab, true);
+            } else if (vDemo.paused) {
+              vDemo.play();
+            } else {
+              vDemo.pause();
+            }
+            updateDemoPlayUI();
+          });
+        }
+        if (btnDemoRestart) {
+          btnDemoRestart.addEventListener('click', function () {
+            if (!currentSrc) {
+              const activeTab = document.querySelector('.demo-tab.active') || demoTabs[0];
+              cargarDemo(activeTab, true);
+            } else {
+              vDemo.currentTime = 0;
+              vDemo.play();
+            }
+            updateDemoPlayUI();
+          });
+        }
+
+        vDemo.addEventListener('play', updateDemoPlayUI);
+        vDemo.addEventListener('pause', updateDemoPlayUI);
+
+        if ('IntersectionObserver' in window) {
+          const io = new IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+              if (entry.isIntersecting && !currentSrc) {
+                const activeTab = document.querySelector('.demo-tab.active') || demoTabs[0];
+                cargarDemo(activeTab, true);
+                io.disconnect();
+              }
+            });
+          }, { threshold: 0.25 });
+          io.observe(vDemo);
         }
       }
     })();
