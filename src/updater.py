@@ -16,11 +16,19 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.7"
+APP_VERSION = "4.6.8"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.6.8": (
+        "Creador de miniaturas renovado: 7 plantillas, texto arrastrable y búsqueda bilingüe",
+        [
+            "7 estilos de portada en 1 clic (Clásica, Bicolor abajo, Globo de diálogo, Ítem héroe, Stats laterales, Momento clave del VOD y Placa dorada FINAL).",
+            "Mové el texto arrastrando directo sobre la vista previa, probá la Vista feed de YouTube y abrí Personalizar para elegir colores, modos de eco (espejado, zoom cara, otra skin, rival, neón) y tamaño.",
+            "Las 3 versiones dinámicas (A/B/C) ahora heredan tu estilo de arriba, se editan directo en el creador, tienen botón '3 estilos' y buscador de ítems en español, inglés y apodos (bork, dcap, ie...).",
+        ],
+    ),
     "4.6.7": (
         "yt-dlp integrado en la app (chau error de PATH en Biblioteca y VODs)",
         [
@@ -93,6 +101,29 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.6.8": {
+        "fecha": "26 de diciembre de 2026",
+        "nuevas": [
+            (
+                "7 estilos de miniatura y selector limpio en 1 fila.",
+                "Elegí entre Clásica, Bicolor, Globo de diálogo, Ítem héroe, Stats laterales, Momento clave (con frame real del VOD) y Placa dorada FINAL, más botón '3 estilos' para variar A/B/C en un clic.",
+            ),
+            (
+                "Texto arrastrable en la vista previa y Vista feed de YouTube.",
+                "Arrastrá el texto donde quieras sobre la preview 16:9, activá Vista feed para comprobar legibilidad real y usá el acordeón Personalizar para colores, tamaño y modos de eco (espejado, zoom cara, otra skin, rival y neón).",
+            ),
+            (
+                "Buscador de ítems bilingüe (español, inglés y apodos).",
+                "Encontrá cualquier ítem escribiendo su nombre en español, en inglés o por apodo gamer (bork, dcap, ie, ldr, zhonya, gb...).",
+            ),
+        ],
+        "corregido": [
+            (
+                "Herencia de estilo y edición por tarjeta en Miniaturas dinámicas (A/B/C).",
+                "Las 3 versiones ahora respetan el fondo/eco, volteo, letra y plantilla elegidos arriba, y cada tarjeta se puede editar y guardar de vuelta en el creador.",
+            ),
+        ],
+    },
     "4.6.7": {
         "fecha": "26 de diciembre de 2026",
         "nuevas": [

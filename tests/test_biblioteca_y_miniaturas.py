@@ -340,3 +340,228 @@ def test_main_entrada_desde_url_usa_yt_dlp_integrado(monkeypatch):
     entrada = main.entrada_desde_url("https://www.youtube.com/watch?v=abc123XYZ")
     assert entrada["video"].name == "abc123XYZ.mp4"
     assert entrada["srt"].name == "abc123XYZ.srt"
+
+
+def test_creador_miniaturas_dropdown_campeon_es_buscable(tmp_path):
+    import flet as ft
+    from ui.videos_largos import _construir_panel_miniatura_partida
+
+    class _FakePage:
+        def update(self):
+            pass
+
+    panel = _construir_panel_miniatura_partida(
+        page=_FakePage(),
+        dispatch_ui_fn=lambda fn: None,
+        log_fn=lambda _m: None,
+        cache_dir=tmp_path / "cache",
+        carpeta_salida_vod=tmp_path,
+        indice=1,
+        campeon="Yone",
+        camp_slug="Yone",
+        kda_str="10/2/5",
+        permitir_elegir_campeon=True,
+        embebido=True,
+        cargar_al_iniciar=False,
+    )
+
+    encontrados = []
+
+    def _buscar(ctrl):
+        if isinstance(ctrl, ft.Dropdown) and getattr(ctrl, "label", "") == "Campeón":
+            encontrados.append(ctrl)
+        for ch in getattr(ctrl, "controls", None) or []:
+            _buscar(ch)
+        inner = getattr(ctrl, "content", None)
+        if inner is not None and not isinstance(inner, str):
+            _buscar(inner)
+
+    _buscar(panel)
+    assert len(encontrados) == 1
+    dd = encontrados[0]
+    assert dd.editable is True
+    assert dd.enable_filter is True
+    assert dd.enable_search is True
+    assert dd.menu_height == 280
+
+
+def test_miniaturas_p2_plantillas_coords_libres_y_eco(tmp_path, monkeypatch):
+    from PIL import Image
+    import generador_miniatura_yt as gmy
+
+    splash_a = Image.new("RGBA", (1280, 720), (45, 30, 95, 255))
+    splash_b = Image.new("RGBA", (1280, 720), (20, 110, 85, 255))
+    icono_fake = Image.new("RGBA", (64, 64), (220, 170, 40, 255))
+    vod_frame = Image.new("RGB", (1280, 720), (80, 40, 25))
+
+    monkeypatch.setattr(
+        gmy,
+        "descargar_splash_campeon",
+        lambda champ, _c, centered=True, skin_id=0: splash_b if (champ == "Gwen" or skin_id != 0) else splash_a,
+    )
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda _iid, _c: icono_fake)
+    monkeypatch.setattr(gmy, "listar_skins_campeon", lambda _ch, _c: [(0, "Base"), (1, "Skin Alt")])
+    vod_llamadas = []
+    monkeypatch.setattr(
+        gmy,
+        "extraer_frame_vod",
+        lambda vp, segundo=120.0: (vod_llamadas.append((str(vp), segundo)) or vod_frame),
+    )
+
+    for clave, _nom in gmy.PLANTILLAS_ESTILO:
+        out = tmp_path / f"pl_{clave}.jpg"
+        gmy.renderizar_miniatura_yt(
+            out,
+            campeon="Akali",
+            rival="Gwen",
+            texto="ESTA ROTISIMO",
+            badge_texto="310 LP · 26:00",
+            item_ids=["3089", "3157"],
+            vod_path=tmp_path / "fake.mp4" if clave == "momento_clave" else None,
+            plantilla_estilo=clave,
+            texto_x=420 if clave == "clasica" else None,
+            texto_y=260 if clave == "clasica" else None,
+            modo_fondo="eco_otra_skin" if clave == "item_heroe" else "limpio",
+            eco_skin_id="auto",
+            eco_escala=1.05,
+            eco_offset_x=40,
+            eco_offset_y=-20,
+            eco_opacidad=0.6,
+            cache_dir=tmp_path / "cache",
+        )
+        assert out.is_file()
+        assert 0 < out.stat().st_size <= gmy.YOUTUBE_THUMB_MAX_BYTES
+        with Image.open(out) as im:
+            assert im.size == (1280, 720)
+
+    # B5: el pack pasa vod_path cuando se elige momento_clave y guarda estilo en el manifiesto
+    vod_llamadas.clear()
+    pack = gmy.generar_pack_miniaturas_dinamicas(
+        tmp_path / "pack",
+        "01_Akali",
+        campeon="Akali",
+        rival="Gwen",
+        badge_texto="14/2/8",
+        item_ids=["3089"],
+        vod_path=tmp_path / "vod.mp4",
+        vod_segundo=95.0,
+        cache_dir=tmp_path / "cache",
+        estilo_global={
+            "plantilla_estilo": "momento_clave",
+            "modo_fondo": "frame_vod",
+            "texto_x": 640,
+            "texto_y": 540,
+        },
+    )
+    assert len(pack) == 3
+    assert len(vod_llamadas) == 3
+
+    # Busqueda bilingue + apodos
+    res_bi = gmy.buscar_items_bilingue(
+        "bork",
+        {"3153": "Hoja del Rey Arruinado", "3089": "Sombrero Mortífero de Rabadon"},
+        {"3153": "Blade of the Ruined King", "3089": "Rabadon's Deathcap"},
+    )
+    assert res_bi and res_bi[0][0] == "3153"
+
+
+def test_creador_miniaturas_p2_tiene_plantilla_y_arrastre(tmp_path):
+    import flet as ft
+    from ui.videos_largos import _construir_panel_miniatura_partida
+
+    class _FakePage:
+        def update(self):
+            pass
+
+    panel = _construir_panel_miniatura_partida(
+        page=_FakePage(),
+        dispatch_ui_fn=lambda fn: None,
+        log_fn=lambda _m: None,
+        cache_dir=tmp_path / "cache",
+        carpeta_salida_vod=tmp_path,
+        indice=1,
+        campeon="Akali",
+        camp_slug="Akali",
+        kda_str="14/2/8",
+        permitir_elegir_campeon=False,
+        embebido=True,
+        cargar_al_iniciar=False,
+    )
+
+    tarjetas_pl = []
+    estilos_card_dd = []
+    gestures = []
+
+    def _recorrer(ctrl):
+        d = getattr(ctrl, "data", None)
+        if isinstance(d, str) and d.startswith("plantilla:"):
+            tarjetas_pl.append(d)
+        if isinstance(ctrl, ft.Dropdown) and getattr(ctrl, "label", "") == "Estilo":
+            estilos_card_dd.append(ctrl)
+        if isinstance(ctrl, ft.GestureDetector):
+            gestures.append(ctrl)
+        for ch in getattr(ctrl, "controls", None) or []:
+            _recorrer(ch)
+        inner = getattr(ctrl, "content", None)
+        if inner is not None and not isinstance(inner, str):
+            _recorrer(inner)
+
+    _recorrer(panel)
+    assert len(tarjetas_pl) == 7
+    assert len(estilos_card_dd) == 3
+    assert len(gestures) >= 1
+    assert gestures[0].on_pan_end is not None
+
+
+def test_miniaturas_p3_eco_neon_placa_dorada_y_3_de_n(tmp_path, monkeypatch):
+    import json
+    from PIL import Image
+    import generador_miniatura_yt as gmy
+
+    splash_a = Image.new("RGBA", (1280, 720), (30, 24, 68, 255))
+    splash_b = Image.new("RGBA", (1280, 720), (22, 84, 72, 255))
+    icono_fake = Image.new("RGBA", (64, 64), (240, 180, 30, 255))
+
+    monkeypatch.setattr(
+        gmy,
+        "descargar_splash_campeon",
+        lambda champ, _c, centered=True, skin_id=0: splash_b if champ == "Gwen" else splash_a,
+    )
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda _iid, _c: icono_fake)
+
+    out_neon = tmp_path / "eco_neon_placa.jpg"
+    gmy.renderizar_miniatura_yt(
+        out_neon,
+        campeon="Akali",
+        texto="FINAL",
+        modo_fondo="eco_neon",
+        plantilla_estilo="placa_dorada",
+        color_texto="#00E5FF",
+        cache_dir=tmp_path / "cache",
+    )
+    assert out_neon.is_file()
+    assert 0 < out_neon.stat().st_size <= gmy.YOUTUBE_THUMB_MAX_BYTES
+
+    pack_dir = tmp_path / "pack_3den"
+    res = gmy.generar_pack_miniaturas_dinamicas(
+        pack_dir,
+        "01_Akali",
+        campeon="Akali",
+        rival="Gwen",
+        badge_texto="14/2/8",
+        item_ids=["3089"],
+        cache_dir=tmp_path / "cache",
+        estilo_global={"modo_fondo": "eco_neon"},
+        estilos_por_angulo={
+            "A": {"plantilla_estilo": "globo_dialogo"},
+            "B": {"plantilla_estilo": "item_heroe"},
+            "C": {"plantilla_estilo": "placa_dorada"},
+        },
+    )
+    assert len(res) == 3
+    manif = json.loads((pack_dir / "01_Akali_pack_dinamico.json").read_text(encoding="utf-8"))
+    por_a = {v["angulo"]: v for v in manif["variantes"]}
+    assert por_a["A"]["estilo"]["plantilla_estilo"] == "globo_dialogo"
+    assert por_a["B"]["estilo"]["plantilla_estilo"] == "item_heroe"
+    assert por_a["C"]["estilo"]["plantilla_estilo"] == "placa_dorada"
+    assert por_a["A"]["estilo"]["modo_fondo"] == "eco_neon"

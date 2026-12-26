@@ -783,3 +783,42 @@ def test_variante_a_con_png_recortado_transparente_detecta_transparencia_y_rende
     with Image.open(entry["path"]) as im:
         assert im.size == (1280, 720)
 
+
+def test_miniatura_eco_detras_del_campeon_y_panel_opaco(tmp_path, monkeypatch):
+    from PIL import Image, ImageChops
+    import generador_miniatura_yt as gmy
+
+    splash = _crear_splash_sintetico((18, 28, 82), (225, 75, 65))
+    monkeypatch.setattr(gmy, "descargar_splash_campeon", lambda *a, **k: splash.copy())
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda *a, **k: Image.new("RGBA", (64, 64), (200, 150, 50, 255)))
+
+    out_eco = tmp_path / "eco_on.jpg"
+    out_no_eco = tmp_path / "eco_off.jpg"
+    gmy.renderizar_miniatura_yt(
+        out_eco,
+        campeon="Yone",
+        texto="STOMPEO CON YONE",
+        usar_eco=True,
+        cache_dir=tmp_path / "cache",
+    )
+    gmy.renderizar_miniatura_yt(
+        out_no_eco,
+        campeon="Yone",
+        texto="STOMPEO CON YONE",
+        usar_eco=False,
+        cache_dir=tmp_path / "cache",
+    )
+    assert out_eco.stat().st_size <= gmy.YOUTUBE_THUMB_MAX_BYTES
+    assert out_no_eco.stat().st_size <= gmy.YOUTUBE_THUMB_MAX_BYTES
+    with Image.open(out_eco) as ie, Image.open(out_no_eco) as ine:
+        assert ie.size == (1280, 720)
+        assert ine.size == (1280, 720)
+        assert ImageChops.difference(ie.convert("RGB"), ine.convert("RGB")).getbbox() is not None
+
+    # El panel del campeón con fade_ratio=0.22 debe ser 100% opaco en la mitad derecha del sujeto
+    panel = gmy._panel_fundido_lateral(splash, ancho=820, alto=gmy.MINIATURA_H, lado="derecha", fade_ratio=0.22)
+    alpha = panel.getchannel("A")
+    assert alpha.getpixel((600, 360)) == 255
+    assert alpha.getpixel((250, 360)) == 255
+    assert alpha.getpixel((10, 360)) < 20
+

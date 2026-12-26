@@ -19,7 +19,7 @@ from io import BytesIO
 from pathlib import Path
 from typing import Any
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 MINIATURA_W = 1280
 MINIATURA_H = 720
@@ -202,16 +202,17 @@ def listar_skins_campeon(campeon: str, cache_dir: Path) -> list[tuple[int, str]]
         return [(0, "Base")]
 
 
-def cargar_catalogo_items(cache_dir: Path) -> dict[str, str]:
+def cargar_catalogo_items(cache_dir: Path, idioma: str = "es_AR") -> dict[str, str]:
     cache_dir.mkdir(parents=True, exist_ok=True)
-    meta = cache_dir / "items_es_AR.json"
+    idioma = idioma if re.fullmatch(r"[a-z]{2}_[A-Z]{2}", str(idioma or "")) else "es_AR"
+    meta = cache_dir / f"items_{idioma}.json"
     if meta.exists():
         try:
             return json.loads(meta.read_text(encoding="utf-8"))
         except Exception:
             meta.unlink(missing_ok=True)
     version = obtener_version_ddragon(cache_dir)
-    url = f"https://ddragon.leagueoflegends.com/cdn/{version}/data/es_AR/item.json"
+    url = f"https://ddragon.leagueoflegends.com/cdn/{version}/data/{idioma}/item.json"
     try:
         raw = json.loads(_http_get_bytes(url).decode("utf-8"))
         catalogo = {
@@ -228,6 +229,78 @@ def cargar_catalogo_items(cache_dir: Path) -> dict[str, str]:
         return catalogo
     except Exception:
         return {}
+
+
+# Apodos comunes de la comunidad -> fragmento del nombre oficial en ingles (en_US)
+ITEM_APODOS: dict[str, str] = {
+    "bork": "blade of the ruined king",
+    "botrk": "blade of the ruined king",
+    "dcap": "rabadon",
+    "rabadon": "rabadon",
+    "ie": "infinity edge",
+    "ldr": "lord dominik",
+    "zhonya": "zhonya",
+    "gb": "youmuu",
+    "ga": "guardian angel",
+    "bt": "bloodthirster",
+    "bc": "black cleaver",
+    "tf": "trinity force",
+    "triforce": "trinity force",
+    "sterak": "sterak",
+    "rfc": "rapid firecannon",
+    "pd": "phantom dancer",
+    "qss": "quicksilver",
+    "mejai": "mejai",
+    "liandry": "liandry",
+    "ludens": "luden",
+    "void": "void staff",
+    "shojin": "spear of shojin",
+    "sunfire": "sunfire",
+    "thornmail": "thornmail",
+    "randuin": "randuin",
+    "titanic": "titanic hydra",
+    "hydra": "hydra",
+    "eclipse": "eclipse",
+    "collector": "the collector",
+    "nashor": "nashor",
+    "rylai": "rylai",
+    "morello": "morellonomicon",
+    "shiv": "statikk shiv",
+    "kraken": "kraken slayer",
+    "botas": "boots",
+}
+
+
+def buscar_items_bilingue(
+    consulta: str,
+    catalogo_es: dict[str, str],
+    catalogo_en: dict[str, str] | None = None,
+    limite: int = 8,
+) -> list[tuple[str, str]]:
+    """Busca items por nombre en espanol, en ingles o por apodo (bork, dcap, ie...). Devuelve (id, nombre_es)."""
+    def _norm(t: str) -> str:
+        import unicodedata as _ud
+        n = _ud.normalize("NFKD", str(t or "").strip().lower())
+        return "".join(ch for ch in n if not _ud.combining(ch))
+
+    q = _norm(consulta)
+    if len(q) < 2 or not catalogo_es:
+        return []
+    en = catalogo_en or {}
+    apodo = ITEM_APODOS.get(q.replace(" ", ""))
+    exactos: list[tuple[str, str]] = []
+    parciales: list[tuple[str, str]] = []
+    vistos: set[str] = set()
+    for iid, nom in catalogo_es.items():
+        nom_es = _norm(nom)
+        nom_en = _norm(en.get(str(iid), ""))
+        if nom_es in vistos:
+            continue
+        hit_apodo = bool(apodo and apodo in nom_en)
+        if hit_apodo or q in nom_es or (nom_en and q in nom_en):
+            vistos.add(nom_es)
+            (exactos if hit_apodo or nom_es.startswith(q) or nom_en.startswith(q) else parciales).append((str(iid), str(nom)))
+    return (exactos + parciales)[: max(1, int(limite))]
 
 
 def descargar_splash_campeon(campeon: str, cache_dir: Path, centered: bool = True, skin_id: int = 0) -> Image.Image | None:
@@ -418,31 +491,58 @@ def _foco_x(splash: Image.Image) -> float:
 def _crear_fondo_eco(
     splash: Image.Image,
     campeon: str,
-    face: tuple[int, int] = (400, 400),
-    scale: float = 1.3,
-    opacidad: float = 0.55,
+    face: tuple[int, int] = (460, 370),
+    scale: float = 0.90,
+    opacidad: float = 0.52,
+    offset_x: int = 0,
+    offset_y: int = 0,
 ) -> Image.Image:
-    """Eco como LUZ: gris con contraste expandido, colorizado con paleta analoga al propio splash
-    (no un teal fijo) y mezclado a baja opacidad sobre un fondo oscuro."""
-    eh = int(MINIATURA_H * scale)
-    ew = int(splash.width * eh / max(splash.height, 1))
+    """Eco atmosferico de fondo: mas chico, mas desenfocado y con fundido radial
+    para quedar claramente detras del campeon principal sin parecer otro sujeto."""
+    fx_c = face[0] + int(offset_x)
+    fy_c = face[1] + int(offset_y)
+    eh = max(1, int(MINIATURA_H * scale))
+    ew = max(1, int(splash.width * eh / max(splash.height, 1)))
     oscuro, claro = _paleta_desde_splash(splash)
 
     g = ImageOps.grayscale(splash.convert("RGB").resize((ew, eh), Image.Resampling.LANCZOS))
     g = ImageOps.autocontrast(g, cutoff=2)
-    g = ImageEnhance.Brightness(g).enhance(0.85)
-    g = g.filter(ImageFilter.GaussianBlur(radius=4.0))
+    g = ImageEnhance.Brightness(g).enhance(0.90)
+    g = g.filter(ImageFilter.GaussianBlur(radius=6.0))
     tinted = ImageOps.colorize(g, black=oscuro, white=claro)
 
     champ_id = normalizar_id_campeon(campeon)
     face_y_pct = FACE_Y_OVERRIDES.get(champ_id, 0.30)
-    ox = face[0] - int(ew * _foco_x(splash))
-    oy = face[1] - int(eh * face_y_pct)
+    ox = fx_c - int(ew * _foco_x(splash))
+    oy = fy_c - int(eh * face_y_pct)
 
     base = Image.new("RGB", (MINIATURA_W, MINIATURA_H), (10, 10, 16))
     capa = base.copy()
-    capa.paste(tinted, (ox, oy))
-    return Image.blend(base, capa, opacidad)
+    # Suavizar los 4 bordes del eco antes de pegar para evitar cortes horizontales/verticales visibles
+    borde_x = max(1, int(ew * 0.14))
+    borde_y = max(1, int(eh * 0.16))
+    mx = Image.new("L", (ew, 1), 255)
+    for i in range(borde_x):
+        t = i / max(borde_x - 1, 1)
+        v = int(255 * t * t * (3 - 2 * t))
+        mx.putpixel((i, 0), v)
+        mx.putpixel((ew - 1 - i, 0), v)
+    my = Image.new("L", (1, eh), 255)
+    for i in range(borde_y):
+        t = i / max(borde_y - 1, 1)
+        v = int(255 * t * t * (3 - 2 * t))
+        my.putpixel((0, i), v)
+        my.putpixel((0, eh - 1 - i), v)
+    mask_rect = ImageChops.multiply(mx.resize((ew, eh), Image.Resampling.NEAREST), my.resize((ew, eh), Image.Resampling.NEAREST))
+    capa.paste(tinted, (ox, oy), mask_rect)
+
+    # Fundido radial suave hacia el borde externo para integrar el eco como halo de fondo
+    radio_x, radio_y = 480, 400
+    grad = Image.radial_gradient("L").resize((radio_x * 2, radio_y * 2), Image.Resampling.BICUBIC)
+    mask_rad = ImageOps.invert(grad).point(lambda v: int(max(0, min(255, (v / 255.0) ** 0.85 * 255 * opacidad))))
+    mask_full = Image.new("L", (MINIATURA_W, MINIATURA_H), 0)
+    mask_full.paste(mask_rad, (fx_c - radio_x, fy_c - radio_y))
+    return Image.composite(capa, base, mask_full)
 
 
 def _resplandor_radial(centro: tuple[int, int], radio: int, color: tuple[int, int, int], alpha_max: int = 90) -> Image.Image:
@@ -547,6 +647,7 @@ def _panel_fundido_lateral(
     lado: str = "derecha",
     focal_x: float = 0.5,
     focal_y: float = 0.18,
+    fade_ratio: float = 0.375,
 ) -> Image.Image:
     recorte = _cover_resize(img.convert("RGBA"), ancho, alto, focal_x=focal_x, focal_y=focal_y)
     # Gradacion y nitidez profesional sobre el sujeto
@@ -557,7 +658,7 @@ def _panel_fundido_lateral(
     recorte = rgb.convert("RGBA")
 
     mask = Image.new("L", (ancho, alto), 255)
-    fade_w = int(ancho * 0.375)   # ~300 px a ancho 800
+    fade_w = max(1, int(ancho * fade_ratio))   # ~300 px a ancho 800 con 0.375
     fila = Image.new("L", (fade_w, 1))
     fila.putdata([int(255 * (t := i / max(fade_w - 1, 1)) * t * (3 - 2 * t)) for i in range(fade_w)])  # smoothstep
     fade = fila.resize((fade_w, alto), Image.Resampling.NEAREST)
@@ -714,6 +815,11 @@ def _dibujar_texto_impacto_2x(
     angulo: float = -2.5,
     desde_abajo: bool = False,
     max_size_1x: int | None = None,
+    estilo: str | None = None,
+    color2_hex: str | None = None,
+    escala: float = 1.0,
+    centro_vertical: bool = False,
+    pos_libre: tuple[int, int] | None = None,
 ) -> None:
     palabras = (texto or "").upper().split()
     if not palabras:
@@ -728,10 +834,14 @@ def _dibujar_texto_impacto_2x(
         lineas = [" ".join(palabras)]
 
     S = 2
+    esc = min(max(float(escala or 1.0), 0.6), 1.5)
+    if esc > 1.0:
+        max_ancho = int(min(max_ancho * esc, MINIATURA_W - 80))
     max_w_2x = max_ancho * S
     dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
 
     base_1x = int(max_size_1x) if max_size_1x is not None else (150 if len(lineas) == 1 else 156)
+    base_1x = max(40, int(round(base_1x * esc)))
     size_2x = base_1x * S
     min_size_2x = 58 * S
     font = _cargar_fuente(size_2x)
@@ -747,32 +857,39 @@ def _dibujar_texto_impacto_2x(
     color_rgba = _hex_a_rgba(color_hex)
 
     # Degradado local cuadratico generado a baja resolucion (~100x mas rapido que doble bucle line())
-    gw = (MINIATURA_W if (alinear == "center" and desde_abajo) else (960 if alinear == "center" else 660))
-    gh = 360 if desde_abajo else 440
-    mw, mh = 66, 44
-    mask_small = Image.new("L", (mw, mh), 0)
-    data_m = []
-    for gy in range(mh):
-        ty = gy / float(mh - 1)
-        ay = (ty * ty) if desde_abajo else max(0.0, 1.0 - ty * ty)
-        for gx in range(mw):
-            tx = gx / float(mw - 1)
-            if alinear == "center":
-                ax = 1.0 if desde_abajo else max(0.0, 1.0 - abs(tx - 0.5) * 2.0)
-            elif alinear == "right":
-                ax = tx
+    if pos_libre is not None:
+        lx, ly = int(pos_libre[0]), int(pos_libre[1])
+        img.alpha_composite(_resplandor_radial((lx, ly), 340, (4, 6, 12), alpha_max=175))
+    else:
+        gw = (MINIATURA_W if (alinear == "center" and desde_abajo) else (960 if alinear == "center" else 660))
+        gh = MINIATURA_H if centro_vertical else (360 if desde_abajo else 440)
+        mw, mh = 66, 44
+        mask_small = Image.new("L", (mw, mh), 0)
+        data_m = []
+        for gy in range(mh):
+            ty = gy / float(mh - 1)
+            if centro_vertical:
+                ay = max(0.0, 1.0 - (2.0 * abs(ty - 0.5)) ** 2)
             else:
-                ax = 1.0 - tx
-            data_m.append(int((205 if desde_abajo else 175) * (ax * ax) * ay))
-    mask_small.putdata(data_m)
-    mask_grad = mask_small.resize((gw, gh), Image.Resampling.BILINEAR)
-    grad = Image.new("RGBA", (MINIATURA_W, MINIATURA_H), (0, 0, 0, 0))
-    patch_grad = Image.new("RGBA", (gw, gh), (4, 6, 12, 255))
-    patch_grad.putalpha(mask_grad)
-    gx_pos = (MINIATURA_W - gw) // 2 if alinear == "center" else (MINIATURA_W - gw if alinear == "right" else 0)
-    gy_pos = (MINIATURA_H - gh) if desde_abajo else 0
-    grad.paste(patch_grad, (gx_pos, gy_pos))
-    img.alpha_composite(grad)
+                ay = (ty * ty) if desde_abajo else max(0.0, 1.0 - ty * ty)
+            for gx in range(mw):
+                tx = gx / float(mw - 1)
+                if alinear == "center":
+                    ax = 1.0 if desde_abajo else max(0.0, 1.0 - abs(tx - 0.5) * 2.0)
+                elif alinear == "right":
+                    ax = tx
+                else:
+                    ax = 1.0 - tx
+                data_m.append(int((205 if desde_abajo else 175) * (ax * ax) * ay))
+        mask_small.putdata(data_m)
+        mask_grad = mask_small.resize((gw, gh), Image.Resampling.BILINEAR)
+        grad = Image.new("RGBA", (MINIATURA_W, MINIATURA_H), (0, 0, 0, 0))
+        patch_grad = Image.new("RGBA", (gw, gh), (4, 6, 12, 255))
+        patch_grad.putalpha(mask_grad)
+        gx_pos = (MINIATURA_W - gw) // 2 if alinear == "center" else (MINIATURA_W - gw if alinear == "right" else 0)
+        gy_pos = 0 if centro_vertical else ((MINIATURA_H - gh) if desde_abajo else 0)
+        grad.paste(patch_grad, (gx_pos, gy_pos))
+        img.alpha_composite(grad)
 
     capa_w = max_w_2x + 220
     est_line_h = int(size_2x * 1.18)
@@ -794,15 +911,32 @@ def _dibujar_texto_impacto_2x(
         else:
             tx = 60
         es_amarillo = color_hex.upper() in ("#FFD400", "#FFE000", "#FFCC00", "#F5B800")
-        fill_ln = (255, 255, 255, 255) if (idx == 1 and color_hex.upper() != "#FFFFFF") else color_rgba
+        modo_est = str(estilo or "bicolor").strip().lower()
+        grad_top: tuple[int, int, int] | None = None
+        grad_bot: tuple[int, int, int] | None = None
+        if modo_est == "solido":
+            fill_ln = color_rgba
+        elif modo_est == "degradado":
+            fill_ln = color_rgba
+            c1 = color_rgba[:3]
+            grad_top = tuple(int(c + (255 - c) * 0.25) for c in c1)  # type: ignore[assignment]
+            grad_bot = _hex_a_rgba(color2_hex)[:3] if color2_hex else tuple(int(c * 0.70) for c in c1)  # type: ignore[assignment]
+        else:
+            # Bicolor (default retrocompatible): 2a linea blanca o del color secundario elegido
+            if idx == 1 and color2_hex:
+                fill_ln = _hex_a_rgba(color2_hex)
+            else:
+                fill_ln = (255, 255, 255, 255) if (idx == 1 and color_hex.upper() != "#FFFFFF") else color_rgba
+            if idx == 0 and es_amarillo:
+                grad_top, grad_bot = (255, 238, 40), (255, 170, 0)
 
-        if idx == 0 and color_hex.upper() != "#FFFFFF":
-            g_draw.text((tx, cursor_y), ln, font=font, fill=(color_rgba[0], color_rgba[1], color_rgba[2], 95))
+        if (idx == 0 and color_hex.upper() != "#FFFFFF") or (idx == 1 and fill_ln[:3] != (255, 255, 255)):
+            g_draw.text((tx, cursor_y), ln, font=font, fill=(fill_ln[0], fill_ln[1], fill_ln[2], 105))
 
         # Sombra direccional solida para lectura inmediata en 336x189
         t_draw.text((tx + 12, cursor_y + 18), ln, font=font, fill=(0, 0, 0, 240), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 240))
-        if idx == 0 and es_amarillo:
-            # Degradado vertical sutil amarillo -> ambar (estilo Top Lane Tricks / YouTube LoL)
+        if grad_top is not None and grad_bot is not None:
+            # Degradado vertical (amarillo -> ambar en bicolor; color -> color oscuro/secundario en degradado)
             t_draw.text((tx, cursor_y), ln, font=font, fill=(0, 0, 0, 255), stroke_width=stroke_w, stroke_fill=(0, 0, 0, 255))
             mask_fill = Image.new("L", (capa_w, capa_h), 0)
             ImageDraw.Draw(mask_fill).text((tx, cursor_y), ln, font=font, fill=255)
@@ -810,12 +944,18 @@ def _dibujar_texto_impacto_2x(
             y_bot = min(capa_h - 1, cursor_y + bbox[3])
             grad_h = max(1, y_bot - y_top)
             grad_col = Image.new("RGBA", (1, grad_h))
+            gt, gb = grad_top, grad_bot
             grad_col.putdata([
-                (255, int(238 - 68 * (t := i / max(grad_h - 1, 1))), int(40 * (1.0 - t)), 255)
+                (
+                    int(gt[0] + (gb[0] - gt[0]) * (t := i / max(grad_h - 1, 1))),
+                    int(gt[1] + (gb[1] - gt[1]) * t),
+                    int(gt[2] + (gb[2] - gt[2]) * t),
+                    255,
+                )
                 for i in range(grad_h)
             ])
             grad_band = grad_col.resize((capa_w, grad_h), Image.Resampling.NEAREST)
-            fill_img = Image.new("RGBA", (capa_w, capa_h), (255, 224, 20, 255))
+            fill_img = Image.new("RGBA", (capa_w, capa_h), gb + (255,))
             fill_img.paste(grad_band, (0, y_top))
             text_layer.paste(fill_img, (0, 0), mask_fill)
         else:
@@ -830,12 +970,27 @@ def _dibujar_texto_impacto_2x(
 
     final_1x = combinada.resize((combinada.width // S, combinada.height // S), Image.Resampling.LANCZOS)
     capa_txt = Image.new("RGBA", img.size, (0, 0, 0, 0))
-    if desde_abajo:
+    if pos_libre is not None:
         bb_txt = final_1x.getbbox()
         if bb_txt:
             final_1x = final_1x.crop(bb_txt)
-        y_paste = max(16, MINIATURA_H - final_1x.height - y)
-        x_paste = (MINIATURA_W - final_1x.width) // 2 if alinear == "center" else max(12, x - 12)
+        x_paste = max(12, min(MINIATURA_W - final_1x.width - 12, int(pos_libre[0]) - final_1x.width // 2))
+        y_paste = max(12, min(MINIATURA_H - final_1x.height - 12, int(pos_libre[1]) - final_1x.height // 2))
+        capa_txt.paste(final_1x, (x_paste, y_paste))
+    elif desde_abajo or centro_vertical:
+        bb_txt = final_1x.getbbox()
+        if bb_txt:
+            final_1x = final_1x.crop(bb_txt)
+        if centro_vertical:
+            y_paste = max(16, (MINIATURA_H - final_1x.height) // 2)
+        else:
+            y_paste = max(16, MINIATURA_H - final_1x.height - y)
+        if alinear == "center":
+            x_paste = (MINIATURA_W - final_1x.width) // 2
+        elif alinear == "right":
+            x_paste = max(12, MINIATURA_W - final_1x.width - 36)
+        else:
+            x_paste = max(12, x - 12)
         capa_txt.paste(final_1x, (x_paste, y_paste))
     else:
         capa_txt.paste(final_1x, (x - 30, y - 30))
@@ -997,6 +1152,455 @@ def _fondo_base_limpio(splash: Image.Image, blur_radio: float = 12.0, brillo: fl
     return Image.blend(oscuridad, base, 0.80)
 
 
+MODOS_FONDO = ("limpio", "eco", "eco_espejado", "zoom_cara", "eco_otra_skin", "eco_rival", "eco_neon", "frame_vod")
+
+PLANTILLAS_ESTILO = (
+    ("clasica", "Clásica (panel lateral)"),
+    ("bicolor_abajo", "Texto bicolor abajo"),
+    ("globo_dialogo", "Globo de diálogo"),
+    ("item_heroe", "Ítem héroe + número"),
+    ("stats_laterales", "Stats laterales"),
+    ("momento_clave", "Momento clave (VOD)"),
+    ("placa_dorada", "Placa dorada (FINAL)"),
+)
+_CLAVES_PLANTILLA_ESTILO = {k for k, _ in PLANTILLAS_ESTILO}
+
+
+def _crear_fondo_eco_neon(
+    splash: Image.Image,
+    campeon: str,
+    face: tuple[int, int] = (460, 370),
+    scale: float = 0.92,
+    opacidad: float = 0.72,
+    offset_x: int = 0,
+    offset_y: int = 0,
+    color_acento: str | None = None,
+) -> Image.Image:
+    """Eco neon (solo contornos luminosos): resalta skins oscuras con lineas brillantes de color acento."""
+    fx_c = face[0] + int(offset_x)
+    fy_c = face[1] + int(offset_y)
+    eh = max(1, int(MINIATURA_H * scale))
+    ew = max(1, int(splash.width * eh / max(splash.height, 1)))
+
+    if color_acento and str(color_acento).strip().lower() not in ("", "auto", "#ffffff"):
+        neon_rgb = _hex_a_rgba(color_acento)[:3]
+    else:
+        _osc, neon_rgb = _paleta_desde_splash(splash, desplazar_matiz=0.06)
+
+    gris = ImageOps.grayscale(splash.convert("RGB").resize((ew, eh), Image.Resampling.LANCZOS))
+    gris = ImageOps.autocontrast(gris, cutoff=1)
+    bordes = gris.filter(ImageFilter.FIND_EDGES).point(lambda v: min(255, int(v * 2.4)))
+    glow_m = bordes.filter(ImageFilter.GaussianBlur(radius=6.0)).point(lambda v: min(255, int(v * 1.6)))
+    crisp_m = bordes.filter(ImageFilter.GaussianBlur(radius=1.0))
+
+    neon_img = Image.new("RGB", (ew, eh), (8, 10, 18))
+    neon_img.paste(Image.new("RGB", (ew, eh), neon_rgb), (0, 0), glow_m)
+    brillo_rgb = tuple(min(255, int(c + (255 - c) * 0.55)) for c in neon_rgb)
+    neon_img.paste(Image.new("RGB", (ew, eh), brillo_rgb), (0, 0), crisp_m)
+
+    champ_id = normalizar_id_campeon(campeon)
+    face_y_pct = FACE_Y_OVERRIDES.get(champ_id, 0.30)
+    ox = fx_c - int(ew * _foco_x(splash))
+    oy = fy_c - int(eh * face_y_pct)
+
+    base = Image.new("RGB", (MINIATURA_W, MINIATURA_H), (8, 10, 18))
+    capa = base.copy()
+    borde_x = max(1, int(ew * 0.14))
+    borde_y = max(1, int(eh * 0.16))
+    mx = Image.new("L", (ew, 1), 255)
+    for i in range(borde_x):
+        t = i / max(borde_x - 1, 1)
+        v = int(255 * t * t * (3 - 2 * t))
+        mx.putpixel((i, 0), v)
+        mx.putpixel((ew - 1 - i, 0), v)
+    my = Image.new("L", (1, eh), 255)
+    for i in range(borde_y):
+        t = i / max(borde_y - 1, 1)
+        v = int(255 * t * t * (3 - 2 * t))
+        my.putpixel((0, i), v)
+        my.putpixel((0, eh - 1 - i), v)
+    mask_rect = ImageChops.multiply(mx.resize((ew, eh), Image.Resampling.NEAREST), my.resize((ew, eh), Image.Resampling.NEAREST))
+    capa.paste(neon_img, (ox, oy), mask_rect)
+
+    radio_x, radio_y = 500, 410
+    grad = Image.radial_gradient("L").resize((radio_x * 2, radio_y * 2), Image.Resampling.BICUBIC)
+    mask_rad = ImageOps.invert(grad).point(lambda v: int(max(0, min(255, (v / 255.0) ** 0.85 * 255 * opacidad))))
+    mask_full = Image.new("L", (MINIATURA_W, MINIATURA_H), 0)
+    mask_full.paste(mask_rad, (fx_c - radio_x, fy_c - radio_y))
+    return Image.composite(capa, base, mask_full)
+
+
+def _dibujar_placa_dorada(
+    img: Image.Image,
+    texto: str,
+    *,
+    cx: int = MINIATURA_W // 2,
+    cy: int = 582,
+    max_ancho: int = 760,
+    angulo_deg: float = 0.0,
+    escala: float = 1.0,
+) -> None:
+    """Placa metalica dorada con laureles estilizados y texto grabado en relieve (estilo portada 'FINAL')."""
+    txt = " ".join((texto or "").upper().split())
+    if not txt:
+        return
+    S = 2
+    esc = min(max(float(escala or 1.0), 0.65), 1.35)
+    max_w_2x = int(min(max_ancho * esc, MINIATURA_W - 120)) * S
+    dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+    size_2x = int(round(126 * esc)) * S
+    min_sz = 54 * S
+    font = _cargar_fuente(size_2x)
+    while size_2x > min_sz:
+        font = _cargar_fuente(size_2x)
+        if dummy.textbbox((0, 0), txt, font=font)[2] <= max_w_2x - 220:
+            break
+        size_2x -= 8
+
+    bb = dummy.textbbox((0, 0), txt, font=font)
+    tw, th = bb[2] - bb[0], max(bb[3] - bb[1], 100)
+    pad_x, pad_y = 148, 48
+    pw = max(tw + pad_x * 2, 620)
+    ph = max(th + pad_y * 2, 220)
+    margen = 70
+    w_tot, h_tot = pw + margen * 2, ph + margen * 2
+    x0, y0, x1, y1 = margen, margen, margen + pw, margen + ph
+
+    # Sombra exterior
+    sombra = Image.new("RGBA", (w_tot, h_tot), (0, 0, 0, 0))
+    ImageDraw.Draw(sombra, "RGBA").rounded_rectangle((x0 + 8, y0 + 16, x1 + 8, y1 + 16), radius=24, fill=(0, 0, 0, 215))
+    sombra = sombra.filter(ImageFilter.GaussianBlur(radius=16))
+
+    # Degradado metalico dorado vertical + ligero brillo diagonal
+    grad_col = Image.new("RGBA", (1, ph))
+    stops = [
+        (0.00, (255, 240, 168)),
+        (0.28, (242, 198, 72)),
+        (0.55, (214, 152, 24)),
+        (0.82, (248, 206, 86)),
+        (1.00, (152, 98, 12)),
+    ]
+    col_data = []
+    for i in range(ph):
+        t = i / max(ph - 1, 1)
+        c_out = stops[-1][1]
+        for j in range(len(stops) - 1):
+            t0, c0 = stops[j]
+            t1, c1 = stops[j + 1]
+            if t0 <= t <= t1:
+                u = (t - t0) / max(t1 - t0, 1e-6)
+                c_out = (
+                    int(c0[0] + (c1[0] - c0[0]) * u),
+                    int(c0[1] + (c1[1] - c0[1]) * u),
+                    int(c0[2] + (c1[2] - c0[2]) * u),
+                )
+                break
+        col_data.append(c_out + (255,))
+    grad_col.putdata(col_data)
+    gold_fill = grad_col.resize((pw, ph), Image.Resampling.NEAREST)
+
+    mask_pl = Image.new("L", (pw, ph), 0)
+    ImageDraw.Draw(mask_pl).rounded_rectangle((0, 0, pw - 1, ph - 1), radius=24, fill=255)
+    placa = Image.new("RGBA", (w_tot, h_tot), (0, 0, 0, 0))
+    placa.paste(gold_fill, (x0, y0), mask_pl)
+
+    pd = ImageDraw.Draw(placa, "RGBA")
+    # Bisel exterior e interior + muescas decorativas laterales
+    pd.rounded_rectangle((x0, y0, x1, y1), radius=24, outline=(88, 52, 6, 255), width=10)
+    pd.rounded_rectangle((x0 + 16, y0 + 16, x1 - 16, y1 - 16), radius=16, outline=(255, 245, 196, 220), width=4)
+    pd.rounded_rectangle((x0 + 22, y0 + 22, x1 - 22, y1 - 22), radius=13, outline=(120, 74, 10, 190), width=3)
+
+    # Hojas de laurel estilizadas a izquierda y derecha
+    cy_l = (y0 + y1) // 2
+    for lado_s, bx_l in ((-1, x0 + 68), (1, x1 - 68)):
+        for k_leaf in (-2, -1, 0, 1, 2):
+            ly_l = cy_l + k_leaf * 28
+            lx_l = bx_l + lado_s * abs(k_leaf) * 5
+            pd.ellipse((lx_l - 14, ly_l - 8, lx_l + 14, ly_l + 8), fill=(116, 72, 10, 210), outline=(255, 236, 150, 180), width=2)
+
+    # Texto grabado oscuro con brillo dorado inferior
+    tx = x0 + (pw - tw) // 2 - bb[0]
+    ty = y0 + (ph - (bb[3] - bb[1])) // 2 - bb[1]
+    pd.text((tx + 2, ty + 6), txt, font=font, fill=(255, 244, 182, 230))
+    pd.text((tx, ty), txt, font=font, fill=(26, 18, 6, 255), stroke_width=4, stroke_fill=(68, 42, 6, 220))
+
+    comb = Image.alpha_composite(sombra, placa)
+    if angulo_deg:
+        comb = comb.rotate(angulo_deg, resample=Image.Resampling.BICUBIC, expand=True)
+    final_1x = comb.resize((comb.width // S, comb.height // S), Image.Resampling.LANCZOS)
+    bb_f = final_1x.getbbox()
+    if bb_f:
+        final_1x = final_1x.crop(bb_f)
+    px = max(12, min(MINIATURA_W - final_1x.width - 12, int(cx) - final_1x.width // 2))
+    py = max(12, min(MINIATURA_H - final_1x.height - 12, int(cy) - final_1x.height // 2))
+    capa = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    capa.paste(final_1x, (px, py))
+    img.alpha_composite(capa)
+
+
+def _dibujar_globo_dialogo(
+    img: Image.Image,
+    texto: str,
+    *,
+    cx: int = 330,
+    cy: int = 470,
+    max_ancho: int = 520,
+    angulo_deg: float = -3.0,
+    cola_hacia: str = "derecha",
+    escala: float = 1.0,
+) -> None:
+    """Globo de dialogo estilo comic/meme LoL ('NAM NAM', 'ESTO ES POR PERU'): blanco con borde negro y colita."""
+    palabras = (texto or "").upper().split()
+    if not palabras:
+        return
+    if len(palabras) >= 3:
+        mitad = (len(palabras) + 1) // 2
+        lineas = [" ".join(palabras[:mitad]), " ".join(palabras[mitad:])]
+    elif len(palabras) == 2 and len(" ".join(palabras)) > 11:
+        lineas = [palabras[0], palabras[1]]
+    else:
+        lineas = [" ".join(palabras)]
+
+    S = 2
+    esc = min(max(float(escala or 1.0), 0.6), 1.4)
+    max_w_2x = int(min(max_ancho * esc, MINIATURA_W - 140)) * S
+    dummy = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+    size_2x = int(round((118 if len(lineas) == 1 else 96) * esc)) * S
+    min_sz = 46 * S
+    font = _cargar_fuente(size_2x)
+    while size_2x > min_sz:
+        font = _cargar_fuente(size_2x)
+        if max(dummy.textbbox((0, 0), ln, font=font)[2] for ln in lineas) <= max_w_2x - 110:
+            break
+        size_2x -= 8
+
+    bboxes = [dummy.textbbox((0, 0), ln, font=font) for ln in lineas]
+    anchos = [bb[2] - bb[0] for bb in bboxes]
+    altos = [bb[3] - bb[1] for bb in bboxes]
+    gap_ln = 16
+    pad_x, pad_y = 66, 44
+    box_w = max(anchos) + pad_x * 2
+    box_h = sum(altos) + gap_ln * (len(lineas) - 1) + pad_y * 2
+
+    margen = 90
+    cola_extra = 85
+    w_tot = box_w + margen * 2 + cola_extra
+    h_tot = box_h + margen * 2 + cola_extra
+    bx0 = margen + (cola_extra if cola_hacia == "izquierda" else 0)
+    by0 = margen + 20
+    bx1, by1 = bx0 + box_w, by0 + box_h
+    rad = min(box_h // 2, 74)
+
+    if cola_hacia == "izquierda":
+        p_tip = (bx0 - 68, by0 + int(box_h * 0.25))
+        p_b1 = (bx0 + 26, by0 + int(box_h * 0.16))
+        p_b2 = (bx0 + 18, by0 + int(box_h * 0.50))
+    else:
+        p_tip = (bx1 + 68, by0 + int(box_h * 0.25))
+        p_b1 = (bx1 - 26, by0 + int(box_h * 0.16))
+        p_b2 = (bx1 - 18, by0 + int(box_h * 0.50))
+
+    sombra = Image.new("RGBA", (w_tot, h_tot), (0, 0, 0, 0))
+    sd = ImageDraw.Draw(sombra, "RGBA")
+    sd.rounded_rectangle((bx0 + 14, by0 + 18, bx1 + 14, by1 + 18), radius=rad, fill=(0, 0, 0, 195))
+    sd.polygon([(p_tip[0] + 14, p_tip[1] + 18), (p_b1[0] + 14, p_b1[1] + 18), (p_b2[0] + 14, p_b2[1] + 18)], fill=(0, 0, 0, 195))
+    sombra = sombra.filter(ImageFilter.GaussianBlur(radius=14))
+
+    globo = Image.new("RGBA", (w_tot, h_tot), (0, 0, 0, 0))
+    gd = ImageDraw.Draw(globo, "RGBA")
+    borde_w = 14
+    # Borde exterior negro (globo + cola)
+    gd.rounded_rectangle((bx0 - borde_w, by0 - borde_w, bx1 + borde_w, by1 + borde_w), radius=rad + borde_w, fill=(10, 12, 18, 255))
+    gd.polygon([p_tip, p_b1, p_b2], fill=(10, 12, 18, 255), outline=(10, 12, 18, 255))
+    # Relleno blanco limpio
+    gd.rounded_rectangle((bx0, by0, bx1, by1), radius=rad, fill=(252, 252, 255, 255))
+    # Cola blanca interior ligeramente metida para dejar contorno negro visible
+    if cola_hacia == "izquierda":
+        p_in = (p_tip[0] + 24, p_tip[1] + 4)
+        gd.polygon([p_in, (p_b1[0] + 10, p_b1[1] + 12), (p_b2[0] + 10, p_b2[1] - 12)], fill=(252, 252, 255, 255))
+    else:
+        p_in = (p_tip[0] - 24, p_tip[1] + 4)
+        gd.polygon([p_in, (p_b1[0] - 10, p_b1[1] + 12), (p_b2[0] - 10, p_b2[1] - 12)], fill=(252, 252, 255, 255))
+
+    cur_y = by0 + (box_h - (sum(altos) + gap_ln * (len(lineas) - 1))) // 2
+    for ln, bb, tw, th in zip(lineas, bboxes, anchos, altos):
+        tx = bx0 + (box_w - tw) // 2 - bb[0]
+        ty = cur_y - bb[1]
+        gd.text((tx, ty), ln, font=font, fill=(12, 14, 20, 255))
+        cur_y += th + gap_ln
+
+    comb = Image.alpha_composite(sombra, globo)
+    if angulo_deg:
+        comb = comb.rotate(angulo_deg, resample=Image.Resampling.BICUBIC, expand=True)
+    final_1x = comb.resize((comb.width // S, comb.height // S), Image.Resampling.LANCZOS)
+    bb_f = final_1x.getbbox()
+    if bb_f:
+        final_1x = final_1x.crop(bb_f)
+    px = max(14, min(MINIATURA_W - final_1x.width - 14, int(cx) - final_1x.width // 2))
+    py = max(14, min(MINIATURA_H - final_1x.height - 14, int(cy) - final_1x.height // 2))
+    capa = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    capa.paste(final_1x, (px, py))
+    img.alpha_composite(capa)
+
+
+def _dibujar_item_heroe(
+    img: Image.Image,
+    icono: Image.Image | None,
+    numero_txt: str | None,
+    color_glow: tuple[int, int, int] = (210, 60, 255),
+    cx: int = 360,
+    cy: int = 440,
+    size: int = 216,
+) -> None:
+    """Icono gigante de item con halo neon + numero/dato grande superpuesto (estilo Cho'Gath '17')."""
+    img.alpha_composite(_resplandor_radial((cx, cy), int(size * 1.15), color_glow, alpha_max=175))
+    img.alpha_composite(_resplandor_radial((cx, cy), int(size * 0.72), (255, 255, 255), alpha_max=95))
+
+    pad = 8
+    w_box = size + pad * 2
+    margen = 42
+    tarjeta = Image.new("RGBA", (w_box + margen * 2, w_box + margen * 2), (0, 0, 0, 0))
+    td = ImageDraw.Draw(tarjeta, "RGBA")
+    td.rounded_rectangle(
+        (margen, margen, margen + w_box, margen + w_box),
+        radius=28,
+        fill=(14, 16, 26, 250),
+        outline=(255, 255, 255, 245),
+        width=6,
+    )
+    if icono is not None:
+        ic = icono.convert("RGBA").resize((size, size), Image.Resampling.LANCZOS)
+        mask_ic = Image.new("L", (size, size), 0)
+        ImageDraw.Draw(mask_ic).rounded_rectangle((0, 0, size - 1, size - 1), radius=22, fill=255)
+        tarjeta.paste(ic, (margen + pad, margen + pad), mask_ic)
+    else:
+        # Sin item elegido: insignia interior estilizada
+        td.rounded_rectangle(
+            (margen + pad, margen + pad, margen + pad + size, margen + pad + size),
+            radius=22,
+            fill=(color_glow[0] // 3, color_glow[1] // 3, color_glow[2] // 3, 235),
+            outline=color_glow + (220,),
+            width=4,
+        )
+        f_q = _cargar_fuente(110)
+        bb_q = td.textbbox((0, 0), "OP", font=f_q)
+        td.text(
+            (margen + pad + (size - (bb_q[2] - bb_q[0])) // 2 - bb_q[0], margen + pad + (size - (bb_q[3] - bb_q[1])) // 2 - bb_q[1]),
+            "OP", font=f_q, fill=(255, 255, 255, 240),
+        )
+
+    sombra = Image.new("RGBA", tarjeta.size, (0, 0, 0, 0))
+    ImageDraw.Draw(sombra, "RGBA").rounded_rectangle(
+        (margen + 6, margen + 12, margen + w_box + 6, margen + w_box + 12),
+        radius=28,
+        fill=(0, 0, 0, 210),
+    )
+    sombra = sombra.filter(ImageFilter.GaussianBlur(radius=12))
+    comb = Image.alpha_composite(sombra, tarjeta).rotate(-4.0, resample=Image.Resampling.BICUBIC, expand=True)
+
+    capa = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    px = max(12, min(MINIATURA_W - comb.width - 12, cx - comb.width // 2))
+    py = max(12, min(MINIATURA_H - comb.height - 12, cy - comb.height // 2))
+    capa.paste(comb, (px, py))
+    img.alpha_composite(capa)
+
+    num = (numero_txt or "").upper().strip()
+    if num:
+        font_sz = 96 if len(num) <= 4 else (74 if len(num) <= 7 else 58)
+        f_num = _cargar_fuente(font_sz)
+        d = ImageDraw.Draw(img, "RGBA")
+        bb = d.textbbox((0, 0), num, font=f_num, stroke_width=8)
+        tw, th = bb[2] - bb[0], bb[3] - bb[1]
+        nx = min(MINIATURA_W - tw - 24, cx + size // 2 - tw // 2 + 12)
+        ny = min(MINIATURA_H - th - 20, cy + size // 2 - th // 2 + 14)
+        d.text((nx + 5, ny + 7), num, font=f_num, fill=(0, 0, 0, 235), stroke_width=8, stroke_fill=(0, 0, 0, 235))
+        d.text((nx, ny), num, font=f_num, fill=(255, 255, 255, 255), stroke_width=8, stroke_fill=(12, 14, 20, 255))
+
+
+def _dibujar_stats_laterales(
+    img: Image.Image,
+    badge_texto: str | None,
+    iconos_items: list[Image.Image],
+    color_acento: str = "#FFD400",
+) -> None:
+    """Dos capsulas luminosas a los costados del campeon (estilo '310 LP · 26:00')."""
+    raw = str(badge_texto or "").strip()
+    if "|" in raw:
+        izq_txt, der_txt = [p.strip().upper() for p in raw.split("|", 1)]
+    elif "·" in raw:
+        izq_txt, der_txt = [p.strip().upper() for p in raw.split("·", 1)]
+    elif raw:
+        izq_txt = raw.upper()
+        der_txt = "FULL BUILD" if len(iconos_items) >= 2 else "1V9"
+    else:
+        izq_txt = "1V9"
+        der_txt = "BUILD"
+
+    borde = _hex_a_rgba(color_acento if color_acento.upper() != "#FF3B30" else "#E6F4FF", 230)
+
+    def _capsula(texto_c: str, icono_c: Image.Image | None, lado_c: str) -> None:
+        if not texto_c:
+            return
+        fs = 74 if len(texto_c) <= 6 else (58 if len(texto_c) <= 9 else 46)
+        font = _cargar_fuente(fs)
+        d0 = ImageDraw.Draw(Image.new("RGBA", (10, 10)))
+        bb = d0.textbbox((0, 0), texto_c, font=font)
+        tw, th = bb[2] - bb[0], max(bb[3] - bb[1], 56)
+        ic_sz = 72 if icono_c is not None else 0
+        gap = 16 if icono_c is not None else 0
+        pad_x, pad_y = 26, 20
+        bw = max(230, pad_x * 2 + tw + ic_sz + gap)
+        bh = max(116, th + pad_y * 2)
+        x0 = 42 if lado_c == "izq" else MINIATURA_W - bw - 42
+        y0 = 285
+
+        sombra = Image.new("RGBA", img.size, (0, 0, 0, 0))
+        ImageDraw.Draw(sombra, "RGBA").rounded_rectangle((x0 + 4, y0 + 10, x0 + bw + 4, y0 + bh + 10), radius=20, fill=(0, 0, 0, 200))
+        sombra = sombra.filter(ImageFilter.GaussianBlur(radius=10))
+        img.alpha_composite(sombra)
+
+        d = ImageDraw.Draw(img, "RGBA")
+        d.rounded_rectangle((x0, y0, x0 + bw, y0 + bh), radius=20, fill=(12, 18, 26, 232), outline=borde, width=4)
+        cur_x = x0 + pad_x
+        if icono_c is not None:
+            ic = icono_c.convert("RGBA").resize((ic_sz, ic_sz), Image.Resampling.LANCZOS)
+            mask_ic = Image.new("L", (ic_sz, ic_sz), 0)
+            ImageDraw.Draw(mask_ic).rounded_rectangle((0, 0, ic_sz - 1, ic_sz - 1), radius=12, fill=255)
+            img.paste(ic, (cur_x, y0 + (bh - ic_sz) // 2), mask_ic)
+            cur_x += ic_sz + gap
+            d = ImageDraw.Draw(img, "RGBA")
+        else:
+            cur_x = x0 + (bw - tw) // 2
+        ty = y0 + (bh - (bb[3] - bb[1])) // 2 - bb[1]
+        d.text((cur_x + 3, ty + 4), texto_c, font=font, fill=(0, 0, 0, 220))
+        d.text((cur_x, ty), texto_c, font=font, fill=(255, 255, 255, 255))
+
+    _capsula(izq_txt, iconos_items[0] if len(iconos_items) >= 1 else None, "izq")
+    _capsula(der_txt, iconos_items[1] if len(iconos_items) >= 2 else None, "der")
+
+
+def _fondo_zoom_cara(splash: Image.Image, campeon: str, zoom: float = 2.2) -> Image.Image:
+    """Primer plano dramatico: recorte grande alrededor de la cara del campeon, difuminado y oscuro.
+    Funciona aunque el campeon este de espaldas o de perfil porque no duplica la pose completa."""
+    rgb = splash.convert("RGB")
+    w, h = rgb.size
+    fy = FACE_Y_OVERRIDES.get(normalizar_id_campeon(campeon), 0.30)
+    fx = _foco_x(rgb)
+    cw = w / max(zoom, 1.0)
+    ch = cw * MINIATURA_H / MINIATURA_W
+    if ch > h:
+        ch = float(h)
+        cw = ch * MINIATURA_W / MINIATURA_H
+    x0 = min(max(fx * w - cw / 2, 0.0), max(w - cw, 0.0))
+    y0 = min(max(fy * h - ch / 2, 0.0), max(h - ch, 0.0))
+    rec = rgb.crop((int(x0), int(y0), int(x0 + cw), int(y0 + ch))).resize((MINIATURA_W, MINIATURA_H), Image.Resampling.LANCZOS)
+    rec = rec.filter(ImageFilter.GaussianBlur(radius=5.0))
+    rec = ImageEnhance.Brightness(rec).enhance(0.45)
+    rec = ImageEnhance.Color(rec).enhance(1.15)
+    oscuro, _claro = _paleta_desde_splash(rgb, desplazar_matiz=0.0)
+    return Image.blend(Image.new("RGB", (MINIATURA_W, MINIATURA_H), oscuro), rec, 0.78)
+
+
 def renderizar_miniatura_yt(
     salida_path: str | Path,
     *,
@@ -1019,6 +1623,19 @@ def renderizar_miniatura_yt(
     usar_eco: bool = False,
     espejar_fondo: bool = False,
     guardar_preview_feed: bool = False,
+    modo_fondo: str | None = None,
+    estilo_texto: str | None = None,
+    color_texto: str | None = None,
+    color_texto2: str | None = None,
+    texto_escala: float = 1.0,
+    eco_skin_id: int | None = None,
+    eco_escala: float = 0.90,
+    eco_offset_x: int = 0,
+    eco_offset_y: int = 0,
+    eco_opacidad: float = 0.52,
+    plantilla_estilo: str | None = None,
+    texto_x: int | None = None,
+    texto_y: int | None = None,
 ) -> Path:
     """Genera una miniatura 1280x720 lista para YouTube usando assets reales."""
     if cache_dir is not None:
@@ -1032,6 +1649,24 @@ def renderizar_miniatura_yt(
     pl = dict(PLANTILLAS_DEFAULT[0])
     if plantilla:
         pl.update(plantilla)
+    est_pl = str(plantilla_estilo or "clasica").strip().lower()
+    if est_pl not in _CLAVES_PLANTILLA_ESTILO:
+        est_pl = "clasica"
+    color_user_explicito = bool(color_texto and str(color_texto).strip().lower() != "auto")
+    if color_user_explicito:
+        pl["color_texto"] = str(color_texto).strip()
+    color2_eff = str(color_texto2).strip() if color_texto2 and str(color_texto2).strip().lower() != "auto" else None
+    if est_pl == "bicolor_abajo":
+        if not color_user_explicito:
+            pl["color_texto"] = "#FFFFFF"
+        if color2_eff is None:
+            color2_eff = "#00E5FF"
+    modo_bg = str(modo_fondo or ("eco" if usar_eco else "limpio")).strip().lower()
+    if modo_bg not in MODOS_FONDO:
+        modo_bg = "eco" if usar_eco else "limpio"
+    usar_eco = modo_bg in ("eco", "eco_espejado", "eco_otra_skin", "eco_rival", "eco_neon")
+    kw_txt = {"estilo": estilo_texto, "color2_hex": color2_eff, "escala": texto_escala}
+    pos_libre_eff = (int(texto_x), int(texto_y)) if (texto_x is not None and texto_y is not None) else None
 
     splash_champ = descargar_splash_campeon(campeon, cache, centered=True, skin_id=skin_id)
     splash_rival = descargar_splash_campeon(rival, cache, centered=True) if rival else None
@@ -1058,11 +1693,78 @@ def renderizar_miniatura_yt(
 
     if usa_fondo_externo and fondo is not None:
         fondo = _cover_resize(fondo, MINIATURA_W, MINIATURA_H, focal_x=0.5, focal_y=0.22)
-        fondo = fondo.filter(ImageFilter.GaussianBlur(radius=4.5))
-        fondo = ImageEnhance.Brightness(fondo).enhance(0.75)
-        fondo = ImageEnhance.Color(fondo).enhance(1.15)
+        if est_pl == "momento_clave" or modo_bg == "frame_vod":
+            fondo = fondo.filter(ImageFilter.GaussianBlur(radius=1.6))
+            fondo = ImageEnhance.Brightness(fondo).enhance(0.88)
+            fondo = ImageEnhance.Contrast(fondo).enhance(1.10)
+            fondo = ImageEnhance.Color(fondo).enhance(1.18)
+        else:
+            fondo = fondo.filter(ImageFilter.GaussianBlur(radius=4.5))
+            fondo = ImageEnhance.Brightness(fondo).enhance(0.75)
+            fondo = ImageEnhance.Color(fondo).enhance(1.15)
+    elif est_pl == "momento_clave" and splash_champ is not None:
+        # Sin VOD disponible (ej. creador rapido): fallback dramatico de primer plano
+        fondo = _fondo_zoom_cara(splash_champ, campeon=campeon, zoom=1.8)
     elif usar_eco and splash_champ is not None:
-        fondo = _crear_fondo_eco(splash_champ, campeon=campeon, face=(400, 400), scale=1.3)
+        lado_prev = pl.get("lado_sujeto", "derecha")
+        face_eco = (820, 370) if lado_prev == "izquierda" else (460, 370)
+        eco_champ = campeon
+        splash_eco = splash_champ
+        if modo_bg == "eco_espejado":
+            splash_eco = splash_champ.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        elif modo_bg == "eco_otra_skin":
+            try:
+                target_sk = (
+                    int(eco_skin_id)
+                    if eco_skin_id is not None and str(eco_skin_id).strip().lower() not in ("", "auto")
+                    else None
+                )
+            except (TypeError, ValueError):
+                target_sk = None
+            if target_sk is None or int(target_sk) == int(skin_id):
+                try:
+                    sks = listar_skins_campeon(campeon, cache)
+                    alts = [int(n) for n, _nm in sks if int(n) != int(skin_id)]
+                    target_sk = alts[0] if alts else (0 if int(skin_id) != 0 else None)
+                except Exception:
+                    target_sk = 0 if int(skin_id) != 0 else None
+            if target_sk is not None and int(target_sk) != int(skin_id):
+                alt_im = descargar_splash_campeon(campeon, cache, centered=True, skin_id=int(target_sk))
+                if alt_im is not None:
+                    splash_eco = alt_im.transpose(Image.Transpose.FLIP_LEFT_RIGHT) if espejar_fondo else alt_im
+        elif modo_bg == "eco_rival":
+            if splash_rival is not None and rival:
+                splash_eco = splash_rival
+                eco_champ = rival
+            else:
+                splash_eco = splash_champ.transpose(Image.Transpose.FLIP_LEFT_RIGHT)
+        eco_sc = min(max(float(eco_escala or 0.90), 0.50), 1.40)
+        eco_op = min(max(float(eco_opacidad if eco_opacidad is not None else 0.52), 0.15), 0.95)
+        eco_ox = int(min(max(int(eco_offset_x or 0), -400), 400))
+        eco_oy = int(min(max(int(eco_offset_y or 0), -250), 250))
+        if modo_bg == "eco_neon":
+            fondo = _crear_fondo_eco_neon(
+                splash_eco,
+                campeon=eco_champ,
+                face=face_eco,
+                scale=eco_sc,
+                opacidad=max(eco_op, 0.35),
+                offset_x=eco_ox,
+                offset_y=eco_oy,
+                color_acento=color_texto if color_user_explicito else pl.get("color_acento"),
+            )
+        else:
+            fondo = _crear_fondo_eco(
+                splash_eco,
+                campeon=eco_champ,
+                face=face_eco,
+                scale=eco_sc,
+                opacidad=eco_op,
+                offset_x=eco_ox,
+                offset_y=eco_oy,
+            )
+    elif modo_bg == "zoom_cara" and splash_champ is not None:
+        fondo = _fondo_zoom_cara(splash_champ, campeon=campeon)
     elif splash_champ is not None:
         fondo = _fondo_base_limpio(splash_champ, blur_radio=12.0, brillo=0.38)
     else:
@@ -1125,20 +1827,95 @@ def renderizar_miniatura_yt(
         py = MINIATURA_H - pegado.height + 24
         lienzo.paste(pegado, (px, py), pegado)
     elif splash_champ is not None:
-        panel = _panel_fundido_lateral(splash_champ, ancho=800, alto=MINIATURA_H, lado=lado)
-        px = 480 if lado == "derecha" else 0
-        lienzo.paste(panel, (px, 0), panel)
+        if est_pl in ("bicolor_abajo", "stats_laterales", "placa_dorada"):
+            # Campeon centrado a pantalla completa (estilo "ESTA ROTISIMO" / "310 LP · 26:00")
+            full_c = _cover_resize(splash_champ.convert("RGB"), MINIATURA_W, MINIATURA_H, focal_x=0.5, focal_y=0.20)
+            full_c = ImageEnhance.Color(full_c).enhance(1.16)
+            full_c = ImageEnhance.Contrast(full_c).enhance(1.10)
+            full_c = full_c.filter(ImageFilter.UnsharpMask(radius=1.5, percent=85, threshold=2))
+            lienzo = _aplicar_vineta_suave(full_c, lado_oscuro=lado_oscuro)
+        elif est_pl == "momento_clave" and usa_fondo_externo:
+            # En momento clave con frame real del VOD, el campeon va mas sutil a un borde sin tapar la jugada
+            panel_mc = _panel_fundido_lateral(splash_champ, ancho=540, alto=MINIATURA_H, lado=lado, fade_ratio=0.45)
+            arr_mc = panel_mc.getchannel("A").point(lambda v: int(v * 0.86))
+            panel_mc.putalpha(arr_mc)
+            lienzo.paste(panel_mc, (MINIATURA_W - panel_mc.width if lado == "derecha" else 0, 0), panel_mc)
+        elif usar_eco and lado in ("derecha", "izquierda"):
+            # Sombra suave de oclusion detras del borde interno del campeon para mandar el eco atras
+            sombra_sep = Image.new("RGBA", (MINIATURA_W, MINIATURA_H), (0, 0, 0, 0))
+            ds = ImageDraw.Draw(sombra_sep)
+            if lado == "derecha":
+                ds.rectangle((500, 0, 610, MINIATURA_H), fill=(4, 6, 14, 115))
+            else:
+                ds.rectangle((670, 0, 780, MINIATURA_H), fill=(4, 6, 14, 115))
+            sombra_sep = sombra_sep.filter(ImageFilter.GaussianBlur(radius=26))
+            lienzo.alpha_composite(sombra_sep)
+            panel = _panel_fundido_lateral(splash_champ, ancho=820, alto=MINIATURA_H, lado=lado, fade_ratio=0.20)
+            px = MINIATURA_W - panel.width if lado == "derecha" else 0
+            lienzo.paste(panel, (px, 0), panel)
+        else:
+            panel = _panel_fundido_lateral(splash_champ, ancho=800, alto=MINIATURA_H, lado=lado)
+            px = 480 if lado == "derecha" else 0
+            lienzo.paste(panel, (px, 0), panel)
 
-    # 3) Texto principal con supersampling 2x
+    # 3) Texto principal con supersampling 2x (o globo de dialogo)
     pos_txt = posicion_texto or pl.get("posicion_texto", "auto")
     ancho_txt = int(max_ancho_texto) if max_ancho_texto is not None else TEXTO_ANCHO_MAX
-    if facecam_opaca:
+    if facecam_opaca and pos_libre_eff is None:
         pos_txt = "arriba_izq"
+    elif est_pl in ("bicolor_abajo", "momento_clave") and (not posicion_texto or posicion_texto == "auto") and pos_libre_eff is None:
+        pos_txt = "abajo_centro"
+    elif est_pl == "stats_laterales" and (not posicion_texto or posicion_texto == "auto") and pos_libre_eff is None:
+        pos_txt = "abajo_centro"
     elif pos_txt == "auto":
         pos_txt = "arriba_der" if lado == "izquierda" else "arriba_izq"
+        if max_ancho_texto is None and lado in ("derecha", "izquierda") and sujeto_png is None:
+            # Auto real: medir el espacio libre antes de chocar con la cara/cuerpo del campeon
+            try:
+                _lado_a, ancho_txt = analizar_zona_texto(lienzo, lado_forzado=pos_txt)
+            except Exception:
+                ancho_txt = TEXTO_ANCHO_MAX
     color_txt = pl.get("color_texto", "#FFD400")
     ang = pl.get("angulo_texto", -2.5) if angulo_texto is None else angulo_texto
-    if facecam_opaca:
+    if est_pl == "placa_dorada":
+        px_d, py_d = pos_libre_eff if pos_libre_eff is not None else (MINIATURA_W // 2, 578)
+        _dibujar_placa_dorada(
+            lienzo,
+            texto,
+            cx=px_d,
+            cy=py_d,
+            max_ancho=780,
+            angulo_deg=ang if angulo_texto is not None else 0.0,
+            escala=texto_escala,
+        )
+    elif est_pl == "globo_dialogo":
+        gx_def = 330 if lado != "izquierda" else MINIATURA_W - 330
+        gy_def = 430 if not facecam_opaca else 180
+        gx, gy = pos_libre_eff if pos_libre_eff is not None else (gx_def, gy_def)
+        _dibujar_globo_dialogo(
+            lienzo,
+            texto,
+            cx=gx,
+            cy=gy,
+            max_ancho=540,
+            angulo_deg=ang,
+            cola_hacia="izquierda" if lado == "izquierda" else "derecha",
+            escala=texto_escala,
+        )
+    elif pos_libre_eff is not None:
+        _dibujar_texto_impacto_2x(
+            lienzo,
+            texto,
+            48,
+            42,
+            min(ancho_txt + 120, MINIATURA_W - 120),
+            color_hex=color_txt,
+            alinear="center",
+            angulo=ang,
+            pos_libre=pos_libre_eff,
+            **kw_txt,
+        )
+    elif facecam_opaca:
         _dibujar_texto_impacto_2x(
             lienzo,
             texto,
@@ -1149,31 +1926,59 @@ def renderizar_miniatura_yt(
             alinear="left",
             angulo=ang,
             max_size_1x=112,
+            **kw_txt,
         )
-    elif pos_txt == "abajo_centro":
+    elif pos_txt in ("abajo_centro", "abajo_izq", "abajo_der"):
+        alin_ab = {"abajo_centro": "center", "abajo_izq": "left", "abajo_der": "right"}[pos_txt]
         _dibujar_texto_impacto_2x(
             lienzo,
             texto,
-            190,
+            190 if alin_ab == "center" else 48,
             22,
-            MINIATURA_W - 380,
+            MINIATURA_W - 380 if alin_ab == "center" else ancho_txt,
             color_hex=color_txt,
-            alinear="center",
+            alinear=alin_ab,
             angulo=ang,
             desde_abajo=True,
-            max_size_1x=114,
+            max_size_1x=126 if est_pl == "bicolor_abajo" else 114,
+            **kw_txt,
+        )
+    elif pos_txt == "centro_centro":
+        _dibujar_texto_impacto_2x(
+            lienzo, texto, 60, 0, MINIATURA_W - 200, color_hex=color_txt, alinear="center", angulo=ang,
+            centro_vertical=True, **kw_txt,
         )
     elif pos_txt == "arriba_centro":
-        _dibujar_texto_impacto_2x(lienzo, texto, 60, 34, MINIATURA_W - 120, color_hex=color_txt, alinear="center", angulo=ang)
+        _dibujar_texto_impacto_2x(lienzo, texto, 60, 34, MINIATURA_W - 120, color_hex=color_txt, alinear="center", angulo=ang, **kw_txt)
     elif pos_txt == "arriba_der":
-        _dibujar_texto_impacto_2x(lienzo, texto, MINIATURA_W - ancho_txt - 48, 42, ancho_txt, color_hex=color_txt, alinear="right", angulo=-ang)
+        _dibujar_texto_impacto_2x(lienzo, texto, MINIATURA_W - ancho_txt - 48, 42, ancho_txt, color_hex=color_txt, alinear="right", angulo=-ang, **kw_txt)
+    elif pos_txt == "centro_der":
+        _dibujar_texto_impacto_2x(lienzo, texto, MINIATURA_W - ancho_txt - 48, 140, ancho_txt, color_hex=color_txt, alinear="right", angulo=-ang, **kw_txt)
     elif pos_txt == "centro_izq":
-        _dibujar_texto_impacto_2x(lienzo, texto, 48, 140, ancho_txt, color_hex=color_txt, alinear="left", angulo=ang)
+        _dibujar_texto_impacto_2x(lienzo, texto, 48, 140, ancho_txt, color_hex=color_txt, alinear="left", angulo=ang, **kw_txt)
     else:
-        _dibujar_texto_impacto_2x(lienzo, texto, 48, 42, ancho_txt, color_hex=color_txt, alinear="left", angulo=ang)
+        _dibujar_texto_impacto_2x(lienzo, texto, 48, 42, ancho_txt, color_hex=color_txt, alinear="left", angulo=ang, **kw_txt)
 
-    # 4) Zona inferior izquierda (0 a 4 items + KDA/stat)
-    if pl.get("mostrar_badge", True):
+    # 4) Zona de items / stats segun plantilla
+    if est_pl == "item_heroe":
+        glow_ih = _paleta_desde_splash(splash_champ, desplazar_matiz=0.0)[1] if splash_champ is not None else (210, 60, 255)
+        cx_ih = 360 if lado != "izquierda" else MINIATURA_W - 360
+        _dibujar_item_heroe(
+            lienzo,
+            iconos_items[0] if iconos_items else None,
+            badge_texto or ("1V9" if not iconos_items else None),
+            color_glow=glow_ih,
+            cx=cx_ih,
+            cy=470,
+        )
+    elif est_pl == "stats_laterales":
+        _dibujar_stats_laterales(
+            lienzo,
+            badge_texto=badge_texto,
+            iconos_items=iconos_items,
+            color_acento=pl.get("color_acento", "#FFD400"),
+        )
+    elif pl.get("mostrar_badge", True) and est_pl not in ("bicolor_abajo", "globo_dialogo", "placa_dorada"):
         _dibujar_zona_inferior_izq(
             lienzo,
             badge_texto=badge_texto,
@@ -1451,6 +2256,7 @@ def _renderizar_una_variante_pack(
     vod_segundo: float = 120.0,
     cache_dir: Path | None = None,
     guardar_preview_feed: bool = True,
+    estilo_global: dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     ang = str(spec["angulo"])
     clave = str(spec["clave"])
@@ -1480,6 +2286,52 @@ def _renderizar_una_variante_pack(
         usar_eco_v = True
         espejar_v = True
 
+    # Heredar el estilo del creador de arriba (eco, volteo, posicion, letra) para que el pack sea consistente
+    eg = dict(estilo_global or {})
+    modo_g = str(eg.get("modo_fondo") or "").strip().lower()
+    modo_v = modo_g if modo_g in MODOS_FONDO else ("eco" if usar_eco_v else "limpio")
+    if bool(eg.get("espejar_fondo")):
+        espejar_v = not espejar_v
+    pos_g = str(eg.get("posicion_texto") or "").strip()
+    if pos_g and pos_g != "auto":
+        pl["posicion_texto"] = pos_g
+    ang_g = eg.get("angulo_texto")
+    try:
+        esc_g = float(eg.get("texto_escala") or 1.0)
+    except (TypeError, ValueError):
+        esc_g = 1.0
+    try:
+        eco_sc_g = float(eg.get("eco_escala") if eg.get("eco_escala") is not None else 0.90)
+    except (TypeError, ValueError):
+        eco_sc_g = 0.90
+    try:
+        eco_op_g = float(eg.get("eco_opacidad") if eg.get("eco_opacidad") is not None else 0.52)
+    except (TypeError, ValueError):
+        eco_op_g = 0.52
+    try:
+        eco_ox_g = int(eg.get("eco_offset_x") or 0)
+    except (TypeError, ValueError):
+        eco_ox_g = 0
+    try:
+        eco_oy_g = int(eg.get("eco_offset_y") or 0)
+    except (TypeError, ValueError):
+        eco_oy_g = 0
+    eco_sk_raw = eg.get("eco_skin_id")
+    try:
+        eco_sk_g = int(eco_sk_raw) if eco_sk_raw is not None and str(eco_sk_raw).strip() not in ("", "auto") else None
+    except (TypeError, ValueError):
+        eco_sk_g = None
+    est_pl_raw = str(eg.get("plantilla_estilo") or "clasica").strip().lower()
+    est_pl_g = est_pl_raw if est_pl_raw in _CLAVES_PLANTILLA_ESTILO else "clasica"
+    try:
+        tx_g = int(eg["texto_x"]) if eg.get("texto_x") is not None else None
+        ty_g = int(eg["texto_y"]) if eg.get("texto_y") is not None else None
+    except (TypeError, ValueError):
+        tx_g, ty_g = None, None
+    usa_vod_v = bool(vod_path and (modo_v == "frame_vod" or est_pl_g == "momento_clave"))
+    usa_items_v = bool(spec["usa_items"] or est_pl_g in ("item_heroe", "stats_laterales"))
+    usa_badge_v = bool(spec["usa_badge"] or est_pl_g in ("item_heroe", "stats_laterales"))
+
     salida_jpg = out_dir / f"{pref}_{ang}_{clave}.jpg"
     renderizar_miniatura_yt(
         salida_jpg,
@@ -1487,9 +2339,9 @@ def _renderizar_una_variante_pack(
         texto=texto_v,
         skin_id=skin_id,
         rival=rival_v,
-        badge_texto=badge_texto if spec["usa_badge"] else None,
-        item_ids=list(item_ids or []) if spec["usa_items"] else [],
-        vod_path=None,
+        badge_texto=badge_texto if usa_badge_v else None,
+        item_ids=list(item_ids or []) if usa_items_v else [],
+        vod_path=vod_path if usa_vod_v else None,
         vod_segundo=vod_segundo,
         reaccion_png=reaccion_png if spec["usa_reaccion"] else None,
         plantilla=pl,
@@ -1497,6 +2349,20 @@ def _renderizar_una_variante_pack(
         usar_eco=usar_eco_v,
         espejar_fondo=espejar_v,
         guardar_preview_feed=guardar_preview_feed,
+        modo_fondo=modo_v,
+        estilo_texto=eg.get("estilo_texto"),
+        color_texto=eg.get("color_texto"),
+        color_texto2=eg.get("color_texto2"),
+        angulo_texto=float(ang_g) if isinstance(ang_g, (int, float)) else None,
+        texto_escala=esc_g,
+        eco_skin_id=eco_sk_g,
+        eco_escala=eco_sc_g,
+        eco_offset_x=eco_ox_g,
+        eco_offset_y=eco_oy_g,
+        eco_opacidad=eco_op_g,
+        plantilla_estilo=est_pl_g,
+        texto_x=tx_g,
+        texto_y=ty_g,
     )
     tam = salida_jpg.stat().st_size if salida_jpg.is_file() else 0
     if tam > YOUTUBE_THUMB_MAX_BYTES:
@@ -1522,6 +2388,8 @@ def _renderizar_una_variante_pack(
         "preview": prev_jpg.name if prev_jpg.is_file() else "",
         "tamano_bytes": int(tam),
     }
+    if eg:
+        manifiesto_item["estilo"] = dict(eg)
     return entry, manifiesto_item
 
 
@@ -1542,6 +2410,7 @@ def generar_variante_miniatura_dinamica(
     cache_dir: Path | None = None,
     config: dict | None = None,
     guardar_preview_feed: bool = True,
+    estilo_global: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Regenera una sola variante (A, B o C) y actualiza atómicamente <prefijo>_pack_dinamico.json."""
     ang_norm = str(angulo or "").strip().upper()
@@ -1579,6 +2448,7 @@ def generar_variante_miniatura_dinamica(
         vod_segundo=vod_segundo,
         cache_dir=cache_dir,
         guardar_preview_feed=guardar_preview_feed,
+        estilo_global=estilo_global,
     )
 
     manifiesto_path = out_dir / f"{pref}_pack_dinamico.json"
@@ -1627,6 +2497,8 @@ def generar_pack_miniaturas_dinamicas(
     usar_ia: bool = False,
     config: dict | None = None,
     guardar_preview_feed: bool = True,
+    estilo_global: dict[str, Any] | None = None,
+    estilos_por_angulo: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Genera un pack de 3 miniaturas (A comunidad, B técnica, C curiosidad) + manifiesto JSON."""
     out_dir = Path(carpeta_salida)
@@ -1653,6 +2525,10 @@ def generar_pack_miniaturas_dinamicas(
 
     for spec in ANGULOS_MINIATURA_DINAMICA:
         ang = str(spec["angulo"])
+        est_card = dict(estilo_global or {})
+        ov_ang = (estilos_por_angulo or {}).get(ang)
+        if isinstance(ov_ang, dict) and ov_ang:
+            est_card.update(ov_ang)
         entry, manifiesto_item = _renderizar_una_variante_pack(
             out_dir,
             pref,
@@ -1668,6 +2544,7 @@ def generar_pack_miniaturas_dinamicas(
             vod_segundo=vod_segundo,
             cache_dir=cache_dir,
             guardar_preview_feed=guardar_preview_feed,
+            estilo_global=est_card or None,
         )
         resultados.append(entry)
         manifiesto_items.append(manifiesto_item)

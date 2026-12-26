@@ -36,6 +36,8 @@ from gameplay_largo import (
     renderizar_partida_larga,
 )
 from generador_miniatura_yt import (
+    PLANTILLAS_ESTILO,
+    buscar_items_bilingue,
     cargar_catalogo_items,
     eliminar_reaccion_favorita,
     generar_pack_miniaturas_dinamicas,
@@ -998,7 +1000,15 @@ def _construir_panel_miniatura_partida(
         "timer": None,
         "seq": 0,
         "campeon": str(cfg_prev.get("campeon") or campeon),
+        "campeones_map": {},  # dict[cid, nombre]
+        "campeones_por_texto": {},  # dict[lower, cid]
         "catalogo_items": {},  # dict[str, str]
+        "catalogo_items_en": {},  # dict[str, str] (busqueda bilingue)
+        "texto_x": cfg_prev.get("texto_x"),
+        "texto_y": cfg_prev.get("texto_y"),
+        "plantilla_estilo": str(cfg_prev.get("plantilla_estilo") or "clasica"),
+        "color_texto": str(cfg_prev.get("color_texto") or "auto"),
+        "color_texto2": str(cfg_prev.get("color_texto2") or "auto"),
         "item_ids": [str(x) for x in (cfg_prev.get("item_ids") or [])][:4],
         "assets_cargados": False,
         "generando": False,
@@ -1006,8 +1016,14 @@ def _construir_panel_miniatura_partida(
 
     dd_campeon = ft.Dropdown(
         label="Campeón",
+        hint_text="Buscar campeón...",
+        leading_icon=ft.Icons.SEARCH,
         value=str(estado_m["campeon"]),
         options=[ft.DropdownOption(key=str(estado_m["campeon"]), text=str(estado_m["campeon"]))],
+        editable=True,
+        enable_filter=True,
+        enable_search=True,
+        menu_height=280,
         filled=True,
         fill_color=SURFACE_ALT,
         border={
@@ -1016,7 +1032,7 @@ def _construir_panel_miniatura_partida(
         },
         text_size=12.5,
         label_style=ft.TextStyle(size=11.5, color=MUTED),
-        width=180,
+        width=215,
         dense=True,
         visible=permitir_elegir_campeon,
     )
@@ -1034,12 +1050,12 @@ def _construir_panel_miniatura_partida(
         text_size=12.5,
         label_style=ft.TextStyle(size=11.5, color=MUTED),
         dense=True,
-        expand=True,
+        expand=3,
     )
 
     txt_badge = ft.TextField(
-        label="Recuadro inferior (KDA, FULL BUILD, dato o vacío)",
-        hint_text=f"Ej: {kda_str}, FULL BUILD, 1V9, 100% WINRATE...",
+        label="Recuadro (KDA / dato)",
+        hint_text=f"Ej: {kda_str}, FULL BUILD, 1V9...",
         value=str(cfg_prev.get("badge_texto", kda_str)),
         filled=True,
         fill_color=SURFACE_ALT,
@@ -1050,13 +1066,14 @@ def _construir_panel_miniatura_partida(
         text_size=12.5,
         label_style=ft.TextStyle(size=11.5, color=MUTED),
         dense=True,
-        expand=True,
+        expand=2,
     )
 
     dd_skin = ft.Dropdown(
         label="Skin",
         value=str(cfg_prev.get("skin_id", 0)),
         options=[ft.DropdownOption(key="0", text="Base")],
+        menu_height=280,
         filled=True,
         fill_color=SURFACE_ALT,
         border={
@@ -1069,42 +1086,249 @@ def _construir_panel_miniatura_partida(
         dense=True,
     )
 
-    dd_posicion = ft.Dropdown(
-        label="Posición del texto",
-        value=str(cfg_prev.get("posicion_texto", "auto")),
-        options=[
-            ft.DropdownOption(key="auto", text="Auto"),
-            ft.DropdownOption(key="arriba_izq", text="Arriba izquierda"),
-            ft.DropdownOption(key="arriba_der", text="Arriba derecha"),
-            ft.DropdownOption(key="arriba_centro", text="Arriba centro"),
-            ft.DropdownOption(key="centro_izq", text="Centro izquierda"),
-        ],
+    _estilo_dd = dict(
         filled=True,
         fill_color=SURFACE_ALT,
         border={
             ft.ControlState.DEFAULT: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
             ft.ControlState.FOCUSED: ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1.5, GOLD)),
         },
-        text_size=12.5,
-        label_style=ft.TextStyle(size=11.5, color=MUTED),
-        width=195,
+        text_size=12,
+        label_style=ft.TextStyle(size=11, color=MUTED),
         dense=True,
+    )
+    _COLORES_TXT = (
+        ("#FFD400", "Amarillo"),
+        ("#FFFFFF", "Blanco"),
+        ("#00E5FF", "Cian"),
+        ("#FF3B30", "Rojo"),
+        ("#39FF14", "Verde neón"),
+        ("#B388FF", "Violeta"),
+        ("#FF8A00", "Naranja"),
+    )
+
+    # Selector visual compacto de las 7 plantillas (pills limpios con icono en 1 sola fila)
+    _PLANTILLAS_META = (
+        ("clasica", "Clásica", ft.Icons.VIEW_SIDEBAR_OUTLINED, "Campeón lateral + texto + ítems"),
+        ("bicolor_abajo", "Bicolor", ft.Icons.TEXT_FIELDS, "Campeón centrado + texto grande en 2 colores abajo"),
+        ("globo_dialogo", "Globo", ft.Icons.CHAT_BUBBLE_OUTLINE, "Bocadillo de diálogo estilo meme / reacción"),
+        ("item_heroe", "Ítem", ft.Icons.AUTO_AWESOME, "Ítem gigante con halo neón + número"),
+        ("stats_laterales", "Stats", ft.Icons.VIEW_COLUMN_OUTLINED, "Dos cápsulas de stats a los costados"),
+        ("momento_clave", "VOD", ft.Icons.PLAY_CIRCLE_OUTLINE, "Frame real de tu partida de fondo"),
+        ("placa_dorada", "FINAL", ft.Icons.WORKSPACE_PREMIUM_OUTLINED, "Placa metálica dorada abajo"),
+    )
+
+    tarjetas_plantilla: dict[str, ft.Container] = {}
+    _iconos_plantilla: dict[str, ft.Icon] = {}
+    _textos_plantilla: dict[str, ft.Text] = {}
+
+    def _pintar_galeria_plantillas() -> None:
+        actual_pl = str(estado_m.get("plantilla_estilo") or "clasica")
+        for kp, card_pl in tarjetas_plantilla.items():
+            sel = kp == actual_pl
+            card_pl.border = ft.Border.all(1.5 if sel else 1, GOLD if sel else BORDER)
+            card_pl.bgcolor = ft.Colors.with_opacity(0.16, GOLD) if sel else SURFACE_ALT
+            if kp in _iconos_plantilla:
+                _iconos_plantilla[kp].color = GOLD if sel else MUTED
+            if kp in _textos_plantilla:
+                _textos_plantilla[kp].color = TEXT if sel else MUTED
+                _textos_plantilla[kp].weight = ft.FontWeight.W_600 if sel else ft.FontWeight.W_400
+
+    def _elegir_plantilla(clave_pl: str) -> None:
+        estado_m["plantilla_estilo"] = clave_pl
+        _pintar_galeria_plantillas()
+        _programar_preview(inmediato=True)
+
+    for _kp, _nom_pl, _ico_pl, _tip_pl in _PLANTILLAS_META:
+        _ic_w = ft.Icon(_ico_pl, size=14, color=MUTED)
+        _tx_w = ft.Text(_nom_pl, size=11.5, color=MUTED)
+        _iconos_plantilla[_kp] = _ic_w
+        _textos_plantilla[_kp] = _tx_w
+        tarjetas_plantilla[_kp] = ft.Container(
+            padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+            border_radius=16,
+            ink=True,
+            tooltip=_tip_pl,
+            data=f"plantilla:{_kp}",
+            on_click=lambda _e, kp=_kp: _elegir_plantilla(kp),
+            content=ft.Row([_ic_w, _tx_w], spacing=5, tight=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        )
+    _pintar_galeria_plantillas()
+
+    galeria_plantillas = ft.Column(
+        [
+            ft.Text("Estilo de portada", size=11, color=MUTED),
+            ft.Row(list(tarjetas_plantilla.values()), spacing=6, run_spacing=6, wrap=True),
+        ],
+        spacing=5,
+        tight=True,
+    )
+
+    _modo_fondo_prev = str(cfg_prev.get("modo_fondo") or ("eco" if cfg_prev.get("usar_eco") else "limpio"))
+    dd_fondo = ft.Dropdown(
+        label="Fondo",
+        value=_modo_fondo_prev,
+        options=[
+            ft.DropdownOption(key="limpio", text="Limpio (desenfocado)"),
+            ft.DropdownOption(key="eco", text="Eco clásico"),
+            ft.DropdownOption(key="eco_espejado", text="Eco espejado"),
+            ft.DropdownOption(key="eco_otra_skin", text="Eco otra skin"),
+            ft.DropdownOption(key="eco_rival", text="Eco del rival"),
+            ft.DropdownOption(key="eco_neon", text="Eco neón (contornos)"),
+            ft.DropdownOption(key="zoom_cara", text="Zoom a la cara"),
+            ft.DropdownOption(key="frame_vod", text="Frame del VOD"),
+        ],
+        width=205,
+        **_estilo_dd,
+    )
+    dd_eco_skin = ft.Dropdown(
+        label="Skin del eco",
+        value=str(cfg_prev.get("eco_skin_id") or "auto"),
+        options=[ft.DropdownOption(key="auto", text="Automática")],
+        menu_height=260,
+        width=195,
+        visible=(_modo_fondo_prev == "eco_otra_skin"),
+        **_estilo_dd,
+    )
+    try:
+        _eco_sc_prev = float(cfg_prev.get("eco_escala", 0.90))
+    except (TypeError, ValueError):
+        _eco_sc_prev = 0.90
+    try:
+        _eco_op_prev = float(cfg_prev.get("eco_opacidad", 0.52))
+    except (TypeError, ValueError):
+        _eco_op_prev = 0.52
+    try:
+        _eco_ox_prev = int(cfg_prev.get("eco_offset_x", 0))
+    except (TypeError, ValueError):
+        _eco_ox_prev = 0
+    try:
+        _eco_oy_prev = int(cfg_prev.get("eco_offset_y", 0))
+    except (TypeError, ValueError):
+        _eco_oy_prev = 0
+    sl_eco_escala = ft.Slider(
+        min=0.5, max=1.4, divisions=18, value=min(max(_eco_sc_prev, 0.5), 1.4), label="{value}x",
+        active_color=GOLD, inactive_color=BORDER, thumb_color=GOLD, expand=True,
+    )
+    sl_eco_opacidad = ft.Slider(
+        min=0.15, max=0.95, divisions=16, value=min(max(_eco_op_prev, 0.15), 0.95), label="{value}",
+        active_color=GOLD, inactive_color=BORDER, thumb_color=GOLD, expand=True,
+    )
+    sl_eco_ox = ft.Slider(
+        min=-300, max=300, divisions=60, value=min(max(float(_eco_ox_prev), -300.0), 300.0), label="{value}px",
+        active_color=GOLD, inactive_color=BORDER, thumb_color=GOLD, expand=True,
+    )
+    sl_eco_oy = ft.Slider(
+        min=-200, max=200, divisions=40, value=min(max(float(_eco_oy_prev), -200.0), 200.0), label="{value}px",
+        active_color=GOLD, inactive_color=BORDER, thumb_color=GOLD, expand=True,
+    )
+    row_ajustes_eco = ft.Container(
+        bgcolor=SURFACE,
+        border=ft.Border.all(1, BORDER),
+        border_radius=8,
+        padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+        visible=_modo_fondo_prev.startswith("eco"),
+        content=ft.Column(
+            [
+                ft.Row(
+                    [
+                        dd_eco_skin,
+                        ft.Container(expand=True, content=ft.Row([ft.Text("Escala", size=11, color=MUTED, width=48), sl_eco_escala], spacing=2)),
+                        ft.Container(expand=True, content=ft.Row([ft.Text("Opacidad", size=11, color=MUTED, width=54), sl_eco_opacidad], spacing=2)),
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                ft.Row(
+                    [
+                        ft.Container(expand=True, content=ft.Row([ft.Text("Mover X", size=11, color=MUTED, width=48), sl_eco_ox], spacing=2)),
+                        ft.Container(expand=True, content=ft.Row([ft.Text("Mover Y", size=11, color=MUTED, width=54), sl_eco_oy], spacing=2)),
+                    ],
+                    spacing=8,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+            ],
+            spacing=2,
+            tight=True,
+        ),
+    )
+    dd_estilo_txt = ft.Dropdown(
+        label="Estilo de letra",
+        value=str(cfg_prev.get("estilo_texto") or "bicolor"),
+        options=[
+            ft.DropdownOption(key="bicolor", text="Bicolor (2ª línea)"),
+            ft.DropdownOption(key="solido", text="Sólido"),
+            ft.DropdownOption(key="degradado", text="Degradado"),
+        ],
+        width=175,
+        **_estilo_dd,
+    )
+
+    # Paleta visual de circulos clicables para Color 1 y Color 2 (mas simple que 2 dropdowns de texto)
+    swatches_color: dict[str, dict[str, ft.Container]] = {"color_texto": {}, "color_texto2": {}}
+
+    def _pintar_swatches(clave_col: str) -> None:
+        actual_c = str(estado_m.get(clave_col) or "auto")
+        for val_c, circ in swatches_color[clave_col].items():
+            sel = val_c.lower() == actual_c.lower()
+            circ.border = ft.Border.all(2.5 if sel else 1, GOLD if sel else BORDER)
+
+    def _elegir_color(clave_col: str, valor_c: str) -> None:
+        estado_m[clave_col] = valor_c
+        _pintar_swatches(clave_col)
+        _programar_preview(inmediato=True)
+
+    def _construir_fila_colores(etiqueta: str, clave_col: str, tip_auto: str) -> ft.Row:
+        controles_c: list[ft.Control] = [ft.Text(etiqueta, size=11, color=MUTED, width=76)]
+        c_auto = ft.Container(
+            height=22,
+            padding=ft.Padding.symmetric(horizontal=7, vertical=0),
+            bgcolor=SURFACE,
+            border_radius=11,
+            alignment=ft.Alignment.CENTER,
+            ink=True,
+            tooltip=tip_auto,
+            on_click=lambda _e, kc=clave_col: _elegir_color(kc, "auto"),
+            content=ft.Text("Auto", size=10, color=TEXT),
+        )
+        swatches_color[clave_col]["auto"] = c_auto
+        controles_c.append(c_auto)
+        for hx, nom_c in _COLORES_TXT:
+            circ = ft.Container(
+                width=22,
+                height=22,
+                bgcolor=hx,
+                border_radius=11,
+                ink=True,
+                tooltip=nom_c,
+                on_click=lambda _e, kc=clave_col, val=hx: _elegir_color(kc, val),
+            )
+            swatches_color[clave_col][hx] = circ
+            controles_c.append(circ)
+        _pintar_swatches(clave_col)
+        return ft.Row(controles_c, spacing=6, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
+
+    row_color1 = _construir_fila_colores("Color texto", "color_texto", "Usar color por defecto de la plantilla")
+    row_color2 = _construir_fila_colores("Color 2ª línea", "color_texto2", "Automático según estilo")
+
+    try:
+        _esc_prev = float(cfg_prev.get("texto_escala", 1.0))
+    except (TypeError, ValueError):
+        _esc_prev = 1.0
+    sl_escala = ft.Slider(
+        min=0.7, max=1.3, divisions=12, value=min(max(_esc_prev, 0.7), 1.3), label="{value}x",
+        active_color=GOLD, inactive_color=BORDER, thumb_color=GOLD, expand=True,
     )
 
     sw_espejar = ft.Switch(
-        label="Voltear fondo",
+        label="Voltear imagen",
         value=bool(cfg_prev.get("espejar_fondo", False)),
-        active_color=GOLD,
-    )
-    sw_eco = ft.Switch(
-        label="Eco (skins oscuras)",
-        value=bool(cfg_prev.get("usar_eco", False)),
         active_color=GOLD,
     )
 
     txt_buscar_item = ft.TextField(
-        label="Buscar ítem en español (0 a 4)",
-        hint_text="Ej: Zhonya, Liandry, Rabadon, Corazón de Hielo...",
+        label="Buscar ítem en español o inglés (0 a 4)",
+        hint_text="Ej: Zhonya, Rabadon, bork, dcap, Infinity Edge...",
         filled=True,
         fill_color=SURFACE_ALT,
         border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
@@ -1121,15 +1345,162 @@ def _construir_panel_miniatura_partida(
     ring_prev = ft.ProgressRing(width=14, height=14, stroke_width=2, color=GOLD, visible=False)
     lbl_estado_m = ft.Text("Abrí el panel para cargar vista previa y skins.", size=11.5, color=MUTED)
 
+    _PREV_W, _PREV_H = 368, 207
+    _estado_feed = {"activo": False, "raw": None}
+    preview_img_slot = ft.Container(
+        width=_PREV_W,
+        height=_PREV_H,
+        alignment=ft.Alignment.CENTER,
+        content=ft.Text("Vista previa 16:9", size=12, color=MUTED),
+    )
+
+    def _pintar_preview_bytes(raw_img: bytes) -> None:
+        _estado_feed["raw"] = raw_img
+        if _estado_feed["activo"]:
+            # Simular escala real en el feed de YouTube (240x135) con chip de duracion
+            preview_img_slot.content = ft.Container(
+                width=240,
+                height=135,
+                border_radius=8,
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                border=ft.Border.all(1, BORDER),
+                content=ft.Stack(
+                    [
+                        ft.Image(src=raw_img, width=240, height=135, fit=ft.BoxFit.CONTAIN),
+                        ft.Container(
+                            right=6,
+                            bottom=6,
+                            bgcolor=ft.Colors.with_opacity(0.82, "#000000"),
+                            border_radius=4,
+                            padding=ft.Padding.symmetric(horizontal=4, vertical=1),
+                            content=ft.Text("18:42", size=9.5, color="#FFFFFF", weight=ft.FontWeight.W_600),
+                        ),
+                    ],
+                    width=240,
+                    height=135,
+                ),
+            )
+        else:
+            preview_img_slot.content = ft.Image(
+                src=raw_img,
+                width=_PREV_W,
+                height=_PREV_H,
+                fit=ft.BoxFit.CONTAIN,
+            )
+
+    def _on_toggle_vista_feed(_e=None) -> None:
+        _estado_feed["activo"] = bool(sw_vista_feed.value)
+        if _estado_feed["raw"]:
+            _pintar_preview_bytes(_estado_feed["raw"])
+            try:
+                page.update()
+            except Exception:
+                pass
+
+    sw_vista_feed = ft.Switch(
+        label="Vista feed (YouTube)",
+        value=False,
+        active_color=GOLD,
+        scale=0.82,
+        on_change=_on_toggle_vista_feed,
+    )
+    _ghost_lbl = ft.Text("TEXTO", size=10, weight=ft.FontWeight.BOLD, color=GOLD)
+    drag_ghost_box = ft.Container(
+        width=116,
+        height=38,
+        left=126,
+        top=84,
+        bgcolor=ft.Colors.with_opacity(0.45, CONSOLA_BG),
+        border=ft.Border.all(1.5, GOLD),
+        border_radius=6,
+        alignment=ft.Alignment.CENTER,
+        visible=False,
+        content=_ghost_lbl,
+    )
+    lbl_hint_arrastre = ft.Text("Arrastrá sobre la preview para mover el texto", size=10.5, color=MUTED)
+    btn_reset_pos_libre = ft.TextButton(
+        content="Restablecer posición",
+        style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=4, vertical=0)),
+        visible=(estado_m.get("texto_x") is not None and estado_m.get("texto_y") is not None),
+    )
+
+    def _sync_hint_arrastre() -> None:
+        tx_l = estado_m.get("texto_x")
+        ty_l = estado_m.get("texto_y")
+        libre = tx_l is not None and ty_l is not None
+        btn_reset_pos_libre.visible = libre
+        lbl_hint_arrastre.value = (
+            "Texto movido · arrastrá para ajustar"
+            if libre
+            else "Arrastrá sobre la preview para mover el texto"
+        )
+
+    def _reset_pos_libre(_e=None) -> None:
+        estado_m["texto_x"] = None
+        estado_m["texto_y"] = None
+        _sync_hint_arrastre()
+        _programar_preview(inmediato=True)
+
+    _sync_hint_arrastre()
+    btn_reset_pos_libre.on_click = _reset_pos_libre
+
+    _drag_ref = {"x": _PREV_W / 2.0, "y": _PREV_H / 2.0}
+
+    def _clamp_prev_xy(e: Any) -> tuple[float, float]:
+        lp = getattr(e, "local_position", None)
+        mx = getattr(lp, "x", None) if lp is not None else None
+        my = getattr(lp, "y", None) if lp is not None else None
+        px = _drag_ref["x"] if mx is None else float(mx)
+        py = _drag_ref["y"] if my is None else float(my)
+        return min(max(px, 24.0), _PREV_W - 24.0), min(max(py, 18.0), _PREV_H - 18.0)
+
+    def _on_prev_pan_start(e: Any) -> None:
+        px, py = _clamp_prev_xy(e)
+        _drag_ref["x"], _drag_ref["y"] = px, py
+        _ghost_lbl.value = (str(txt_titulo.value or "TEXTO").strip().upper()[:14] or "TEXTO")
+        drag_ghost_box.left = max(4, min(_PREV_W - 120, int(px - 58)))
+        drag_ghost_box.top = max(4, min(_PREV_H - 42, int(py - 19)))
+        drag_ghost_box.visible = True
+        try:
+            drag_ghost_box.update()
+        except Exception:
+            pass
+
+    def _on_prev_pan_update(e: Any) -> None:
+        px, py = _clamp_prev_xy(e)
+        _drag_ref["x"], _drag_ref["y"] = px, py
+        drag_ghost_box.left = max(4, min(_PREV_W - 120, int(px - 58)))
+        drag_ghost_box.top = max(4, min(_PREV_H - 42, int(py - 19)))
+        try:
+            drag_ghost_box.update()
+        except Exception:
+            pass
+
+    def _on_prev_pan_end(_e: Any) -> None:
+        drag_ghost_box.visible = False
+        tx_1280 = int(round(_drag_ref["x"] * 1280.0 / _PREV_W))
+        ty_720 = int(round(_drag_ref["y"] * 720.0 / _PREV_H))
+        estado_m["texto_x"] = min(max(tx_1280, 80), 1200)
+        estado_m["texto_y"] = min(max(ty_720, 60), 660)
+        _sync_hint_arrastre()
+        _programar_preview(inmediato=True)
+
     preview_host = ft.Container(
-        width=368,
-        height=207,
+        width=_PREV_W,
+        height=_PREV_H,
         bgcolor=CONSOLA_BG,
         border=ft.Border.all(1, BORDER),
         border_radius=10,
         alignment=ft.Alignment.CENTER,
         clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
-        content=ft.Text("Vista previa 16:9", size=12, color=MUTED),
+        content=ft.GestureDetector(
+            width=_PREV_W,
+            height=_PREV_H,
+            on_pan_start=_on_prev_pan_start,
+            on_pan_update=_on_prev_pan_update,
+            on_pan_end=_on_prev_pan_end,
+            content=ft.Stack([preview_img_slot, drag_ghost_box], width=_PREV_W, height=_PREV_H),
+        ),
     )
 
     def _leer_cfg_actual() -> dict[str, Any]:
@@ -1137,22 +1508,68 @@ def _construir_panel_miniatura_partida(
             skin_val = int(str(dd_skin.value or "0"))
         except ValueError:
             skin_val = 0
-        champ_val = str((dd_campeon.value if permitir_elegir_campeon else estado_m["campeon"]) or campeon)
+        champ_val = str(estado_m["campeon"] or campeon)
         return {
             "campeon": champ_val,
             "texto": str(txt_titulo.value or "").strip(),
             "badge_texto": str(txt_badge.value or "").strip(),
             "skin_id": skin_val,
             "item_ids": list(estado_m["item_ids"])[:4],
-            "posicion_texto": str(dd_posicion.value or "auto"),
+            "posicion_texto": "auto",
+            "texto_x": estado_m.get("texto_x"),
+            "texto_y": estado_m.get("texto_y"),
+            "plantilla_estilo": str(estado_m.get("plantilla_estilo") or "clasica"),
             "espejar_fondo": bool(sw_espejar.value),
-            "usar_eco": bool(sw_eco.value),
+            "usar_eco": str(dd_fondo.value or "limpio").startswith("eco"),
+            "modo_fondo": str(dd_fondo.value or "limpio"),
+            "estilo_texto": str(dd_estilo_txt.value or "bicolor"),
+            "color_texto": str(estado_m.get("color_texto") or "auto"),
+            "color_texto2": str(estado_m.get("color_texto2") or "auto"),
+            "texto_escala": round(float(sl_escala.value or 1.0), 2),
+            "eco_skin_id": str(dd_eco_skin.value or "auto"),
+            "eco_escala": round(float(sl_eco_escala.value if sl_eco_escala.value is not None else 0.90), 2),
+            "eco_opacidad": round(float(sl_eco_opacidad.value if sl_eco_opacidad.value is not None else 0.52), 2),
+            "eco_offset_x": int(round(float(sl_eco_ox.value or 0.0))),
+            "eco_offset_y": int(round(float(sl_eco_oy.value or 0.0))),
         }
+
+    _CLAVES_ESTILO = (
+        "posicion_texto", "texto_x", "texto_y", "plantilla_estilo", "espejar_fondo",
+        "modo_fondo", "estilo_texto", "color_texto", "color_texto2",
+        "texto_escala", "eco_skin_id", "eco_escala", "eco_opacidad", "eco_offset_x", "eco_offset_y",
+    )
+
+    def _estilo_global(cfg: dict[str, Any]) -> dict[str, Any]:
+        """Estilo del creador de arriba que heredan las miniaturas dinámicas (A/B/C)."""
+        return {k: cfg.get(k) for k in _CLAVES_ESTILO}
+
+    def _kw_render(cfg: dict[str, Any]) -> dict[str, Any]:
+        kw = _estilo_global(cfg)
+        kw["usar_eco"] = bool(cfg.get("usar_eco"))
+        es_raw = kw.get("eco_skin_id")
+        try:
+            kw["eco_skin_id"] = int(es_raw) if es_raw is not None and str(es_raw).strip().lower() not in ("", "auto") else None
+        except (TypeError, ValueError):
+            kw["eco_skin_id"] = None
+        riv_now = str(rival_fn() or "").strip() if callable(rival_fn) else ""
+        if riv_now:
+            kw["rival"] = riv_now
+        if vod_path and (cfg.get("modo_fondo") == "frame_vod" or cfg.get("plantilla_estilo") == "momento_clave"):
+            kw["vod_path"] = vod_path
+            kw["vod_segundo"] = vod_segundo
+        return kw
 
     def _guardar_cfg(cfg: dict[str, Any]) -> None:
         try:
             carpeta_salida_vod.mkdir(parents=True, exist_ok=True)
-            ruta_cfg.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+            fd, tmp_cfg = tempfile.mkstemp(prefix=ruta_cfg.stem + "_", suffix=".tmp", dir=str(carpeta_salida_vod))
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    json.dump(cfg, f, ensure_ascii=False, indent=2)
+                os.replace(tmp_cfg, ruta_cfg)
+            except Exception:
+                Path(tmp_cfg).unlink(missing_ok=True)
+                raise
         except OSError:
             pass
 
@@ -1170,11 +1587,9 @@ def _construir_panel_miniatura_partida(
                 skin_id=cfg["skin_id"],
                 badge_texto=cfg["badge_texto"] or None,
                 item_ids=cfg["item_ids"],
-                posicion_texto=cfg["posicion_texto"],
                 cache_dir=cache_dir,
-                usar_eco=cfg["usar_eco"],
-                espejar_fondo=cfg["espejar_fondo"],
                 guardar_preview_feed=False,
+                **_kw_render(cfg),
             )
             if tmp_path.is_file():
                 raw_bytes = tmp_path.read_bytes()
@@ -1191,12 +1606,7 @@ def _construir_panel_miniatura_partida(
                 lbl_estado_m.value = f"Error vista previa: {err[:90]}"
                 lbl_estado_m.color = RED
             elif raw_bytes:
-                preview_host.content = ft.Image(
-                    src=raw_bytes,
-                    width=368,
-                    height=207,
-                    fit=ft.BoxFit.CONTAIN,
-                )
+                _pintar_preview_bytes(raw_bytes)
                 lbl_estado_m.value = f"Vista previa lista ({len(raw_bytes) // 1024} KB)"
                 lbl_estado_m.color = MUTED
             try:
@@ -1207,6 +1617,9 @@ def _construir_panel_miniatura_partida(
         dispatch_ui_fn(_aplicar_prev)
 
     def _programar_preview(inmediato: bool = False) -> None:
+        cb_b = estado_m.get("on_sync_b")
+        if callable(cb_b):
+            cb_b()
         prev_timer = estado_m.get("timer")
         if prev_timer is not None:
             try:
@@ -1275,7 +1688,8 @@ def _construir_panel_miniatura_partida(
 
     def _filtrar_items(_e=None) -> None:
         row_resultados_items.controls.clear()
-        q = _normalizar_busqueda(txt_buscar_item.value or "")
+        q_raw = str(txt_buscar_item.value or "")
+        q = _normalizar_busqueda(q_raw)
         cat = estado_m["catalogo_items"]
         if len(q) < 2 or not cat:
             try:
@@ -1284,15 +1698,7 @@ def _construir_panel_miniatura_partida(
                 pass
             return
 
-        coincidencias: list[tuple[str, str]] = []
-        vistos_nom: set[str] = set()
-        for iid, nom in cat.items():
-            nom_n = _normalizar_busqueda(nom)
-            if q in nom_n and nom_n not in vistos_nom:
-                vistos_nom.add(nom_n)
-                coincidencias.append((str(iid), str(nom)))
-                if len(coincidencias) >= 8:
-                    break
+        coincidencias = buscar_items_bilingue(q_raw, cat, estado_m.get("catalogo_items_en") or {}, limite=8)
 
         if not coincidencias:
             row_resultados_items.controls.append(ft.Text("Sin resultados.", size=11, color=MUTED, italic=True))
@@ -1331,19 +1737,37 @@ def _construir_panel_miniatura_partida(
             champs = listar_campeones_ddragon(cache_dir) if permitir_elegir_campeon else []
             skins = listar_skins_campeon(estado_m["campeon"], cache_dir)
             cat = cargar_catalogo_items(cache_dir)
+            try:
+                cat_en = cargar_catalogo_items(cache_dir, "en_US")
+            except Exception:
+                cat_en = {}
 
             def _ui() -> None:
                 if permitir_elegir_campeon and champs:
-                    prev_c = str(dd_campeon.value or estado_m["campeon"])
+                    prev_c = str(estado_m["campeon"] or dd_campeon.value or campeon)
+                    estado_m["campeones_map"] = {str(cid): str(cnom) for cid, cnom in champs}
+                    por_txt: dict[str, str] = {}
+                    for cid, cnom in champs:
+                        scid = str(cid)
+                        por_txt[scid.lower()] = scid
+                        por_txt[str(cnom).strip().lower()] = scid
+                    estado_m["campeones_por_texto"] = por_txt
                     dd_campeon.options = [ft.DropdownOption(key=cid, text=cnom) for cid, cnom in champs]
-                    claves_c = {cid for cid, _ in champs}
-                    dd_campeon.value = prev_c if prev_c in claves_c else champs[0][0]
-                    estado_m["campeon"] = str(dd_campeon.value)
+                    claves_c = {str(cid) for cid, _ in champs}
+                    elegido = prev_c if prev_c in claves_c else (por_txt.get(prev_c.strip().lower()) or str(champs[0][0]))
+                    dd_campeon.value = elegido
+                    estado_m["campeon"] = str(elegido)
                 prev_val = str(dd_skin.value or "0")
                 dd_skin.options = [ft.DropdownOption(key=str(num), text=str(nom)) for num, nom in skins]
                 claves = {str(num) for num, _ in skins}
                 dd_skin.value = prev_val if prev_val in claves else "0"
+                prev_eco_sk = str(dd_eco_skin.value or "auto")
+                dd_eco_skin.options = [ft.DropdownOption(key="auto", text="Automática")] + [
+                    ft.DropdownOption(key=str(num), text=str(nom)) for num, nom in skins
+                ]
+                dd_eco_skin.value = prev_eco_sk if prev_eco_sk in (claves | {"auto"}) else "auto"
                 estado_m["catalogo_items"] = cat
+                estado_m["catalogo_items_en"] = cat_en
                 _refrescar_chips_items()
                 _programar_preview(inmediato=True)
 
@@ -1351,9 +1775,28 @@ def _construir_panel_miniatura_partida(
 
         threading.Thread(target=_worker, daemon=True).start()
 
+    def _resolver_campeon_valido(raw: str) -> str | None:
+        texto = str(raw or "").strip()
+        if not texto:
+            return None
+        cmap = estado_m.get("campeones_map") or {}
+        if texto in cmap:
+            return texto
+        por_txt = estado_m.get("campeones_por_texto") or {}
+        return por_txt.get(texto.lower())
+
     def _on_campeon_change(_e=None) -> None:
-        nuevo_champ = str(dd_campeon.value or campeon)
+        raw_val = getattr(_e, "data", None) if _e is not None else None
+        if raw_val is None or str(raw_val).strip() == "":
+            raw_val = dd_campeon.value
+        nuevo_champ = _resolver_campeon_valido(str(raw_val or ""))
+        if not nuevo_champ:
+            # Ignorar texto parcial mientras el usuario filtra en el buscador
+            return
+        if nuevo_champ == estado_m["campeon"]:
+            return
         estado_m["campeon"] = nuevo_champ
+        dd_campeon.value = nuevo_champ
         dd_skin.value = "0"
         _programar_preview(inmediato=True)
 
@@ -1365,6 +1808,10 @@ def _construir_panel_miniatura_partida(
                     return
                 dd_skin.options = [ft.DropdownOption(key=str(num), text=str(nom)) for num, nom in skins]
                 dd_skin.value = "0"
+                dd_eco_skin.options = [ft.DropdownOption(key="auto", text="Automática")] + [
+                    ft.DropdownOption(key=str(num), text=str(nom)) for num, nom in skins
+                ]
+                dd_eco_skin.value = "auto"
                 try:
                     page.update()
                 except Exception:
@@ -1438,11 +1885,9 @@ def _construir_panel_miniatura_partida(
                     skin_id=cfg_actual["skin_id"],
                     badge_texto=cfg_actual["badge_texto"] or None,
                     item_ids=cfg_actual["item_ids"],
-                    posicion_texto=cfg_actual["posicion_texto"],
                     cache_dir=cache_dir,
-                    usar_eco=cfg_actual["usar_eco"],
-                    espejar_fondo=cfg_actual["espejar_fondo"],
                     guardar_preview_feed=True,
+                    **_kw_render(cfg_actual),
                 )
                 log_fn(f"[MINIATURA] Generada {salida_dest}")
                 nombre_ok = salida_dest.name
@@ -1477,9 +1922,21 @@ def _construir_panel_miniatura_partida(
     txt_badge.on_change = lambda _e: _programar_preview()
     dd_campeon.on_select = _on_campeon_change
     dd_skin.on_select = lambda _e: _programar_preview(inmediato=True)
-    dd_posicion.on_select = lambda _e: _programar_preview(inmediato=True)
+    def _on_fondo_change(_e=None) -> None:
+        val_f = str(dd_fondo.value or "limpio")
+        row_ajustes_eco.visible = val_f.startswith("eco")
+        dd_eco_skin.visible = val_f == "eco_otra_skin"
+        _programar_preview(inmediato=True)
+
     sw_espejar.on_change = lambda _e: _programar_preview(inmediato=True)
-    sw_eco.on_change = lambda _e: _programar_preview(inmediato=True)
+    dd_fondo.on_select = _on_fondo_change
+    dd_eco_skin.on_select = lambda _e: _programar_preview(inmediato=True)
+    sl_eco_escala.on_change_end = lambda _e: _programar_preview(inmediato=True)
+    sl_eco_opacidad.on_change_end = lambda _e: _programar_preview(inmediato=True)
+    sl_eco_ox.on_change_end = lambda _e: _programar_preview(inmediato=True)
+    sl_eco_oy.on_change_end = lambda _e: _programar_preview(inmediato=True)
+    dd_estilo_txt.on_select = lambda _e: _programar_preview(inmediato=True)
+    sl_escala.on_change_end = lambda _e: _programar_preview(inmediato=True)
     txt_buscar_item.on_change = _filtrar_items
 
     _refrescar_chips_items()
@@ -1491,6 +1948,103 @@ def _construir_panel_miniatura_partida(
     if expandido_inicial or (embebido and cargar_al_iniciar):
         _cargar_assets_si_falta()
 
+    lbl_editando_ang = ft.Text("", size=11.5, color=GOLD, weight=ft.FontWeight.W_600)
+    btn_guardar_en_ang = boton("Guardar en versión", icono=ft.Icons.SAVE, primario=True)
+    btn_cancelar_ed_ang = ft.TextButton(content="Cancelar")
+    row_editando_ang = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, GOLD),
+        border_radius=8,
+        padding=ft.Padding.symmetric(horizontal=10, vertical=6),
+        visible=False,
+        content=ft.Column(
+            [
+                ft.Row([ft.Icon(ft.Icons.EDIT, size=14, color=GOLD), ft.Container(content=lbl_editando_ang, expand=True)], spacing=6),
+                ft.Row([btn_guardar_en_ang, btn_cancelar_ed_ang], spacing=6, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            ],
+            spacing=6,
+            tight=True,
+        ),
+    )
+
+    row_accion_principal = ft.Row(
+        [
+            btn_generar_mini,
+            ft.IconButton(
+                icon=ft.Icons.REFRESH,
+                icon_size=18,
+                icon_color=MUTED,
+                tooltip="Refrescar vista previa",
+                on_click=lambda _e: _programar_preview(inmediato=True),
+            ),
+        ],
+        spacing=6,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+    )
+
+    # Acordeon colapsable para ajustes avanzados (cerrado por defecto para no abrumar a usuarios nuevos)
+    _icono_avanzado = ft.Icon(ft.Icons.EXPAND_MORE, size=18, color=MUTED)
+    _cuerpo_avanzado = ft.Container(
+        visible=False,
+        padding=ft.Padding.only(top=8),
+        content=ft.Column(
+            [
+                ft.Row([dd_fondo, sw_espejar], spacing=12, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                row_ajustes_eco,
+                ft.Row(
+                    [
+                        dd_estilo_txt,
+                        ft.Container(
+                            expand=True,
+                            content=ft.Row([ft.Text("Tamaño", size=11, color=MUTED, width=50), sl_escala], spacing=4),
+                        ),
+                    ],
+                    spacing=10,
+                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                ),
+                row_color1,
+                row_color2,
+            ],
+            spacing=8,
+            tight=True,
+        ),
+    )
+
+    def _toggle_avanzado(_e=None) -> None:
+        _cuerpo_avanzado.visible = not _cuerpo_avanzado.visible
+        _icono_avanzado.icon = ft.Icons.EXPAND_LESS if _cuerpo_avanzado.visible else ft.Icons.EXPAND_MORE
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    panel_avanzado = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, BORDER),
+        border_radius=8,
+        padding=ft.Padding.symmetric(horizontal=10, vertical=7),
+        content=ft.Column(
+            [
+                ft.Container(
+                    ink=True,
+                    on_click=_toggle_avanzado,
+                    content=ft.Row(
+                        [
+                            ft.Icon(ft.Icons.TUNE, size=15, color=GOLD),
+                            ft.Text("Personalizar fondo, colores y tamaño", size=12, color=TEXT, weight=ft.FontWeight.W_500, expand=True),
+                            _icono_avanzado,
+                        ],
+                        spacing=6,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ),
+                _cuerpo_avanzado,
+            ],
+            spacing=0,
+            tight=True,
+        ),
+    )
+
     cuerpo_miniatura = ft.Row(
         [
             ft.Container(
@@ -1499,10 +2053,17 @@ def _construir_panel_miniatura_partida(
                     [
                         preview_host,
                         ft.Row(
-                            [ring_prev, ft.Container(content=lbl_estado_m, expand=True)],
+                            [ft.Container(content=lbl_hint_arrastre, expand=True), btn_reset_pos_libre],
+                            spacing=4,
+                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        ),
+                        ft.Row(
+                            [ring_prev, ft.Container(content=lbl_estado_m, expand=True), sw_vista_feed],
                             spacing=6,
                             vertical_alignment=ft.CrossAxisAlignment.CENTER,
                         ),
+                        row_editando_ang,
+                        row_accion_principal,
                     ],
                     spacing=6,
                     tight=True,
@@ -1510,38 +2071,25 @@ def _construir_panel_miniatura_partida(
             ),
             ft.Container(
                 expand=True,
-                padding=ft.Padding.only(top=10),
+                padding=ft.Padding.only(top=4),
                 content=ft.Column(
                     [
-                        ft.Row([txt_titulo], spacing=8),
-                        ft.Row([txt_badge], spacing=8),
+                        ft.Row([txt_titulo, txt_badge], spacing=8),
                         chips_presets_badge,
-                        ft.Row(
-                            [dd_campeon, dd_skin, dd_posicion] if permitir_elegir_campeon else [dd_skin, dd_posicion],
-                            spacing=8,
-                            wrap=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                        galeria_plantillas,
+                        *(
+                            [
+                                ft.Row([dd_campeon, dd_skin], spacing=8, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                txt_buscar_item,
+                            ]
+                            if permitir_elegir_campeon
+                            else [
+                                ft.Row([dd_skin, ft.Container(content=txt_buscar_item, expand=True)], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                            ]
                         ),
-                        ft.Row(
-                            [sw_espejar, sw_eco],
-                            spacing=14,
-                            wrap=True,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
-                        txt_buscar_item,
                         row_resultados_items,
                         row_items_elegidos,
-                        ft.Row(
-                            [
-                                btn_generar_mini,
-                                ft.TextButton(
-                                    content="Refrescar preview",
-                                    on_click=lambda _e: _programar_preview(inmediato=True),
-                                ),
-                            ],
-                            spacing=8,
-                            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-                        ),
+                        panel_avanzado,
                     ],
                     spacing=8,
                     tight=True,
@@ -1579,7 +2127,102 @@ def _construir_panel_miniatura_partida(
         "sugiriendo": False,
         "reaccion_png": None,
         "regenerando_ang": set(),
+        "editando_ang": None,
+        "estilos_por_ang": {
+            ak: dict(v["estilo"])
+            for ak, v in _vars_pack_prev.items()
+            if isinstance(v.get("estilo"), dict)
+        },
     }
+
+    def _aplicar_estilo_al_creador(est: dict[str, Any]) -> None:
+        estado_m["texto_x"] = est.get("texto_x")
+        estado_m["texto_y"] = est.get("texto_y")
+        _sync_hint_arrastre()
+        if "plantilla_estilo" in est and est["plantilla_estilo"]:
+            estado_m["plantilla_estilo"] = str(est["plantilla_estilo"])
+            _pintar_galeria_plantillas()
+        if "espejar_fondo" in est:
+            sw_espejar.value = bool(est["espejar_fondo"])
+        if "modo_fondo" in est and est["modo_fondo"]:
+            val_mf = str(est["modo_fondo"])
+            dd_fondo.value = val_mf
+            row_ajustes_eco.visible = val_mf.startswith("eco")
+            dd_eco_skin.visible = val_mf == "eco_otra_skin"
+        if "estilo_texto" in est and est["estilo_texto"]:
+            dd_estilo_txt.value = str(est["estilo_texto"])
+        if "color_texto" in est and est["color_texto"]:
+            estado_m["color_texto"] = str(est["color_texto"])
+            _pintar_swatches("color_texto")
+        if "color_texto2" in est and est["color_texto2"]:
+            estado_m["color_texto2"] = str(est["color_texto2"])
+            _pintar_swatches("color_texto2")
+        if "texto_escala" in est and est["texto_escala"] is not None:
+            try:
+                sl_escala.value = min(max(float(est["texto_escala"]), 0.7), 1.3)
+            except (TypeError, ValueError):
+                pass
+        if "eco_skin_id" in est and est["eco_skin_id"] is not None:
+            dd_eco_skin.value = str(est["eco_skin_id"])
+        if "eco_escala" in est and est["eco_escala"] is not None:
+            try:
+                sl_eco_escala.value = min(max(float(est["eco_escala"]), 0.5), 1.4)
+            except (TypeError, ValueError):
+                pass
+        if "eco_opacidad" in est and est["eco_opacidad"] is not None:
+            try:
+                sl_eco_opacidad.value = min(max(float(est["eco_opacidad"]), 0.15), 0.95)
+            except (TypeError, ValueError):
+                pass
+        if "eco_offset_x" in est and est["eco_offset_x"] is not None:
+            try:
+                sl_eco_ox.value = min(max(float(est["eco_offset_x"]), -300.0), 300.0)
+            except (TypeError, ValueError):
+                pass
+        if "eco_offset_y" in est and est["eco_offset_y"] is not None:
+            try:
+                sl_eco_oy.value = min(max(float(est["eco_offset_y"]), -200.0), 200.0)
+            except (TypeError, ValueError):
+                pass
+
+    def _cargar_variante_en_creador(ang_k: str) -> None:
+        estado_pack["editando_ang"] = ang_k
+        txt_titulo.value = str(campos_ang_pack[ang_k].value or "").strip()
+        est_v = estado_pack["estilos_por_ang"].get(ang_k)
+        if isinstance(est_v, dict) and est_v:
+            _aplicar_estilo_al_creador(est_v)
+        lbl_editando_ang.value = f"Editando versión {ang_k} · ajustá y guardá."
+        btn_guardar_en_ang.content = f"Guardar en {ang_k}"
+        row_editando_ang.visible = True
+        row_accion_principal.visible = False
+        _programar_preview(inmediato=True)
+        mostrar_toast(f"Versión {ang_k} cargada en el creador", page=page)
+
+    def _cancelar_edicion_ang(_e=None) -> None:
+        estado_pack["editando_ang"] = None
+        row_editando_ang.visible = False
+        row_accion_principal.visible = True
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _guardar_en_ang_click(_e=None) -> None:
+        ang_k = estado_pack.get("editando_ang")
+        if ang_k not in ("A", "B", "C"):
+            return
+        cfg_act = _leer_cfg_actual()
+        campos_ang_pack[ang_k].value = str(cfg_act["texto"] or "").strip()
+        estado_pack["estilos_por_ang"][ang_k] = _estilo_global(cfg_act)
+        if ang_k in dd_plantilla_cards:
+            dd_plantilla_cards[ang_k].value = str(cfg_act.get("plantilla_estilo") or "heredar")
+        estado_pack["editando_ang"] = None
+        row_editando_ang.visible = False
+        row_accion_principal.visible = True
+        _regenerar_una_variante_click(ang_k)
+
+    btn_guardar_en_ang.on_click = _guardar_en_ang_click
+    btn_cancelar_ed_ang.on_click = _cancelar_edicion_ang
 
     def _crear_campo_angulo(valor: str) -> ft.TextField:
         return ft.TextField(
@@ -1694,7 +2337,7 @@ def _construir_panel_miniatura_partida(
     def _usar_variante_como_principal(origen_jpg: Path, etq: str) -> None:
         try:
             dest_principal = (
-                carpeta_salida_vod / f"{_sanitizar_slug(str(dd_campeon.value or campeon), fallback='Campeon')}_miniatura.jpg"
+                carpeta_salida_vod / f"{_sanitizar_slug(str(estado_m['campeon'] or campeon), fallback='Campeon')}_miniatura.jpg"
                 if permitir_elegir_campeon
                 else ruta_salida_jpg
             )
@@ -1703,12 +2346,7 @@ def _construir_panel_miniatura_partida(
             prev_src = origen_jpg.with_name(origen_jpg.stem + "_feed336.jpg")
             if prev_src.is_file():
                 shutil.copy2(prev_src, dest_principal.with_name(dest_principal.stem + "_feed336.jpg"))
-            preview_host.content = ft.Image(
-                src=origen_jpg.read_bytes(),
-                width=368,
-                height=207,
-                fit=ft.BoxFit.CONTAIN,
-            )
+            _pintar_preview_bytes(origen_jpg.read_bytes())
             _set_estado_pack(f"«{etq}» quedó como portada principal ({dest_principal.name}).", GREEN)
             mostrar_toast(f"Principal actualizada: {etq}", page=page)
         except Exception as ex_cp:
@@ -2011,16 +2649,51 @@ def _construir_panel_miniatura_partida(
             content=ft.Text("Usa encuadre espejado o tu foto", size=11, color=MUTED),
         )
     )
+    lbl_footer_b = ft.Text("Usa los ítems y recuadro de arriba", size=11, color=MUTED)
+
+    def _sync_aviso_card_b() -> None:
+        vacio = not estado_m["item_ids"] and not str(txt_badge.value or "").strip()
+        if vacio:
+            lbl_footer_b.value = "B se verá vacía: agregá ítems o recuadro arriba"
+            lbl_footer_b.color = AMBER
+        else:
+            lbl_footer_b.value = "Usa los ítems y recuadro de arriba"
+            lbl_footer_b.color = MUTED
+
+    _sync_aviso_card_b()
+    _prev_badge_cb = txt_badge.on_change
+
+    def _on_badge_change_con_aviso(e=None) -> None:
+        _sync_aviso_card_b()
+        if callable(_prev_badge_cb):
+            _prev_badge_cb(e)
+
+    txt_badge.on_change = _on_badge_change_con_aviso
+    estado_m["on_sync_b"] = _sync_aviso_card_b
     footer_card_b = ft.Container(
         height=30,
         alignment=ft.Alignment.CENTER_LEFT,
-        content=ft.Text("Usa los ítems y recuadro de arriba", size=11, color=MUTED),
+        content=lbl_footer_b,
     )
     footer_card_c = ft.Container(
         height=30,
         alignment=ft.Alignment.CENTER_LEFT,
         content=ft.Text("Duelo VS sin tapar caras", size=11, color=MUTED),
     )
+
+    dd_plantilla_cards: dict[str, ft.Dropdown] = {}
+
+    def _overrides_pack_efectivos() -> dict[str, dict[str, Any]]:
+        out_ov: dict[str, dict[str, Any]] = {}
+        for ak in ("A", "B", "C"):
+            est_a = dict(estado_pack["estilos_por_ang"].get(ak) or {})
+            dd_c = dd_plantilla_cards.get(ak)
+            pl_c = str(dd_c.value or "heredar") if dd_c is not None else "heredar"
+            if pl_c != "heredar":
+                est_a["plantilla_estilo"] = pl_c
+            if est_a:
+                out_ov[ak] = est_a
+        return out_ov
 
     def _construir_tarjeta_angulo(
         *,
@@ -2054,6 +2727,37 @@ def _construir_panel_miniatura_partida(
             padding=0,
             on_click=_guardar_en_biblioteca,
         )
+        _pl_ini_card = str((estado_pack["estilos_por_ang"].get(ang_k) or {}).get("plantilla_estilo") or "heredar")
+        if _pl_ini_card not in {k for k, _ in PLANTILLAS_ESTILO}:
+            _pl_ini_card = "heredar"
+
+        def _on_pl_card_select(_e=None, ak=ang_k) -> None:
+            val_pc = str(dd_plantilla_cards[ak].value or "heredar")
+            if val_pc == "heredar":
+                if ak in estado_pack["estilos_por_ang"]:
+                    estado_pack["estilos_por_ang"][ak].pop("plantilla_estilo", None)
+            else:
+                estado_pack["estilos_por_ang"].setdefault(ak, {})["plantilla_estilo"] = val_pc
+
+        dd_pl_card = ft.Dropdown(
+            label="Estilo",
+            value=_pl_ini_card,
+            options=[ft.DropdownOption(key="heredar", text="Heredar de arriba")]
+            + [ft.DropdownOption(key=k, text=nom) for k, nom in PLANTILLAS_ESTILO],
+            on_select=_on_pl_card_select,
+            **_estilo_dd,
+        )
+        dd_plantilla_cards[ang_k] = dd_pl_card
+        btn_editar_en_creador = ft.IconButton(
+            icon=ft.Icons.EDIT_OUTLINED,
+            icon_size=16,
+            icon_color=MUTED,
+            padding=0,
+            width=26,
+            height=26,
+            tooltip=f"Editar versión {ang_k} en el creador de arriba",
+            on_click=lambda _e, ak=ang_k: _cargar_variante_en_creador(ak),
+        )
         controles_card: list[ft.Control] = [
             ft.Column(
                 [
@@ -2061,8 +2765,8 @@ def _construir_panel_miniatura_partida(
                         [
                             badge_estado(badge_texto, badge_color),
                             ft.Row(
-                                [ring_card_pack[ang_k], btn_regen_card_pack[ang_k]],
-                                spacing=4,
+                                [ring_card_pack[ang_k], btn_editar_en_creador, btn_regen_card_pack[ang_k]],
+                                spacing=2,
                                 tight=True,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             ),
@@ -2078,6 +2782,7 @@ def _construir_panel_miniatura_partida(
             preview_boxes_pack[ang_k],
             action_rows_pack[ang_k],
             ft.Row([campo_texto, btn_guardar_bib], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            dd_pl_card,
             footer_control,
         ]
         if extra_controls:
@@ -2103,6 +2808,8 @@ def _construir_panel_miniatura_partida(
         btn_regen_card_pack[ang_k].disabled = True
         ring_card_pack[ang_k].visible = True
         cfg_actual = _leer_cfg_actual()
+        ov_k = _overrides_pack_efectivos().get(ang_k)
+        estilo_eff = {**_estilo_global(cfg_actual), **(ov_k or {})}
         riv_act = str(rival_fn() or "").strip() if callable(rival_fn) else ""
         texto_in = str(campos_ang_pack[ang_k].value or "").strip()
         reac_arg = estado_pack.get("reaccion_png")
@@ -2136,6 +2843,7 @@ def _construir_panel_miniatura_partida(
                     cache_dir=cache_dir,
                     config=config,
                     guardar_preview_feed=True,
+                    estilo_global=estilo_eff,
                 )
                 log_fn(f"[MINIATURA PACK] Regenerada variante {ang_k} en {carpeta_salida_vod}")
             except Exception as ex:
@@ -2221,6 +2929,8 @@ def _construir_panel_miniatura_partida(
         btn_generar_pack.disabled = True
         _set_estado_pack("Generando las 3 portadas...", GOLD, cargando=True)
         cfg_actual = _leer_cfg_actual()
+        _sync_aviso_card_b()
+        overrides_pack = _overrides_pack_efectivos()
         riv_act = str(rival_fn() or "").strip() if callable(rival_fn) else ""
         textos_in = {
             "A": str(txt_ang_a.value or "").strip(),
@@ -2258,6 +2968,8 @@ def _construir_panel_miniatura_partida(
                     usar_ia=False,
                     config=config,
                     guardar_preview_feed=True,
+                    estilo_global=_estilo_global(cfg_actual),
+                    estilos_por_angulo=overrides_pack or None,
                 )
                 log_fn(f"[MINIATURA PACK] Generadas 3 variantes en {carpeta_salida_vod}")
             except Exception as ex:
@@ -2286,11 +2998,40 @@ def _construir_panel_miniatura_partida(
 
         threading.Thread(target=_worker_pack, daemon=True).start()
 
+    _COMBOS_3_ESTILOS = (
+        ("clasica", "item_heroe", "bicolor_abajo"),
+        ("globo_dialogo", "stats_laterales", "placa_dorada"),
+        ("momento_clave", "item_heroe", "bicolor_abajo"),
+    )
+    _idx_combo_pack = {"i": 0}
+
+    def _variar_3_estilos_click(_e=None) -> None:
+        combo = _COMBOS_3_ESTILOS[_idx_combo_pack["i"] % len(_COMBOS_3_ESTILOS)]
+        _idx_combo_pack["i"] += 1
+        for ak, pl_k in zip(("A", "B", "C"), combo):
+            estado_pack["estilos_por_ang"].setdefault(ak, {})["plantilla_estilo"] = pl_k
+            if ak in dd_plantilla_cards:
+                dd_plantilla_cards[ak].value = pl_k
+        nombres_pl = dict(PLANTILLAS_ESTILO)
+        resumen = " · ".join(f"{ak}: {nombres_pl.get(pk, pk).split('(')[0].strip()}" for ak, pk in zip(("A", "B", "C"), combo))
+        _set_estado_pack(f"Estilos asignados ({resumen}) · tocá «Generar las 3».", GOLD)
+        mostrar_toast("3 estilos distintos asignados", page=page)
+        try:
+            page.update()
+        except Exception:
+            pass
+
     btn_sugerir_pack = boton(
         "Sugerir textos",
         icono=ft.Icons.AUTO_AWESOME,
         primario=False,
         on_click=_sugerir_textos_ia_click,
+    )
+    btn_variar_estilos = boton(
+        "3 estilos",
+        icono=ft.Icons.SHUFFLE,
+        primario=False,
+        on_click=_variar_3_estilos_click,
     )
     btn_generar_pack = boton(
         "Generar las 3",
@@ -2363,7 +3104,7 @@ def _construir_panel_miniatura_partida(
                         expand=True,
                     ),
                     ft.Row(
-                        [btn_sugerir_pack, btn_generar_pack, btn_abrir_carpeta_pack],
+                        [btn_sugerir_pack, btn_variar_estilos, btn_generar_pack, btn_abrir_carpeta_pack],
                         spacing=8,
                         vertical_alignment=ft.CrossAxisAlignment.CENTER,
                     ),
