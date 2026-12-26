@@ -588,6 +588,7 @@ def generar_clip_ffmpeg(video_path: Path, corte: dict, indice: int, vod_id: str,
                 cfg_render.get('nombre_watermark', ''),
                 wm_cand,
                 gameplay_y=gp_y_wm,
+                estilo_watermark=cfg_render.get('estilo_watermark'),
             )
             if res_wm and wm_cand.exists():
                 wm_png_tmp = wm_cand

@@ -1615,42 +1615,87 @@ def generar_preview_encuadre_base64(
 
 
 def _generar_imagen_ref_lol_base64():
-    """Genera una captura de referencia 640x360 simulando un HUD real de LoL 1080p."""
+    """Genera una guía 640x360 estilizada simulando un HUD moderno de LoL 1080p."""
     if not TIENE_PIL or PILImage is None or PILImageDraw is None:
         return None
     try:
-        img = PILImage.new("RGB", (640, 360), (20, 28, 42))
+        img = PILImage.new("RGB", (640, 360), (14, 18, 28))
         d = PILImageDraw.Draw(img)
-        for y in range(0, 360, 40):
-            d.line([(0, y), (640, y)], fill=(35, 50, 75), width=1)
-        for x in range(0, 640, 80):
-            d.line([(x, 0), (x, 360)], fill=(35, 50, 75), width=1)
-        # grieta / fondo
-        d.rectangle([(0, 0), (639, 359)], outline=(50, 70, 100), width=1)
-        # minimapa abajo a la derecha
-        d.rectangle([(500, 220), (630, 350)], outline=(80, 120, 160), width=2, fill=(30, 45, 70))
+
+        # Degradado vertical suave estilo Grieta oscura
+        for y in range(360):
+            t = y / 359.0
+            r = int(14 + 10 * t)
+            g = int(20 + 18 * (1.0 - abs(t - 0.5) * 1.6))
+            b = int(34 + 16 * (1.0 - t))
+            d.line([(0, y), (639, y)], fill=(r, g, b))
+
+        # Líneas sutiles de carriles y río diagonal
+        d.line([(60, 310), (580, 50)], fill=(28, 48, 72), width=18)
+        d.line([(60, 50), (580, 310)], fill=(26, 40, 58), width=10)
+        d.line([(60, 300), (60, 50), (580, 50)], fill=(28, 42, 60), width=6)
+        d.line([(60, 300), (580, 300), (580, 50)], fill=(28, 42, 60), width=6)
+
+        # Torres decorativas tenues
+        for tx, ty, tc in (
+            (175, 225, (62, 128, 210)), (275, 175, (62, 128, 210)),
+            (460, 120, (205, 72, 82)), (375, 165, (205, 72, 82)),
+        ):
+            d.ellipse((tx - 5, ty - 5, tx + 5, ty + 5), fill=tc, outline=(18, 24, 38))
+
+        # Aviso sutil arriba izquierda
+        d.rounded_rectangle((10, 10, 268, 34), radius=7, fill=(10, 12, 20), outline=(55, 65, 92), width=1)
         try:
-            d.text((510, 225), "MINIMAP", fill=(180, 200, 230))
+            d.text((19, 16), "Guia 16:9  -  Carga tu captura OBS abajo", fill=(175, 185, 210))
         except Exception:
             pass
-        # barra de habilidades abajo al centro
-        d.rectangle([(200, 300), (440, 340)], outline=(100, 150, 200), width=2, fill=(40, 60, 90))
+
+        # Marcador KDA estilizado arriba a la derecha
+        d.rounded_rectangle((512, 4, 634, 24), radius=5, fill=(10, 12, 20), outline=(232, 163, 61), width=1)
         try:
-            d.text((210, 308), "ABILITIES", fill=(180, 200, 230))
+            d.text((521, 9), "12/1/4  184  21:30", fill=(245, 210, 125))
         except Exception:
             pass
-        # marcador arriba a la derecha
-        d.rectangle([(560, 10), (630, 40)], outline=(255, 200, 100), width=2, fill=(60, 50, 30))
+
+        # HUD inferior central (retrato, QWER, vida/mana e ítems)
+        d.rounded_rectangle((196, 294, 444, 354), radius=8, fill=(12, 16, 26), outline=(58, 74, 104), width=1)
+        d.ellipse((204, 304, 244, 344), fill=(36, 52, 84), outline=(200, 170, 110), width=2)
+        for idx_q, let_q in enumerate(("Q", "W", "E", "R")):
+            qx = 252 + idx_q * 28
+            d.rounded_rectangle((qx, 303, qx + 23, 326), radius=4, fill=(28, 42, 68), outline=(92, 124, 175), width=1)
+            try:
+                d.text((qx + 8, 309), let_q, fill=(220, 232, 250))
+            except Exception:
+                pass
+        # Barras HP / MP
+        d.rounded_rectangle((252, 331, 360, 338), radius=3, fill=(40, 185, 110))
+        d.rounded_rectangle((252, 341, 360, 347), radius=3, fill=(58, 130, 225))
+        # 6 slots de ítems
+        for si in range(6):
+            sx = 368 + (si % 3) * 23
+            sy = 304 + (si // 3) * 23
+            d.rounded_rectangle((sx, sy, sx + 19, sy + 19), radius=3, fill=(24, 30, 44), outline=(88, 96, 122), width=1)
+
+        # Minimapa abajo a la derecha
+        d.rounded_rectangle((520, 240, 632, 352), radius=6, fill=(14, 24, 38), outline=(72, 108, 148), width=2)
+        d.line([(526, 246), (626, 346)], fill=(26, 62, 92), width=8)
+        d.line([(526, 346), (626, 246)], fill=(28, 44, 66), width=4)
+        for mx, my, mc in (
+            (542, 328, (70, 155, 245)), (565, 308, (70, 155, 245)), (555, 290, (70, 155, 245)),
+            (610, 260, (235, 82, 86)), (590, 276, (235, 82, 86)),
+        ):
+            d.ellipse((mx - 4, my - 4, mx + 4, my + 4), fill=mc)
+
+        # Marco webcam estilizado abajo a la izquierda
+        d.rounded_rectangle((8, 260, 166, 352), radius=8, fill=(20, 22, 36), outline=(145, 135, 255), width=2)
+        # Silueta simple de streamer
+        d.ellipse((72, 276, 102, 306), fill=(68, 76, 108))
+        d.pieslice((50, 306, 124, 364), 180, 360, fill=(68, 76, 108))
         try:
-            d.text((565, 15), "MARKER", fill=(255, 220, 150))
+            d.text((42, 336), "Tu camara OBS", fill=(195, 198, 225))
         except Exception:
             pass
-        # recuadro de webcam abajo a la izquierda
-        d.rectangle([(10, 240), (130, 350)], outline=(200, 170, 110), width=2, fill=(50, 40, 60))
-        try:
-            d.text((18, 248), "WEBCAM", fill=(220, 190, 150))
-        except Exception:
-            pass
+
         buf = io.BytesIO()
         img.save(buf, format="PNG")
         return base64.b64encode(buf.getvalue()).decode("ascii")
@@ -1712,7 +1757,7 @@ def seleccionar_imagen_nativa_windows():
 
 
 def _renderizar_preview_encuadre_base64(src_b64, boxes=None, mostrar_camara=True, mostrar_kda=True,
-                                       watermark=None, tamaño=(216, 384)):
+                                       watermark=None, tamaño=(216, 384), cam_layout=None):
     """Renderiza la salida 9:16 apilando Cámara -> KDA -> Gameplay y watermark arriba a la derecha del gameplay."""
     if not TIENE_PIL or PILImage is None:
         return None
@@ -1722,56 +1767,105 @@ def _renderizar_preview_encuadre_base64(src_b64, boxes=None, mostrar_camara=True
     except Exception:
         tw, th = 216, 384
     try:
-        base = PILImage.open(io.BytesIO(base64.b64decode(src_b64))).convert("RGB").resize((640, 360))
+        base = PILImage.open(io.BytesIO(base64.b64decode(src_b64))).convert("RGB")
     except Exception:
         try:
             src_b64 = _generar_imagen_ref_lol_base64()
-            base = PILImage.open(io.BytesIO(base64.b64decode(src_b64))).convert("RGB").resize((640, 360))
+            base = PILImage.open(io.BytesIO(base64.b64decode(src_b64))).convert("RGB")
         except Exception:
             return None
+    bw, bh = base.size
+    sx = bw / 640.0
+    sy = bh / 360.0
+
+    def _crop_hd(box_d):
+        cx = int(box_d.get("left", box_d.get("x", 0)))
+        cy = int(box_d.get("top", box_d.get("y", 0)))
+        cw = max(1, int(box_d.get("width", box_d.get("w", 10))))
+        ch = max(1, int(box_d.get("height", box_d.get("h", 10))))
+        x0 = max(0, min(bw - 1, int(round(cx * sx))))
+        y0 = max(0, min(bh - 1, int(round(cy * sy))))
+        x1 = max(x0 + 1, min(bw, int(round((cx + cw) * sx))))
+        y1 = max(y0 + 1, min(bh, int(round((cy + ch) * sy))))
+        return base.crop((x0, y0, x1, y1)), cw, ch
+
+    try:
+        resample = getattr(PILImage, "Resampling", None)
+        lanczos = resample.LANCZOS if resample is not None else getattr(PILImage, "LANCZOS", 1)
+    except Exception:
+        lanczos = 1
+
     out = PILImage.new("RGBA", (tw, th), (12, 18, 30, 255))
     y = 0
+    kda_en_bloque_cam = False
+    cl_global = cam_layout if isinstance(cam_layout, dict) else {}
+    _kda_pos_raw = str(cl_global.get("kda_posicion") or "debajo_camara").strip().lower()
+    kda_pos = _kda_pos_raw if _kda_pos_raw in ("debajo_camara", "en_corte", "abajo_corte") else "debajo_camara"
     # Cámara
     if mostrar_camara and "cam" in boxes:
         b = boxes["cam"]
         try:
-            cx = int(b.get("left", b.get("x", 0))); cy = int(b.get("top", b.get("y", 0)))
-            cw = max(1, int(b.get("width", b.get("w", 10)))); ch = max(1, int(b.get("height", b.get("h", 10))))
-            region = base.crop((cx, cy, cx + cw, cy + ch))
+            region, cw, ch = _crop_hd(b)
+            cl = cl_global
             try:
-                resample = getattr(PILImage, "Resampling", None)
-                lanczos = resample.LANCZOS if resample is not None else getattr(PILImage, "LANCZOS", 1)
-            except Exception:
-                lanczos = 1
-            # Mantener relación de aspecto centrada sobre fondo desenfocado de ancho completo.
-            cam_w = max(1, int(tw * 680 / 1080))
-            cam_h = max(1, int(cam_w * ch / cw))
-            cam_img = region.resize((cam_w, cam_h), lanczos)
-            bg_h = max(cam_h, int(tw * 640 / 1080))
-            bg = base.resize((tw, bg_h), lanczos)
-            if PILImageFilter is not None:
-                try:
-                    bg = bg.filter(PILImageFilter.GaussianBlur(radius=8))
-                except Exception:
-                    pass
-            out_bg = PILImage.new("RGBA", (tw, bg_h), (12, 18, 30, 255))
-            out_bg.paste(bg.convert("RGBA"), (0, 0))
-            paste_x = max(0, (tw - cam_w) // 2)
-            paste_y = max(0, (bg_h - cam_h) // 2)
-            out.paste(out_bg.convert("RGBA"), (0, y))
-            out.paste(cam_img.convert("RGBA"), (paste_x, y + paste_y), cam_img.convert("RGBA"))
+                out_w_cfg = max(540, min(1080, int(round(float(cl.get("camara_ancho_salida") or 680)))))
+            except (TypeError, ValueError):
+                out_w_cfg = 680
+            try:
+                upper_h_cfg = max(420, min(860, int(round(float(cl.get("camara_alto_bloque") or 640)))))
+            except (TypeError, ValueError):
+                upper_h_cfg = 640
+            try:
+                blur_raw = cl.get("camara_blur_fondo")
+                blur_cfg = 8 if blur_raw is None else max(0, min(12, int(round(float(blur_raw)))))
+            except (TypeError, ValueError):
+                blur_cfg = 8
+
+            bg_h = max(24, int(round(th * upper_h_cfg / 1920.0)))
+            kda_pad = 0
+            if mostrar_kda and "kda" in boxes:
+                kda_en_bloque_cam = True
+                if kda_pos == "debajo_camara" and out_w_cfg < 1060:
+                    kda_pad = max(12, int(round(bg_h * 0.14)))
+
+            if out_w_cfg >= 1060 and PILImageOps is not None:
+                cam_full = PILImageOps.fit(region, (tw, bg_h), method=lanczos)
+                out.paste(cam_full.convert("RGBA"), (0, y))
+            else:
+                bg = base.resize((tw, bg_h), lanczos)
+                if blur_cfg > 0 and PILImageFilter is not None:
+                    try:
+                        bg = bg.filter(PILImageFilter.GaussianBlur(radius=blur_cfg))
+                    except Exception:
+                        pass
+                elif blur_cfg == 0:
+                    try:
+                        from PIL import ImageEnhance as _IE
+                        bg = _IE.Brightness(bg).enhance(0.35)
+                    except Exception:
+                        pass
+                out_bg = PILImage.new("RGBA", (tw, bg_h), (12, 18, 30, 255))
+                out_bg.paste(bg.convert("RGBA"), (0, 0))
+                max_cam_w = max(1, int(round(tw * out_w_cfg / 1080.0)))
+                area_cam_h = max(1, bg_h - kda_pad - 6)
+                esc = min(max_cam_w / float(cw), area_cam_h / float(ch))
+                cam_w = max(1, int(round(cw * esc)))
+                cam_h = max(1, int(round(ch * esc)))
+                cam_img = region.resize((cam_w, cam_h), lanczos)
+                paste_x = max(0, (tw - cam_w) // 2)
+                paste_y = max(2, (bg_h - kda_pad - cam_h) // 2)
+                out.paste(out_bg.convert("RGBA"), (0, y))
+                out.paste(cam_img.convert("RGBA"), (paste_x, y + paste_y), cam_img.convert("RGBA"))
             y += bg_h
         except Exception:
             pass
-    # KDA
-    if mostrar_kda and "kda" in boxes:
+    # KDA sin Cámara (franja superior dedicada)
+    if mostrar_kda and not kda_en_bloque_cam and "kda" in boxes:
         b = boxes["kda"]
         try:
-            cx = int(b.get("left", b.get("x", 0))); cy = int(b.get("top", b.get("y", 0)))
-            cw = max(1, int(b.get("width", b.get("w", 10)))); ch = max(1, int(b.get("height", b.get("h", 10))))
-            region = base.crop((cx, cy, cx + cw, cy + ch))
-            nh = max(1, int(tw * ch / cw))
-            region = region.resize((tw, nh))
+            region, cw, ch = _crop_hd(b)
+            nh = max(8, int(round(tw * ch / max(cw, 1))))
+            region = region.resize((tw, nh), lanczos)
             out.paste(region.convert("RGBA"), (0, y))
             y += nh
         except Exception:
@@ -1781,16 +1875,9 @@ def _renderizar_preview_encuadre_base64(src_b64, boxes=None, mostrar_camara=True
     if "gp" in boxes:
         b = boxes["gp"]
         try:
-            cx = int(b.get("left", b.get("x", 0))); cy = int(b.get("top", b.get("y", 0)))
-            cw = max(1, int(b.get("width", b.get("w", 10)))); ch = max(1, int(b.get("height", b.get("h", 10))))
-            region = base.crop((cx, cy, cx + cw, cy + ch))
+            region, _cw, _ch = _crop_hd(b)
             remaining = th - y
             if remaining > 0:
-                try:
-                    resample = getattr(PILImage, "Resampling", None)
-                    lanczos = resample.LANCZOS if resample is not None else getattr(PILImage, "LANCZOS", 1)
-                except Exception:
-                    lanczos = 1
                 if PILImageOps is not None:
                     region = PILImageOps.fit(region, (tw, remaining), method=lanczos)
                 else:
@@ -1799,43 +1886,80 @@ def _renderizar_preview_encuadre_base64(src_b64, boxes=None, mostrar_camara=True
                 y = th
         except Exception:
             pass
-    # Watermark arriba a la derecha del gameplay
-    wm_on, plat, wm_name = False, "Twitch", ""
+    # Barra KDA limpia (sin caja ni borde) sobre la composición final según selector kda_posicion
+    if mostrar_camara and mostrar_kda and kda_en_bloque_cam and "kda" in boxes:
+        try:
+            reg_k, kw_b, kh_b = _crop_hd(boxes["kda"])
+            kda_w_1080 = 520 if kda_pos == "abajo_corte" else 620
+            kda_w = max(1, min(tw - 10, int(round(tw * kda_w_1080 / 1080.0))))
+            kda_h = max(6, int(round(kda_w * kh_b / float(max(kw_b, 1)))))
+            max_kh = max(14, int(th * 0.045))
+            if kda_h > max_kh:
+                kda_h = max_kh
+                kda_w = max(1, min(tw - 10, int(round(kda_h * kw_b / float(max(kh_b, 1))))))
+            reg_k_rs = reg_k.resize((kda_w, kda_h), lanczos)
+            kx = max(0, (tw - kda_w) // 2)
+            if kda_pos == "en_corte":
+                ky = max(0, gameplay_top - (kda_h // 2))
+            elif kda_pos == "abajo_corte":
+                ky = min(th - kda_h, gameplay_top)
+            else:
+                ky = max(2, gameplay_top - kda_h - max(4, int(round(th * 14 / 1920.0))))
+            out.paste(reg_k_rs.convert("RGBA"), (kx, ky))
+        except Exception:
+            pass
+    # Watermark arriba a la derecha del gameplay (fiel al estilo configurado)
+    wm_on, plat, wm_name, wm_estilo, wm_acento = False, "Twitch", "", "original", ""
     if isinstance(watermark, (tuple, list)) and len(watermark) >= 3:
-        wm_on = bool(watermark[0]); plat = str(watermark[1] or "Twitch"); wm_name = str(watermark[2] or "")
+        wm_on = bool(watermark[0])
+        plat = str(watermark[1] or "Twitch")
+        wm_name = str(watermark[2] or "")
+        if len(watermark) >= 4 and watermark[3]:
+            wm_estilo = str(watermark[3])
+        if len(watermark) >= 5 and watermark[4]:
+            wm_acento = str(watermark[4])
     elif isinstance(watermark, dict):
         wm_on = bool(watermark.get("mostrar_watermark", watermark.get("mostrar", False)))
         plat = str(watermark.get("plataforma_watermark", watermark.get("plataforma", "Twitch")))
         wm_name = str(watermark.get("nombre_watermark", watermark.get("nombre", "")))
+        wm_estilo = str(watermark.get("estilo_watermark", watermark.get("estilo", "original")) or "original")
+        wm_acento = str(watermark.get("color_acento") or "")
     if wm_on and str(wm_name).strip():
+        render_ok = False
         try:
-            import main as _m2
-            icon_path = BASE_DIR / f"wm_render_{plat}.png"
-            if hasattr(_m2, "obtener_icono_plataforma_watermark"):
-                _m2.obtener_icono_plataforma_watermark(plat, icon_path)
-            else:
-                _m2.generar_icono_plataforma_watermark(plat, icon_path)
+            import tempfile as _tf_wm
+            import render_graficos as _rg_wm
+
+            resample = getattr(PILImage, "Resampling", None)
+            lanczos = resample.LANCZOS if resample is not None else getattr(PILImage, "LANCZOS", 1)
+            gameplay_y_1080 = int(round(gameplay_top * 1920.0 / max(th, 1)))
+            with _tf_wm.TemporaryDirectory(prefix="clipslol_wm_prev_") as _td_wm:
+                _tmp_wm = Path(_td_wm) / "wm.png"
+                _res_wm = _rg_wm.generar_watermark_overlay_png(
+                    plat,
+                    str(wm_name).strip(),
+                    _tmp_wm,
+                    gameplay_y=gameplay_y_1080,
+                    log=False,
+                    estilo_watermark=wm_estilo,
+                    color_acento=(wm_acento or None),
+                )
+                if _res_wm and _tmp_wm.is_file():
+                    with PILImage.open(_tmp_wm) as _im_wm:
+                        _wm_scaled = _im_wm.convert("RGBA").resize((tw, th), lanczos)
+                    out.alpha_composite(_wm_scaled)
+                    render_ok = True
+        except Exception:
+            render_ok = False
+        if not render_ok:
             try:
-                resample = getattr(PILImage, "Resampling", None)
-                lanczos = resample.LANCZOS if resample is not None else getattr(PILImage, "LANCZOS", 1)
+                draw = PILImageDraw.Draw(out)
+                text = str(wm_name).strip()
+                tx = max(0, tw - 6 - (len(text) * 6))
+                ty = gameplay_top + 6
+                draw.text((tx, ty), text, fill=(255, 255, 255, 255))
             except Exception:
-                lanczos = 1
-            icon = PILImage.open(icon_path).convert("RGBA").resize((16, 16), lanczos)
-        except Exception:
-            icon = None
-        try:
-            draw = PILImageDraw.Draw(out)
-            text = str(wm_name).strip()
-            tx = max(0, tw - 6 - (len(text) * 6))
-            ty = gameplay_top + 6
-            if icon is not None:
-                ix = tx - 20
-                if ix < 0:
-                    ix = tw - 16 - 6
-                out.paste(icon, (ix, ty), icon)
-            draw.text((tx, ty), text, fill=(255, 255, 255, 255))
-        except Exception:
-            pass
+                pass
     buf = io.BytesIO()
     out.convert("RGB").save(buf, format="PNG")
     return base64.b64encode(buf.getvalue()).decode("ascii")
@@ -1879,7 +2003,8 @@ class ControladorDiagramaEncuadre:
                  mostrar_camara=True, mostrar_kda=True, visible=None,
                  gameplay_aspect=None, aspecto_gameplay=None,
                  alto_gameplay=None, capa_activa=None, active_layer=None,
-                 on_finalizar=None, **kwargs):
+                 on_finalizar=None, corner_radius=14.0,
+                 bloquear_resize_kda=False, umbral_movimiento=0.0, **kwargs):
         if aspecto_gameplay is not None:
             gameplay_aspect = aspecto_gameplay
         if alto_gameplay is not None:
@@ -1974,6 +2099,10 @@ class ControladorDiagramaEncuadre:
         self._aspect_ratio = 1.0
         self._sign_x = 1
         self._sign_y = 1
+        self.corner_radius = float(corner_radius)
+        self.bloquear_resize_kda = bool(bloquear_resize_kda)
+        self.umbral_movimiento = max(0.0, float(umbral_movimiento))
+        self._arrastre_confirmado = True
 
     # ---------------- helpers ----------------
     @staticmethod
@@ -2065,7 +2194,14 @@ class ControladorDiagramaEncuadre:
 
         hit = False
         for key in orden_esquinas:
+            if self.bloquear_resize_kda and key == "kda":
+                continue
             r = self.rects[key]
+            r_eff = (
+                self.corner_radius
+                if self.corner_radius <= 14.0
+                else min(self.corner_radius, max(12.0, min(r["w"], r["h"]) * 0.35))
+            )
             corners = [
                 (r["x"], r["y"]),
                 (r["x"] + r["w"], r["y"]),
@@ -2074,7 +2210,7 @@ class ControladorDiagramaEncuadre:
             ]
             opp = (3, 2, 1, 0)
             for ci, (cx, cy) in enumerate(corners):
-                if (mx - cx) ** 2 + (my - cy) ** 2 <= 14 ** 2:
+                if (mx - cx) ** 2 + (my - cy) ** 2 <= r_eff ** 2:
                     self.capa_activa = key
                     self.active_layer = key
                     self.layer = key
@@ -2102,7 +2238,8 @@ class ControladorDiagramaEncuadre:
             if not self._visible(key):
                 continue
             r = self.rects[key]
-            if r["x"] <= mx <= r["x"] + r["w"] and r["y"] <= my <= r["y"] + r["h"]:
+            pad_y = 6 if (key == "kda" and self.bloquear_resize_kda) else 0
+            if r["x"] <= mx <= r["x"] + r["w"] and (r["y"] - pad_y) <= my <= (r["y"] + r["h"] + pad_y):
                 self.capa_activa = key
                 self.active_layer = key
                 self.layer = key
@@ -2113,6 +2250,7 @@ class ControladorDiagramaEncuadre:
                 self._y0 = int(r["y"])
                 self._w0 = int(r["w"])
                 self._h0 = int(r["h"])
+                self._arrastre_confirmado = (self.umbral_movimiento <= 0.0)
                 return self.modo
 
         # 3) Fuera de todo
@@ -2133,6 +2271,10 @@ class ControladorDiagramaEncuadre:
         if self.modo == "move":
             dx = mx - self._start_mx
             dy = my - self._start_my
+            if not getattr(self, "_arrastre_confirmado", True):
+                if (dx * dx + dy * dy) < (self.umbral_movimiento ** 2):
+                    return
+                self._arrastre_confirmado = True
             w0 = self._w0
             h0 = self._h0
             nx = max(0, min(self.ANCHO_CANVAS - w0, int(round(self._x0 + dx))))
@@ -2230,6 +2372,27 @@ class ControladorDiagramaEncuadre:
             return
 
     on_pan_update = actualizar_arrastre
+
+    def actualizar_aspecto_gameplay(self, nuevo_aspecto: float) -> None:
+        """Actualiza el aspecto de Gameplay y reajusta su ancho manteniendo el centro dentro del canvas."""
+        try:
+            asp = max(0.35, min(2.0, float(nuevo_aspecto)))
+        except (TypeError, ValueError):
+            return
+        self.gameplay_aspect = asp
+        rect = self.rects.get("gameplay")
+        if not rect:
+            return
+        cx = rect["x"] + rect["w"] / 2.0
+        nh = int(rect["h"])
+        nw = int(round(nh * asp))
+        if nw > self.ANCHO_CANVAS:
+            nw = self.ANCHO_CANVAS
+            nh = max(140, int(round(nw / asp)))
+        nx = max(0, min(self.ANCHO_CANVAS - nw, int(round(cx - nw / 2.0))))
+        ny = max(0, min(self.ALTO_CANVAS - nh, int(rect["y"])))
+        rect["x"], rect["y"], rect["w"], rect["h"] = nx, ny, nw, nh
+        self._sync_rect_aliases(rect)
 
     def finalizar_arrastre(self):
         self.modo = None
@@ -2610,6 +2773,7 @@ def main(page: ft.Page) -> None:
     _vl_ui = construir_vista_videos_largos(
         {
             "page": page,
+            "config": config,
             "log_fn": log,
             "dispatch_ui_fn": _dispatch_ui,
             "base_dir_fn": _base_dir,
@@ -2618,6 +2782,7 @@ def main(page: ft.Page) -> None:
             "abrir_en_explorador": abrir_en_explorador,
             "ubicar_binario_edicion": _ubicar_binario_edicion,
             "obtener_duracion_video_edicion": _obtener_duracion_video_edicion,
+            "seleccionar_imagen_nativa_windows": seleccionar_imagen_nativa_windows,
             "SIN_VENTANA": SIN_VENTANA,
         }
     )

@@ -16,11 +16,19 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.5"
+APP_VERSION = "4.6.6"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.6.6": (
+        "Editor de Encuadre renovado, miniaturas dinámicas y nueva Biblioteca",
+        [
+            "Editor de Encuadre mejorado: arrastre directo sin selector obligatorio, controles en vivo de cámara 9:16, captura OBS guardada y selector de posición para la barra KDA (debajo de cámara, en el corte o pegada abajo del corte).",
+            "Miniaturas dinámicas (3 versiones A/B/C) rediseñadas en Videos Largos: vistas 16:9 completas con zoom, regeneración individual, banco de fotos favoritas y sugerencias de IA con el contexto real de la partida.",
+            "Biblioteca renovada con 4 pestañas claras (Ganchos, Preguntas de cierre, Miniaturas y Canales de inspiración), vista de portadas referentes y estilo de marca de agua sincronizado en preview y render final.",
+        ],
+    ),
     "4.6.5": (
         "Habilidades Q/W/E/R en cola sin huecos y timing preciso",
         [
@@ -78,6 +86,33 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.6.6": {
+        "fecha": "26 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Editor de Encuadre con controles 9:16 y selector de barra KDA.",
+                "Ajustá el ancho, alto y difuminado de la cámara en vivo, arrastrá la línea divisoria, guardá tu captura de OBS como referencia y elegí si la barra KDA va debajo de la cámara, en el corte o pegada justo abajo del corte.",
+            ),
+            (
+                "Miniaturas dinámicas A/B/C mejoradas en Videos Largos.",
+                "Vistas previas 16:9 sin recortes con zoom en modal, regeneración por tarjeta, banco de reacciones favoritas, duelo VS mejorado y textos sugeridos por IA con KDA e ítems reales.",
+            ),
+            (
+                "Biblioteca rediseñada con pestaña de Miniaturas y portadas referentes.",
+                "4 pestañas limpias (Ganchos, Preguntas de cierre, Miniaturas y Canales de inspiración), filtros en vivo y curación en 1 clic.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Estilo de marca de agua fiel y barra KDA sin caja ni bordes.",
+                "El selector de estilo del logo/marca ahora se refleja tanto en la vista previa como en el render final, y la barra KDA se muestra limpia tal como en el juego.",
+            ),
+            (
+                "Scroll completo en Videos Largos y corrección de pantalla gris en Biblioteca.",
+                "Todas las tarjetas y controles son accesibles en modo ventana sin cortes ni errores de layout.",
+            ),
+        ],
+    },
     "4.6.5": {
         "fecha": "25 de diciembre de 2026",
         "nuevas": [

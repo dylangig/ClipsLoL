@@ -17,6 +17,7 @@ from ui.tema import (
     AMBER,
     BG,
     BORDER,
+    CONSOLA_BG,
     GOLD,
     GREEN,
     MUTED,
@@ -851,6 +852,103 @@ def construir_vista_config(ctx: dict) -> dict:
                 kda_w.value = str(k.get("w", k.get("ancho", kda_w.value)))
                 kda_h.value = str(k.get("h", k.get("alto", kda_h.value)))
 
+    def _ruta_captura_obs_ref() -> Path:
+        try:
+            import config_utils as _cu
+            base_p = Path(_cu.BASE_DIR)
+        except Exception:
+            base_p = Path(__file__).resolve().parent.parent.parent
+        return base_p / "cache_riot" / "captura_obs_ref.png"
+
+    def _imagen_a_b64_640x360(im_obj) -> str:
+        from PIL import Image as _I
+        resample = getattr(_I, "Resampling", None)
+        lanczos = resample.LANCZOS if resample is not None else getattr(_I, "LANCZOS", 1)
+        im_r = im_obj.convert("RGB").resize((640, 360), lanczos)
+        buf = io.BytesIO()
+        im_r.save(buf, format="PNG")
+        return base64.b64encode(buf.getvalue()).decode("ascii")
+
+    def _obtener_ref_encuadre_base64() -> str:
+        ruta_obs = _ruta_captura_obs_ref()
+        if ruta_obs.is_file():
+            try:
+                from PIL import Image as _I
+                with _I.open(ruta_obs) as im_obs:
+                    return _imagen_a_b64_640x360(im_obs)
+            except Exception:
+                pass
+        return generar_imagen_ref_lol_base64()
+
+    def _obtener_ref_encuadre_hd_base64() -> str:
+        ruta_obs = _ruta_captura_obs_ref()
+        if ruta_obs.is_file():
+            try:
+                return base64.b64encode(ruta_obs.read_bytes()).decode("ascii")
+            except Exception:
+                pass
+        return generar_imagen_ref_lol_base64()
+
+    def _guardar_captura_obs_ref(origen) -> str:
+        from PIL import Image as _I
+        ruta_obs = _ruta_captura_obs_ref()
+        ruta_obs.parent.mkdir(parents=True, exist_ok=True)
+        resample = getattr(_I, "Resampling", None)
+        lanczos = resample.LANCZOS if resample is not None else getattr(_I, "LANCZOS", 1)
+        with _I.open(origen) as im_orig:
+            im_hd = im_orig.convert("RGB").resize((1280, 720), lanczos)
+            tmp_obs = ruta_obs.with_name(ruta_obs.name + ".tmp")
+            im_hd.save(tmp_obs, format="PNG")
+            os.replace(tmp_obs, ruta_obs)
+            return _imagen_a_b64_640x360(im_hd)
+
+    def _quitar_captura_obs_ref() -> bool:
+        ruta_obs = _ruta_captura_obs_ref()
+        if ruta_obs.is_file():
+            try:
+                ruta_obs.unlink(missing_ok=True)
+                return True
+            except OSError:
+                return False
+        return False
+
+    def _wm_payload():
+        try:
+            est_val = str(watermark_estilo.value or config.get("estilo_watermark", "original") or "original")
+            plat_val = str(watermark_platform.value or config.get("plataforma_watermark", "Twitch") or "Twitch")
+            nom_val = str(watermark_name.value or "")
+            sw_val = bool(watermark_switch.value)
+        except Exception:
+            est_val = str(config.get("estilo_watermark", "original") or "original")
+            plat_val = str(config.get("plataforma_watermark", "Twitch") or "Twitch")
+            nom_val = str(config.get("nombre_watermark", "") or "")
+            sw_val = bool(config.get("mostrar_watermark", True))
+        return (sw_val, plat_val, nom_val, est_val, str(config.get("estilo_texto_color_acento") or ""))
+
+    def _cam_layout_payload(override=None):
+        src = override if isinstance(override, dict) else config
+        try:
+            ancho_v = int(round(float(src.get("camara_ancho_salida", 680) or 680)))
+        except (TypeError, ValueError):
+            ancho_v = 680
+        try:
+            alto_v = int(round(float(src.get("camara_alto_bloque", 640) or 640)))
+        except (TypeError, ValueError):
+            alto_v = 640
+        raw_bl = src.get("camara_blur_fondo")
+        try:
+            blur_v = 8 if raw_bl is None else int(round(float(raw_bl)))
+        except (TypeError, ValueError):
+            blur_v = 8
+        kda_pos_raw = str(src.get("kda_posicion") or "debajo_camara").strip().lower()
+        kda_pos_v = kda_pos_raw if kda_pos_raw in ("debajo_camara", "en_corte", "abajo_corte") else "debajo_camara"
+        return {
+            "camara_ancho_salida": max(540, min(1080, ancho_v)),
+            "camara_alto_bloque": max(420, min(860, alto_v)),
+            "camara_blur_fondo": max(0, min(12, blur_v)),
+            "kda_posicion": kda_pos_v,
+        }
+
     def _actualizar_preview_encuadre():
         try:
             def _d3(v, d=0):
@@ -869,14 +967,15 @@ def construir_vista_config(ctx: dict) -> dict:
                 "gp": {"left": _d3(gp.get("x", 96)), "top": _d3(gp.get("y", 50)),
                        "width": _d3(gp.get("w", gp.get("ancho", 1728))), "height": _d3(gp.get("h", gp.get("alto", 972)))},
             }
-            src_b64 = generar_imagen_ref_lol_base64()
-            wm = (bool(watermark_switch.value), str(watermark_platform.value or "Twitch"), str(watermark_name.value or ""))
+            src_b64 = _obtener_ref_encuadre_hd_base64()
             b64 = renderizar_preview_encuadre_base64(
-                src_b64, boxes, bool(cam_switch.value), bool(kda_switch.value), wm, (270, 480)
+                src_b64, boxes, bool(cam_switch.value), bool(kda_switch.value),
+                _wm_payload(), (270, 480), cam_layout=_cam_layout_payload(),
             )
             if b64:
                 try:
-                    preview_img_control.src = f"data:image/png;base64,{b64}"
+                    preview_img_control.src = base64.b64decode(b64)
+                    preview_img_control.update()
                 except Exception:
                     pass
         except Exception:
@@ -986,15 +1085,22 @@ def construir_vista_config(ctx: dict) -> dict:
         except Exception:
             pass
 
+    _PLAT_VALIDAS_WM = {"Twitch", "Kick", "YouTube", "TikTok", "Sin icono"}
+    _ESTILOS_VALIDOS_WM = {k for k, _lbl in _rg_wm_init.listar_estilos_watermark()}
+
     def _on_watermark_change(e=None):
         if e is not None and getattr(e, "control", None) is watermark_platform:
-            val_p = getattr(e, "data", None) or getattr(watermark_platform, "value", None)
-            if val_p:
-                watermark_platform.value = str(val_p)
+            val_ev = getattr(e, "data", None)
+            if val_ev in _PLAT_VALIDAS_WM:
+                watermark_platform.value = str(val_ev)
+            elif getattr(watermark_platform, "value", None) in _PLAT_VALIDAS_WM:
+                watermark_platform.value = str(watermark_platform.value)
         if e is not None and getattr(e, "control", None) is watermark_estilo:
-            val_e = getattr(e, "data", None) or getattr(watermark_estilo, "value", None)
-            if val_e:
-                watermark_estilo.value = str(val_e)
+            val_ev = getattr(e, "data", None)
+            if val_ev in _ESTILOS_VALIDOS_WM:
+                watermark_estilo.value = str(val_ev)
+            elif getattr(watermark_estilo, "value", None) in _ESTILOS_VALIDOS_WM:
+                watermark_estilo.value = str(watermark_estilo.value)
         _watermark_to_config()
         _actualizar_preview_encuadre()
         try:
@@ -1036,17 +1142,18 @@ def construir_vista_config(ctx: dict) -> dict:
                "width": _d3_init(_gp0.get("w", _gp0.get("ancho", 1728))), "height": _d3_init(_gp0.get("h", _gp0.get("alto", 972)))},
     }
     _b64_init = renderizar_preview_encuadre_base64(
-        generar_imagen_ref_lol_base64(),
+        _obtener_ref_encuadre_hd_base64(),
         _boxes_init,
         bool(config.get("mostrar_camara", True)),
         bool(config.get("mostrar_kda", True)),
-        (bool(config.get("mostrar_watermark", True)), str(config.get("plataforma_watermark", "Twitch") or "Twitch"), str(config.get("nombre_watermark", "") or "")),
+        _wm_payload(),
         (270, 480),
+        cam_layout=_cam_layout_payload(),
     )
     preview_img_control = ft.Image(
-        src=(f"data:image/png;base64,{_b64_init}" if _b64_init else ""),
-        width=180,
-        height=320,
+        src=(base64.b64decode(_b64_init) if _b64_init else b""),
+        width=186,
+        height=330,
         fit=ft.BoxFit.CONTAIN,
     )
 
@@ -1113,26 +1220,40 @@ def construir_vista_config(ctx: dict) -> dict:
             if not gp:
                 gp = {"x": 96, "y": 50, "w": 1728, "h": 972}
 
+            _cam_layout0 = _cam_layout_payload()
+            cam_out_state = {
+                "ancho": int(_cam_layout0["camara_ancho_salida"]),
+                "alto": int(_cam_layout0["camara_alto_bloque"]),
+                "blur": int(_cam_layout0["camara_blur_fondo"]),
+                "kda_pos": str(_cam_layout0["kda_posicion"]),
+            }
+
             # Relación de aspecto real del destino de Gameplay (vertical 9:16)
-            try:
-                if bool(cam_switch.value):
-                    _upper_h = int(getattr(main_mod, "UPPER_H", 640)) if main_mod is not None else 640
-                elif bool(kda_switch.value):
-                    _upper_h = 128
-                else:
-                    _upper_h = 0
-            except Exception:
-                _upper_h = 640 if bool(cam_switch.value) else (128 if bool(kda_switch.value) else 0)
-            _alto_gameplay = 1920 - int(_upper_h or 0)
-            if _alto_gameplay <= 0:
-                _alto_gameplay = 1920
+            if bool(cam_switch.value):
+                _upper_h = int(cam_out_state["alto"])
+            elif bool(kda_switch.value):
+                _upper_h = 128
+            else:
+                _upper_h = 0
+            _alto_gameplay = max(1, 1920 - int(_upper_h or 0))
             gameplay_aspect = 1080.0 / float(_alto_gameplay)
 
-            # Normalizar recuadro cian de Gameplay a la proporcion vertical
-            _gp_h = 340
-            _gp_w = int(round(_gp_h * gameplay_aspect))
-            _gp_left = max(0, int(round((640 - _gp_w) / 2.0)))
-            _gp_top = 10
+            # Preservar último config["gameplay"] si existe y es válido
+            _gp_h_raw = _to_preview_coord(gp.get("h", gp.get("alto", 0)))
+            _gp_w_raw = _to_preview_coord(gp.get("w", gp.get("ancho", 0)))
+            if _gp_h_raw >= 140 and _gp_w_raw >= 60:
+                _gp_h = min(350, int(_gp_h_raw))
+                _gp_w = min(640, max(80, int(round(_gp_h * gameplay_aspect))))
+                if _gp_w > 640:
+                    _gp_w = 640
+                    _gp_h = max(140, int(round(_gp_w / gameplay_aspect)))
+                _gp_left = max(0, min(640 - _gp_w, _to_preview_coord(gp.get("x", 0))))
+                _gp_top = max(0, min(360 - _gp_h, _to_preview_coord(gp.get("y", 0))))
+            else:
+                _gp_h = 340
+                _gp_w = min(640, int(round(_gp_h * gameplay_aspect)))
+                _gp_left = max(0, int(round((640 - _gp_w) / 2.0)))
+                _gp_top = 10
 
             _cam_box_state = {
                 "left": _to_preview_coord(cam.get("x", 2)),
@@ -1149,57 +1270,100 @@ def construir_vista_config(ctx: dict) -> dict:
                 pass
             box_state = {
                 "cam": _cam_box_state,
-                "kda": {"left": _to_preview_coord(kda.get("x", 1535)), "top": _to_preview_coord(kda.get("y", 4)),
-                        "width": _to_preview_coord(kda.get("w", kda.get("ancho", 372))), "height": _to_preview_coord(kda.get("h", kda.get("alto", 22)))},
+                "kda": {"left": _to_preview_coord(kda.get("x", 1536)), "top": _to_preview_coord(kda.get("y", 3)),
+                        "width": max(80, _to_preview_coord(kda.get("w", kda.get("ancho", 372)))),
+                        "height": max(7, _to_preview_coord(kda.get("h", kda.get("alto", 21))))},
                 "gp": {"left": _gp_left, "top": _gp_top,
                        "width": _gp_w, "height": _gp_h},
             }
 
             # Etiqueta de error visible dentro del modal
             modal_error_text = ft.Text("", color=RED, size=12, visible=False)
+            ref_state = {
+                "b64": _obtener_ref_encuadre_base64(),
+                "b64_hd": _obtener_ref_encuadre_hd_base64(),
+            }
+            ref_img = ft.Image(
+                src=(base64.b64decode(ref_state["b64"]) if ref_state["b64"] else b""),
+                width=640,
+                height=360,
+                fit=ft.BoxFit.COVER,
+            )
 
-            def _generar_imagen_ref_base64():
-                return generar_imagen_ref_lol_base64()
-
-            ref_b64 = _generar_imagen_ref_base64()
-            ref_img = ft.Image(src=(f"data:image/png;base64,{ref_b64}" if ref_b64 else ""), width=640, height=360, fit=ft.BoxFit.COVER)
-
-            # Diálogo nativo de Windows para cargar captura OBS
+            # Diálogo nativo de Windows para cargar captura OBS y persistirla
             def _cargar_captura_obs():
                 def _worker():
                     path = seleccionar_imagen_nativa_windows()
                     if not path:
                         return
                     try:
-                        from PIL import Image as _I
-                        im = _I.open(path).convert("RGB").resize((640, 360))
-                        buf = io.BytesIO()
-                        im.save(buf, format="PNG")
-                        b64i = base64.b64encode(buf.getvalue()).decode("ascii")
+                        b64i = _guardar_captura_obs_ref(path)
+                        b64hd = _obtener_ref_encuadre_hd_base64()
 
                         def _upd():
-                            ref_img.src = f"data:image/png;base64,{b64i}"
-                            ref_img.update()
+                            ref_state["b64"] = b64i
+                            ref_state["b64_hd"] = b64hd
+                            ref_img.src = base64.b64decode(b64i)
+                            btn_quitar_captura.visible = True
+                            try:
+                                ref_img.update()
+                                btn_quitar_captura.update()
+                            except Exception:
+                                pass
                             _render_preview()
+                            _actualizar_preview_encuadre()
+                            mostrar_toast("Captura de OBS guardada como referencia", page=page)
 
                         dispatch_ui_fn(_upd)
-                    except Exception:
-                        pass
+                    except Exception as ex_c:
+                        dispatch_ui_fn(lambda ex=ex_c: mostrar_toast(f"No se pudo cargar la captura: {ex}", tipo="error", page=page))
 
                 threading.Thread(target=_worker, daemon=True).start()
 
-            btn_cargar = ft.Button(
-                content="Cargar captura OBS (PNG/JPG)",
+            def _quitar_captura_click(_e=None):
+                _quitar_captura_obs_ref()
+                b64_def = generar_imagen_ref_lol_base64()
+                ref_state["b64"] = b64_def
+                ref_state["b64_hd"] = b64_def
+                ref_img.src = base64.b64decode(b64_def) if b64_def else b""
+                btn_quitar_captura.visible = False
+                try:
+                    page.update()
+                except Exception:
+                    pass
+                _render_preview()
+                _actualizar_preview_encuadre()
+                mostrar_toast("Captura quitada · usando guía predeterminada", page=page)
+
+            btn_cargar = boton(
+                "Cargar captura OBS",
+                icono=ft.Icons.ADD_PHOTO_ALTERNATE_OUTLINED,
+                primario=False,
                 on_click=lambda ev: _cargar_captura_obs(),
             )
-
-            btn_reset = ft.Button(
+            btn_quitar_captura = ft.TextButton(
+                content="Quitar captura",
+                icon=ft.Icons.DELETE_OUTLINE,
+                visible=_ruta_captura_obs_ref().is_file(),
+                style=ft.ButtonStyle(color={ft.ControlState.HOVERED: RED, ft.ControlState.DEFAULT: MUTED}),
+                on_click=_quitar_captura_click,
+            )
+            btn_reset = ft.TextButton(
                 content="Restablecer recuadros",
+                icon=ft.Icons.RESTART_ALT,
                 on_click=lambda ev: _restablecer_recuadros(),
             )
 
-            # Recuadros (visuales, sin GestureDetector propio)
-            def _make_box(key, color, visible=True, aspect=None):
+            _BOX_COLORS = {"cam": "#E040FB", "kda": "#F5B800", "gp": "#00E5FF"}
+            _BOX_LABELS = {"cam": "CÁMARA", "kda": "KDA", "gp": "GAMEPLAY"}
+            _BOX_NOMBRES = {"camara": "Cámara", "kda": "Barra KDA", "gameplay": "Gameplay"}
+            _FILL_POR_CAJA = {
+                "cam": ft.Colors.with_opacity(0.10, "#E040FB"),
+                "kda": ft.Colors.with_opacity(0.12, "#F5B800"),
+                "gp": ft.Colors.with_opacity(0.06, "#00E5FF"),
+            }
+
+            def _make_box(key, color, aspect=None):
                 st = box_state[key]
                 if aspect is None and key == "gp":
                     aspect = gameplay_aspect
@@ -1208,31 +1372,66 @@ def construir_vista_config(ctx: dict) -> dict:
                         st["width"] = int(round(st["height"] * aspect))
                     except Exception:
                         pass
-                _FILL_POR_CAJA = {"cam": "#14E040FB", "kda": "#14FFD740", "gp": "#1000E5FF"}
-                box = ft.Container(
-                    width=st["width"], height=st["height"],
+                return ft.Container(
+                    width=st["width"],
+                    height=st["height"],
+                    border_radius=4,
                     border=ft.Border.all(2, color),
                     bgcolor=_FILL_POR_CAJA.get(key, ft.Colors.with_opacity(0.08, color)),
                     left=st["left"],
                     top=st["top"],
                 )
-                return box
+
+            def _make_tag(key, color):
+                return ft.Container(
+                    bgcolor=color,
+                    border_radius=4,
+                    padding=ft.Padding.symmetric(horizontal=5, vertical=1),
+                    left=0,
+                    top=0,
+                    content=ft.Text(
+                        _BOX_LABELS[key],
+                        size=9,
+                        weight=ft.FontWeight.BOLD,
+                        color="#0A0A0F",
+                    ),
+                )
 
             boxes = {}
+            tags = {}
             left_stack_controls = [ref_img]
-            # Camera
-            if bool(cam_switch.value):
-                box = _make_box("cam", "#E040FB", True)
-                boxes["cam"] = (box, box)
-                left_stack_controls.append(box)
-            if bool(kda_switch.value):
-                box = _make_box("kda", "#FFD740", True)
-                boxes["kda"] = (box, box)
-                left_stack_controls.append(box)
-            # Gameplay always
-            box = _make_box("gp", "#00E5FF", True)
-            boxes["gp"] = (box, box)
-            left_stack_controls.append(box)
+            for _k_ord, _vis_ord in (
+                ("gp", True),
+                ("cam", bool(cam_switch.value)),
+                ("kda", bool(kda_switch.value)),
+            ):
+                if not _vis_ord:
+                    continue
+                _col_k = _BOX_COLORS[_k_ord]
+                _b_k = _make_box(_k_ord, _col_k)
+                _t_k = _make_tag(_k_ord, _col_k)
+                boxes[_k_ord] = (_b_k, _b_k)
+                tags[_k_ord] = _t_k
+                left_stack_controls.append(_b_k)
+                left_stack_controls.append(_t_k)
+
+            # 4 tiradores de esquina visibles solo en la capa activa
+            handles_activos = [
+                ft.Container(
+                    width=10,
+                    height=10,
+                    border_radius=3,
+                    bgcolor="#FFFFFF",
+                    border=ft.Border.all(2, GOLD),
+                    left=0,
+                    top=0,
+                    visible=False,
+                )
+                for _ in range(4)
+            ]
+            left_stack_controls.extend(handles_activos)
+
+            lbl_coords_modal = ft.Text("", size=11.5, weight=ft.FontWeight.W_600, color=TEXT)
 
             def _restablecer_recuadros(ev=None):
                 try:
@@ -1242,18 +1441,12 @@ def construir_vista_config(ctx: dict) -> dict:
                         w.left = max(0, min(640 - 160, int(w.left or 0)))
                         w.top = max(0, min(360 - 90, int(w.top or 0)))
                         b.width = 160; b.height = 90
-                        upd = getattr(w, "_update_handles", None)
-                        if callable(upd):
-                            upd(w)
                     if "kda" in boxes:
                         w, b = boxes["kda"]
-                        w.width = 124; w.height = 14
-                        w.left = max(0, min(640 - 124, int(w.left or 0)))
-                        w.top = max(0, min(360 - 14, int(w.top or 0)))
-                        b.width = 124; b.height = 14
-                        upd = getattr(w, "_update_handles", None)
-                        if callable(upd):
-                            upd(w)
+                        w.width = 124; w.height = 7
+                        w.left = 512
+                        w.top = 1
+                        b.width = 124; b.height = 7
                     if "gp" in boxes:
                         w, b = boxes["gp"]
                         _gp_h = 340
@@ -1262,28 +1455,17 @@ def construir_vista_config(ctx: dict) -> dict:
                         _gp_top = 10
                         w.left = _gp_left; w.top = _gp_top; w.width = _gp_w; w.height = _gp_h
                         b.width = _gp_w; b.height = _gp_h
-                        upd = getattr(w, "_update_handles", None)
-                        if callable(upd):
-                            upd(w)
-                    try:
-                        left_stack.update()
-                    except Exception:
-                        pass
-                    # sincronizar controlador
-                    try:
-                        for _gk, _ck in _KEY_MAP.items():
-                            if _gk in boxes:
-                                _w, _b = boxes[_gk]
-                                diagrama_ctrl.rects[_ck]["x"] = int(_w.left or 0)
-                                diagrama_ctrl.rects[_ck]["y"] = int(_w.top or 0)
-                                diagrama_ctrl.rects[_ck]["w"] = int(_w.width or 0)
-                                diagrama_ctrl.rects[_ck]["h"] = int(_w.height or 0)
-                                diagrama_ctrl.rects[_ck]["left"] = diagrama_ctrl.rects[_ck]["x"]
-                                diagrama_ctrl.rects[_ck]["top"] = diagrama_ctrl.rects[_ck]["y"]
-                                diagrama_ctrl.rects[_ck]["width"] = diagrama_ctrl.rects[_ck]["w"]
-                                diagrama_ctrl.rects[_ck]["height"] = diagrama_ctrl.rects[_ck]["h"]
-                    except Exception:
-                        pass
+                    for _gk, _ck in _KEY_MAP.items():
+                        if _gk in boxes:
+                            _w, _b = boxes[_gk]
+                            diagrama_ctrl.rects[_ck]["x"] = int(_w.left or 0)
+                            diagrama_ctrl.rects[_ck]["y"] = int(_w.top or 0)
+                            diagrama_ctrl.rects[_ck]["w"] = int(_w.width or 0)
+                            diagrama_ctrl.rects[_ck]["h"] = int(_w.height or 0)
+                            diagrama_ctrl.rects[_ck]["left"] = diagrama_ctrl.rects[_ck]["x"]
+                            diagrama_ctrl.rects[_ck]["top"] = diagrama_ctrl.rects[_ck]["y"]
+                            diagrama_ctrl.rects[_ck]["width"] = diagrama_ctrl.rects[_ck]["w"]
+                            diagrama_ctrl.rects[_ck]["height"] = diagrama_ctrl.rects[_ck]["h"]
                     _sync_boxes_from_ctrl()
                     _render_preview()
                 except Exception as ex:
@@ -1296,6 +1478,7 @@ def construir_vista_config(ctx: dict) -> dict:
 
             # Controlador de diagrama (escala 640x360) + GestureDetector único
             _KEY_MAP = {"cam": "camara", "kda": "kda", "gp": "gameplay"}
+            _REV_MAP = {v: k for k, v in _KEY_MAP.items()}
             _ctrl_rects = {}
             for _gk, _ck in _KEY_MAP.items():
                 if _gk in boxes:
@@ -1309,56 +1492,115 @@ def construir_vista_config(ctx: dict) -> dict:
                 gameplay_aspect=gameplay_aspect,
                 visible={"camara": "cam" in boxes, "kda": "kda" in boxes, "gameplay": "gp" in boxes},
                 capa_activa=("camara" if "cam" in boxes else ("kda" if "kda" in boxes else "gameplay")),
+                corner_radius=20.0,
+                bloquear_resize_kda=True,
+                umbral_movimiento=3.0,
             )
 
+            layer_btns: dict[str, ft.Button] = {}
+
+            def _pintar_pills_capa():
+                act_ck = diagrama_ctrl.capa_activa
+                for _gk, _bt in layer_btns.items():
+                    _ck = _KEY_MAP[_gk]
+                    _col = _BOX_COLORS[_gk]
+                    _en = _gk in boxes
+                    _act = (_ck == act_ck) and _en
+                    _bt.disabled = not _en
+                    _bt.bgcolor = ft.Colors.with_opacity(0.18, _col) if _act else SURFACE_ALT
+                    _bt.color = TEXT if _act else MUTED
+                    _bt.style = ft.ButtonStyle(
+                        shape=ft.RoundedRectangleBorder(radius=14),
+                        side=ft.BorderSide(1.5 if _act else 1, _col if _act else BORDER),
+                        elevation=0,
+                        padding=ft.Padding.symmetric(horizontal=10, vertical=4),
+                    )
+
             def _sync_boxes_from_ctrl():
+                _active_ck = diagrama_ctrl.capa_activa
+                _active_gk = _REV_MAP.get(_active_ck, "")
                 for _gk, _ck in _KEY_MAP.items():
                     if _gk not in boxes:
                         continue
                     _r = diagrama_ctrl.rects[_ck]
                     _w, _b = boxes[_gk]
-                    _w.left = int(_r["x"])
-                    _w.top = int(_r["y"])
-                    _w.width = int(_r["w"])
-                    _w.height = int(_r["h"])
-                    _b.width = int(_r["w"])
-                    _b.height = int(_r["h"])
-                _active = diagrama_ctrl.capa_activa
-                _colors = {"cam": "#E040FB", "kda": "#FFD740", "gp": "#00E5FF"}
-                for _gk, _ck in _KEY_MAP.items():
-                    if _gk not in boxes:
-                        continue
-                    _w, _b = boxes[_gk]
-                    _col = _colors.get(_gk, "#FFFFFF")
-                    try:
-                        _b.border = ft.Border.all(3 if _ck == _active else 2, _col)
-                    except Exception:
-                        pass
+                    _col = _BOX_COLORS[_gk]
+                    rx, ry, rw, rh = int(_r["x"]), int(_r["y"]), int(_r["w"]), int(_r["h"])
+                    _w.left, _w.top, _w.width, _w.height = rx, ry, rw, rh
+                    _b.width, _b.height = rw, rh
+                    _b.border = ft.Border.all(2.5 if _ck == _active_ck else 1.5, _col)
+                    _t = tags.get(_gk)
+                    if _t is not None:
+                        _t.left = max(2, min(640 - 66, rx))
+                        _t.top = (ry - 16) if ry >= 18 else min(360 - 16, ry + rh + 2)
+                if _active_gk in boxes and _active_gk != "kda":
+                    _ra = diagrama_ctrl.rects[_active_ck]
+                    ax, ay, aw, ah = int(_ra["x"]), int(_ra["y"]), int(_ra["w"]), int(_ra["h"])
+                    _col_a = _BOX_COLORS[_active_gk]
+                    esquinas = ((ax, ay), (ax + aw, ay), (ax, ay + ah), (ax + aw, ay + ah))
+                    for _hd, (_ex, _ey) in zip(handles_activos, esquinas):
+                        _hd.width = 12
+                        _hd.height = 12
+                        _hd.left = max(0, min(628, _ex - 6))
+                        _hd.top = max(0, min(348, _ey - 6))
+                        _hd.border = ft.Border.all(2, _col_a)
+                        _hd.visible = True
+                else:
+                    for _hd in handles_activos:
+                        _hd.visible = False
+                if _active_gk in boxes:
+                    _ra = diagrama_ctrl.rects[_active_ck]
+                    ax, ay, aw, ah = int(_ra["x"]), int(_ra["y"]), int(_ra["w"]), int(_ra["h"])
+                    hint_kda = "  (solo mover)" if _active_gk == "kda" else ""
+                    lbl_coords_modal.value = (
+                        f"{_BOX_NOMBRES.get(_active_ck, _active_ck)}{hint_kda}  ·  "
+                        f"X: {ax * 3}  Y: {ay * 3}  ·  {aw * 3}×{ah * 3} px"
+                    )
+                else:
+                    lbl_coords_modal.value = ""
+                _pintar_pills_capa()
                 try:
                     left_stack.update()
                 except Exception:
                     pass
+                try:
+                    lbl_coords_modal.update()
+                    layer_selector.update()
+                except Exception:
+                    pass
+
+            def _subir_capa_visual(gk: str) -> None:
+                if gk not in boxes:
+                    return
+                w, _b = boxes[gk]
+                t = tags.get(gk)
+                if w in left_stack.controls:
+                    left_stack.controls.remove(w)
+                left_stack.controls.append(w)
+                if t is not None:
+                    if t in left_stack.controls:
+                        left_stack.controls.remove(t)
+                    left_stack.controls.append(t)
+                for _hd in handles_activos:
+                    if _hd in left_stack.controls:
+                        left_stack.controls.remove(_hd)
+                    left_stack.controls.append(_hd)
 
             def _gd_pan_start(e):
                 lp = getattr(e, "local_position", None)
                 mx = 0.0 if lp is None else getattr(lp, "x", None)
                 my = 0.0 if lp is None else getattr(lp, "y", None)
-                if mx is None:
-                    mx = 0.0
-                if my is None:
-                    my = 0.0
-                diagrama_ctrl.iniciar_arrastre(mx, my)
+                diagrama_ctrl.iniciar_arrastre(0.0 if mx is None else mx, 0.0 if my is None else my)
+                _gk_hit = _REV_MAP.get(diagrama_ctrl.capa_activa, "")
+                if _gk_hit in boxes:
+                    _subir_capa_visual(_gk_hit)
                 _sync_boxes_from_ctrl()
 
             def _gd_pan_update(e):
                 lp = getattr(e, "local_position", None)
                 mx = 0.0 if lp is None else getattr(lp, "x", None)
                 my = 0.0 if lp is None else getattr(lp, "y", None)
-                if mx is None:
-                    mx = 0.0
-                if my is None:
-                    my = 0.0
-                diagrama_ctrl.actualizar_arrastre(mx, my)
+                diagrama_ctrl.actualizar_arrastre(0.0 if mx is None else mx, 0.0 if my is None else my)
                 _sync_boxes_from_ctrl()
 
             def _gd_pan_end(e):
@@ -1369,52 +1611,297 @@ def construir_vista_config(ctx: dict) -> dict:
                     pass
 
             left_stack = ft.Stack(controls=left_stack_controls, width=640, height=360)
-            canvas_gd = ft.GestureDetector(
-                on_pan_start=_gd_pan_start,
-                on_pan_update=_gd_pan_update,
-                on_pan_end=_gd_pan_end,
-                content=left_stack,
+            canvas_frame = ft.Container(
                 width=640,
                 height=360,
+                border_radius=10,
+                border=ft.Border.all(1, BORDER),
+                bgcolor=CONSOLA_BG,
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                content=ft.GestureDetector(
+                    on_pan_start=_gd_pan_start,
+                    on_pan_update=_gd_pan_update,
+                    on_pan_end=_gd_pan_end,
+                    content=left_stack,
+                    width=640,
+                    height=360,
+                ),
             )
+            canvas_gd = canvas_frame
 
             right_img = ft.Image(
-                src=str(Path(__file__).resolve().parent.parent.parent / "assets" / "marca_agua.png"),
-                width=216,
-                height=384,
+                src=b"",
+                width=220,
+                height=392,
                 fit=ft.BoxFit.CONTAIN,
+            )
+
+            # Barra divisoria arrastrable Cámara / Gameplay sobre la salida 9:16
+            def _top_divisor_px() -> int:
+                return max(4, min(374, int(round(392.0 * float(cam_out_state["alto"]) / 1920.0)) - 7))
+
+            divisor_drag_ref = {"start_y": 0.0, "alto0": int(cam_out_state["alto"])}
+
+            def _div_pan_start(e):
+                gp_pos = getattr(e, "global_position", None)
+                divisor_drag_ref["start_y"] = float(getattr(gp_pos, "y", 0.0) or 0.0) if gp_pos is not None else 0.0
+                divisor_drag_ref["alto0"] = int(cam_out_state["alto"])
+
+            def _aplicar_altura_bloque(nuevo_alto: int, rerender: bool = True) -> None:
+                alt = max(420, min(860, int(round(nuevo_alto))))
+                cam_out_state["alto"] = alt
+                barra_divisor.top = _top_divisor_px()
+                sl_cam_alto.value = alt
+                lbl_cam_alto.value = f"Altura cámara: {int(round(alt * 100.0 / 1920.0))}%"
+                if bool(cam_switch.value):
+                    nuevo_asp = 1080.0 / float(max(1, 1920 - alt))
+                    diagrama_ctrl.actualizar_aspecto_gameplay(nuevo_asp)
+                    _sync_boxes_from_ctrl()
+                try:
+                    barra_divisor.update()
+                    sl_cam_alto.update()
+                    lbl_cam_alto.update()
+                except Exception:
+                    pass
+                if rerender:
+                    _render_preview()
+
+            def _div_pan_update(e):
+                gp_pos = getattr(e, "global_position", None)
+                cy = float(getattr(gp_pos, "y", 0.0) or 0.0) if gp_pos is not None else divisor_drag_ref["start_y"]
+                dy = cy - divisor_drag_ref["start_y"]
+                nuevo_alto = divisor_drag_ref["alto0"] + dy * (1920.0 / 392.0)
+                _aplicar_altura_bloque(int(round(nuevo_alto)), rerender=False)
+
+            def _div_pan_end(e):
+                _render_preview()
+
+            barra_divisor = ft.Container(
+                left=0,
+                top=_top_divisor_px(),
+                width=220,
+                height=14,
+                visible=bool(cam_switch.value),
+                tooltip="Arrastrá arriba o abajo para ajustar la división Cámara / Gameplay",
+                content=ft.GestureDetector(
+                    on_pan_start=_div_pan_start,
+                    on_pan_update=_div_pan_update,
+                    on_pan_end=_div_pan_end,
+                    mouse_cursor=ft.MouseCursor.RESIZE_UP_DOWN,
+                    content=ft.Stack(
+                        [
+                            ft.Container(
+                                top=6,
+                                left=0,
+                                right=0,
+                                height=2,
+                                bgcolor=ft.Colors.with_opacity(0.85, "#00E5FF"),
+                            ),
+                            ft.Container(
+                                top=1,
+                                left=91,
+                                width=38,
+                                height=12,
+                                border_radius=6,
+                                bgcolor="#141824",
+                                border=ft.Border.all(1.5, "#00E5FF"),
+                                alignment=ft.Alignment.CENTER,
+                                content=ft.Icon(ft.Icons.DRAG_HANDLE, size=10, color="#FFFFFF"),
+                            ),
+                        ],
+                        width=220,
+                        height=14,
+                    ),
+                ),
+            )
+
+            right_phone_frame = ft.Container(
+                width=224,
+                height=398,
+                bgcolor=CONSOLA_BG,
+                border=ft.Border.all(2, BORDER),
+                border_radius=18,
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                alignment=ft.Alignment.CENTER,
+                content=ft.Stack(
+                    [right_img, barra_divisor],
+                    width=220,
+                    height=392,
+                ),
             )
 
             def _render_preview():
                 try:
-                    src = getattr(ref_img, "src", None)
-                    src_b64 = None
-                    if isinstance(src, str) and src.startswith("data:image"):
-                        try:
-                            src_b64 = src.split(",", 1)[-1]
-                        except Exception:
-                            src_b64 = None
-                    if not src_b64:
-                        src_b64 = ref_b64
-                    if not src_b64:
-                        src_b64 = generar_imagen_ref_lol_base64()
+                    src_b64 = ref_state.get("b64_hd") or _obtener_ref_encuadre_hd_base64()
                     box_dict = {}
-                    for key, (w, b) in boxes.items():
+                    for key, (w, _b) in boxes.items():
                         box_dict[key] = {
                             "left": int(w.left or 0),
                             "top": int(w.top or 0),
                             "width": int(w.width or 10),
                             "height": int(w.height or 10),
                         }
-                    wm = (bool(watermark_switch.value), str(watermark_platform.value or "Twitch"), str(watermark_name.value or ""))
+                    cl_mod = {
+                        "camara_ancho_salida": int(cam_out_state["ancho"]),
+                        "camara_alto_bloque": int(cam_out_state["alto"]),
+                        "camara_blur_fondo": int(cam_out_state["blur"]),
+                        "kda_posicion": str(cam_out_state["kda_pos"]),
+                    }
                     b64o = renderizar_preview_encuadre_base64(
-                        src_b64, box_dict, bool(cam_switch.value), bool(kda_switch.value), wm, (216, 384)
+                        src_b64, box_dict, bool(cam_switch.value), bool(kda_switch.value),
+                        _wm_payload(), (220, 392), cam_layout=cl_mod,
                     )
                     if b64o:
-                        right_img.src = f"data:image/png;base64,{b64o}"
+                        right_img.src = base64.b64decode(b64o)
                         right_img.update()
                 except Exception:
                     pass
+
+            # Sliders de salida 9:16 para cámara
+            lbl_cam_ancho = ft.Text(f"Ancho cámara: {int(round(cam_out_state['ancho'] * 100.0 / 1080.0))}%", size=11, color=MUTED)
+            lbl_cam_alto = ft.Text(f"Altura cámara: {int(round(cam_out_state['alto'] * 100.0 / 1920.0))}%", size=11, color=MUTED)
+            lbl_cam_blur = ft.Text(
+                "Difuminado: Sin bordes" if cam_out_state["ancho"] >= 1060 else f"Difuminado fondo: {cam_out_state['blur']}",
+                size=11,
+                color=MUTED,
+            )
+
+            def _on_sl_ancho(e):
+                v = max(540, min(1080, int(round(float(e.control.value)))))
+                cam_out_state["ancho"] = v
+                lbl_cam_ancho.value = f"Ancho cámara: {int(round(v * 100.0 / 1080.0))}%"
+                lbl_cam_blur.value = "Difuminado: Sin bordes" if v >= 1060 else f"Difuminado fondo: {cam_out_state['blur']}"
+                sl_cam_blur.disabled = (v >= 1060)
+                try:
+                    lbl_cam_ancho.update()
+                    lbl_cam_blur.update()
+                    sl_cam_blur.update()
+                except Exception:
+                    pass
+                _render_preview()
+
+            def _llenar_ancho_click(_e=None):
+                cam_out_state["ancho"] = 1080
+                sl_cam_ancho.value = 1080
+                lbl_cam_ancho.value = "Ancho cámara: 100%"
+                lbl_cam_blur.value = "Difuminado: Sin bordes"
+                sl_cam_blur.disabled = True
+                try:
+                    sl_cam_ancho.update()
+                    lbl_cam_ancho.update()
+                    lbl_cam_blur.update()
+                    sl_cam_blur.update()
+                except Exception:
+                    pass
+                _render_preview()
+
+            def _on_sl_alto(e):
+                _aplicar_altura_bloque(int(round(float(e.control.value))), rerender=True)
+
+            def _on_sl_blur(e):
+                v = max(0, min(12, int(round(float(e.control.value)))))
+                cam_out_state["blur"] = v
+                lbl_cam_blur.value = f"Difuminado fondo: {v}"
+                try:
+                    lbl_cam_blur.update()
+                except Exception:
+                    pass
+                _render_preview()
+
+            sl_cam_ancho = ft.Slider(
+                min=540, max=1080, value=cam_out_state["ancho"], divisions=27,
+                active_color=GOLD, on_change=_on_sl_ancho, height=24,
+            )
+            sl_cam_alto = ft.Slider(
+                min=420, max=860, value=cam_out_state["alto"], divisions=44,
+                active_color="#00E5FF", on_change=_on_sl_alto, height=24,
+            )
+            sl_cam_blur = ft.Slider(
+                min=0, max=12, value=cam_out_state["blur"], divisions=12,
+                active_color=GOLD, disabled=(cam_out_state["ancho"] >= 1060),
+                on_change=_on_sl_blur, height=24,
+            )
+            btn_llenar_ancho = ft.TextButton(
+                content="Llenar ancho",
+                style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=6, vertical=0)),
+                on_click=_llenar_ancho_click,
+            )
+            kda_pos_btns: dict[str, ft.Container] = {}
+            _KDA_POS_OPCIONES = (
+                ("debajo_camara", "Debajo cám."),
+                ("en_corte", "En el corte"),
+                ("abajo_corte", "Abajo corte"),
+            )
+
+            def _pintar_kda_pos_pills():
+                act_p = str(cam_out_state["kda_pos"])
+                for _kp, _cont in kda_pos_btns.items():
+                    _es_act = (_kp == act_p)
+                    _cont.bgcolor = ft.Colors.with_opacity(0.20, GOLD) if _es_act else SURFACE
+                    _cont.border = ft.Border.all(1.5 if _es_act else 1, GOLD if _es_act else BORDER)
+                    if isinstance(_cont.content, ft.Text):
+                        _cont.content.color = TEXT if _es_act else MUTED
+                        _cont.content.weight = ft.FontWeight.W_600 if _es_act else ft.FontWeight.W_400
+
+            def _set_kda_pos(nueva_pos: str):
+                if nueva_pos not in ("debajo_camara", "en_corte", "abajo_corte"):
+                    return
+                cam_out_state["kda_pos"] = nueva_pos
+                _pintar_kda_pos_pills()
+                try:
+                    kda_pos_row.update()
+                except Exception:
+                    pass
+                _render_preview()
+
+            for _kp, _klbl in _KDA_POS_OPCIONES:
+                kda_pos_btns[_kp] = ft.Container(
+                    expand=True,
+                    border_radius=8,
+                    padding=ft.Padding.symmetric(horizontal=4, vertical=5),
+                    alignment=ft.Alignment.CENTER,
+                    ink=True,
+                    on_click=lambda _e, kp=_kp: _set_kda_pos(kp),
+                    content=ft.Text(_klbl, size=10.5, text_align=ft.TextAlign.CENTER, max_lines=1),
+                )
+            _pintar_kda_pos_pills()
+            kda_pos_row = ft.Row(
+                [kda_pos_btns["debajo_camara"], kda_pos_btns["en_corte"], kda_pos_btns["abajo_corte"]],
+                spacing=5,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            )
+            bloque_kda_pos = ft.Column(
+                [
+                    ft.Divider(height=6, color=BORDER),
+                    ft.Text("Posición barra KDA", size=11, color=MUTED),
+                    kda_pos_row,
+                ],
+                spacing=4,
+                tight=True,
+                visible=bool(cam_switch.value) and bool(kda_switch.value),
+            )
+
+            controles_cam_salida = ft.Container(
+                visible=bool(cam_switch.value),
+                width=264,
+                bgcolor=SURFACE_ALT,
+                border=ft.Border.all(1, BORDER),
+                border_radius=10,
+                padding=ft.Padding.symmetric(horizontal=10, vertical=8),
+                content=ft.Column(
+                    [
+                        ft.Row([lbl_cam_ancho, btn_llenar_ancho], alignment=ft.MainAxisAlignment.SPACE_BETWEEN, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                        sl_cam_ancho,
+                        lbl_cam_alto,
+                        sl_cam_alto,
+                        lbl_cam_blur,
+                        sl_cam_blur,
+                        bloque_kda_pos,
+                    ],
+                    spacing=2,
+                    tight=True,
+                ),
+            )
 
             def _cerrar_modal_preview(ev=None):
                 try:
@@ -1428,26 +1915,29 @@ def construir_vista_config(ctx: dict) -> dict:
 
             def _aplicar_guardar(ev=None):
                 try:
-                    # convert 640->1920 (x3) and update inputs
                     if "cam" in boxes:
-                        w, b = boxes["cam"]
+                        w, _b = boxes["cam"]
                         cam_x.value = str(int((w.left or 0) * 3))
                         cam_y.value = str(int((w.top or 0) * 3))
                         cam_w.value = str(int((w.width or 0) * 3))
                         cam_h.value = str(int((w.height or 0) * 3))
                     if "kda" in boxes:
-                        w, b = boxes["kda"]
+                        w, _b = boxes["kda"]
                         kda_x.value = str(int((w.left or 0) * 3))
                         kda_y.value = str(int((w.top or 0) * 3))
                         kda_w.value = str(int((w.width or 0) * 3))
                         kda_h.value = str(int((w.height or 0) * 3))
                     if "gp" in boxes:
-                        w, b = boxes["gp"]
+                        w, _b = boxes["gp"]
                         gp_dict = {"x": int((w.left or 0) * 3), "y": int((w.top or 0) * 3),
                                    "w": int((w.width or 0) * 3), "h": int((w.height or 0) * 3)}
                         for k in ("ancho", "alto", "width", "height"):
                             gp_dict[k] = gp_dict["w"] if k in ("ancho", "width") else gp_dict["h"]
                         config["gameplay"] = gp_dict
+                    config["camara_ancho_salida"] = int(cam_out_state["ancho"])
+                    config["camara_alto_bloque"] = int(cam_out_state["alto"])
+                    config["camara_blur_fondo"] = int(cam_out_state["blur"])
+                    config["kda_posicion"] = str(cam_out_state["kda_pos"])
                     _watermark_to_config()
                     config["mostrar_camara"] = bool(cam_switch.value)
                     config["mostrar_kda"] = bool(kda_switch.value)
@@ -1460,79 +1950,134 @@ def construir_vista_config(ctx: dict) -> dict:
                         page.overlay.remove(modal_container)
                     except Exception:
                         pass
+                    mostrar_toast("Encuadre guardado", page=page)
                     page.update()
                 except Exception:
                     pass
-
-            active_layer = [None]
-            _BOX_COLORS = {"cam": "#E040FB", "kda": "#FFD740", "gp": "#00E5FF"}
 
             def _bring_to_front(key):
                 if key not in boxes:
                     return
                 try:
-                    w, _ = boxes[key]
-                    if w in left_stack.controls:
-                        left_stack.controls.remove(w)
-                    left_stack.controls.append(w)
-                    active_layer[0] = key
+                    _subir_capa_visual(key)
                     _ck = _KEY_MAP.get(key, key)
-                    try:
-                        diagrama_ctrl.capa_activa = _ck
-                        diagrama_ctrl.active_layer = _ck
-                        diagrama_ctrl.layer = _ck
-                    except Exception:
-                        pass
-                    for kk, (ww, bb) in boxes.items():
-                        col = _BOX_COLORS.get(kk, "#FFFFFF")
-                        try:
-                            bb.border = ft.Border.all(3 if kk == key else 2, col)
-                            bb.update()
-                        except Exception:
-                            pass
-                    left_stack.update()
+                    diagrama_ctrl.capa_activa = _ck
+                    diagrama_ctrl.active_layer = _ck
+                    diagrama_ctrl.layer = _ck
+                    _sync_boxes_from_ctrl()
                 except Exception:
                     pass
 
+            for _gk_lbl, _txt_lbl in (("cam", "Cámara"), ("kda", "KDA (mover)"), ("gp", "Gameplay")):
+                layer_btns[_gk_lbl] = ft.Button(
+                    height=30,
+                    on_click=lambda _e, gk=_gk_lbl: _bring_to_front(gk),
+                    content=ft.Row(
+                        [
+                            ft.Container(width=8, height=8, border_radius=4, bgcolor=_BOX_COLORS[_gk_lbl]),
+                            ft.Text(_txt_lbl, size=11.5, weight=ft.FontWeight.W_600),
+                        ],
+                        spacing=6,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+
             layer_selector = ft.Row(
                 [
-                    ft.Text("Capa activa:", size=12, color=MUTED),
-                    ft.Button("Cámara", on_click=lambda e: _bring_to_front("cam")),
-                    ft.Button("Barra KDA", on_click=lambda e: _bring_to_front("kda")),
-                    ft.Button("Gameplay", on_click=lambda e: _bring_to_front("gp")),
+                    ft.Text("Recuadros:", size=11.5, color=MUTED),
+                    layer_btns["cam"],
+                    layer_btns["kda"],
+                    layer_btns["gp"],
                 ],
-                spacing=8,
+                spacing=6,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
             )
 
-            btn_render = ft.Button(content="Actualizar vista", on_click=lambda ev: _render_preview())
-            btn_aplicar = ft.Button(content="Aplicar y Guardar", bgcolor=GOLD, color="#FFFFFF", on_click=_aplicar_guardar)
+            _sync_boxes_from_ctrl()
+
+            btn_render = ft.IconButton(
+                icon=ft.Icons.REFRESH,
+                icon_size=19,
+                icon_color=MUTED,
+                tooltip="Actualizar vista previa",
+                width=42,
+                height=42,
+                style=ft.ButtonStyle(
+                    bgcolor=SURFACE_ALT,
+                    shape=ft.RoundedRectangleBorder(radius=10),
+                    side=ft.BorderSide(1, BORDER),
+                ),
+                on_click=lambda ev: _render_preview(),
+            )
+            btn_aplicar = boton("Aplicar y Guardar", icono=ft.Icons.CHECK, primario=True, expand=True, on_click=_aplicar_guardar)
 
             modal_container = ft.Container(
-                bgcolor=ft.Colors.with_opacity(0.55, "#000000"),
+                bgcolor=ft.Colors.with_opacity(0.65, "#000000"),
                 alignment=ft.Alignment.CENTER,
                 expand=True,
                 content=ft.Container(
-                    width=1020,
+                    width=980,
                     bgcolor=SURFACE,
                     border=ft.Border.all(1, BORDER),
                     border_radius=16,
-                    padding=20,
+                    padding=18,
                     content=ft.Column(
                         [
                             ft.Row(
                                 [
-                                    ft.Text("Vista Previa de Encuadre", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
+                                    ft.Column(
+                                        [
+                                            ft.Text("Editor de Encuadre", size=16, weight=ft.FontWeight.BOLD, color=TEXT),
+                                            ft.Text(
+                                                "Arrastrá cualquier recuadro directo · Usá las esquinas en Cámara y Gameplay · Ajustá la cámara 9:16 a la derecha.",
+                                                size=11.5,
+                                                color=MUTED,
+                                            ),
+                                        ],
+                                        spacing=2,
+                                        tight=True,
+                                    ),
                                     ft.IconButton(icon=ft.Icons.CLOSE, icon_color=MUTED, on_click=_cerrar_modal_preview),
                                 ],
                                 alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                                vertical_alignment=ft.CrossAxisAlignment.START,
                             ),
                             modal_error_text,
                             ft.Row(
                                 [
-                                    ft.Column([ft.Text("Fuente 16:9", size=12, color=MUTED), layer_selector, canvas_gd, ft.Row([btn_cargar, btn_reset], spacing=8)], spacing=8),
-                                    ft.Column([ft.Text("Salida 9:16", size=12, color=MUTED), right_img, ft.Row([btn_render, btn_aplicar], spacing=8)], spacing=8),
+                                    ft.Column(
+                                        [
+                                            layer_selector,
+                                            canvas_gd,
+                                            lbl_coords_modal,
+                                            ft.Row([btn_cargar, btn_quitar_captura, btn_reset], spacing=8, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+                                        ],
+                                        spacing=8,
+                                        tight=True,
+                                    ),
+                                    ft.Container(
+                                        width=268,
+                                        content=ft.Column(
+                                            [
+                                                ft.Text("Salida 9:16 (en vivo)", size=12, weight=ft.FontWeight.W_600, color=MUTED),
+                                                right_phone_frame,
+                                                controles_cam_salida,
+                                                ft.Row(
+                                                    [btn_render, btn_aplicar],
+                                                    width=264,
+                                                    spacing=8,
+                                                    vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                                                ),
+                                            ],
+                                            spacing=8,
+                                            tight=True,
+                                            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                                        ),
+                                    ),
                                 ],
                                 spacing=20,
+                                vertical_alignment=ft.CrossAxisAlignment.START,
                             ),
                         ],
                         spacing=12,
@@ -1598,11 +2143,26 @@ def construir_vista_config(ctx: dict) -> dict:
                     expand=5,
                     spacing=8,
                 ),
-                ft.Container(
-                    content=preview_img_control,
-                    width=200,
-                    height=320,
-                    alignment=ft.Alignment.CENTER,
+                ft.Column(
+                    [
+                        ft.Container(
+                            content=preview_img_control,
+                            width=192,
+                            height=336,
+                            bgcolor=CONSOLA_BG,
+                            border=ft.Border.all(1.5, BORDER),
+                            border_radius=16,
+                            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                            alignment=ft.Alignment.CENTER,
+                            ink=True,
+                            tooltip="Clic para abrir el editor de encuadre",
+                            on_click=vista_previa_click,
+                        ),
+                        ft.Text("Vista previa 9:16", size=11, color=MUTED),
+                    ],
+                    spacing=4,
+                    tight=True,
+                    horizontal_alignment=ft.CrossAxisAlignment.CENTER,
                 ),
             ],
             spacing=12,

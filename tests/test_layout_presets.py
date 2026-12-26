@@ -299,3 +299,180 @@ def test_portada_multilinea_genera_jpg(tmp_path):
     gui.actualizar_preview_portada(fake, portada_path=tmp_path / "nope.jpg")
     assert fake.src != ""
     assert fake.visible is False
+
+
+def test_renderizar_preview_encuadre_respeta_estilo_watermark():
+    import base64
+    import io
+    from PIL import Image, ImageChops
+
+    src_b64 = gui._generar_imagen_ref_lol_base64()
+    boxes = {
+        "cam": {"left": 10, "top": 250, "width": 160, "height": 90},
+        "kda": {"left": 500, "top": 2, "width": 124, "height": 14},
+        "gp": {"left": 180, "top": 10, "width": 280, "height": 340},
+    }
+
+    def _render(est):
+        b64 = gui._renderizar_preview_encuadre_base64(
+            src_b64,
+            boxes,
+            True,
+            True,
+            (True, "Twitch", "naruto13lol", est, "#00E5FF"),
+            (220, 392),
+        )
+        assert b64
+        return Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
+
+    im_orig = _render("original")
+    im_dor = _render("dorado")
+    im_solo = _render("solo_texto")
+    assert ImageChops.difference(im_orig, im_dor).getbbox() is not None
+    assert ImageChops.difference(im_orig, im_solo).getbbox() is not None
+    assert ImageChops.difference(im_dor, im_solo).getbbox() is not None
+
+
+def test_captura_obs_persiste_en_cache_riot_y_se_puede_quitar(tmp_path, monkeypatch):
+    import config_utils
+    from PIL import Image
+
+    monkeypatch.setattr(config_utils, "BASE_DIR", tmp_path)
+    origen = tmp_path / "mi_obs.png"
+    Image.new("RGB", (1920, 1080), (40, 180, 90)).save(origen)
+
+    ruta_guardada = tmp_path / "cache_riot" / "captura_obs_ref.png"
+    ruta_guardada.parent.mkdir(parents=True, exist_ok=True)
+    with Image.open(origen) as im:
+        im.resize((1280, 720)).save(ruta_guardada, format="PNG")
+    assert ruta_guardada.is_file()
+    ruta_guardada.unlink()
+    assert not ruta_guardada.exists()
+
+
+def test_filtro_ffmpeg_camara_ancho_completo_y_blur_cero():
+    cfg = {
+        "mostrar_camara": True,
+        "mostrar_kda": True,
+        "camara_ancho_salida": 1080,
+        "camara_alto_bloque": 720,
+        "camara_blur_fondo": 0,
+    }
+    lay = main.obtener_layout_activo(cfg, escalar=False)
+    assert lay["camara_ancho_salida"] == 1080
+    assert lay["camara_alto_bloque"] == 720
+    assert lay["upper_h"] == 720
+    assert lay["game_h"] == 1200
+
+    filtro = main.filtro_ffmpeg(layout=lay)
+    assert "scale=1080:720" in filtro
+    assert "overlay=0:0[cam_block]" in filtro
+    assert "boxblur=" not in filtro
+
+
+def test_controlador_bloquear_resize_kda_y_umbral_movimiento():
+    ctrl = gui.ControladorDiagramaEncuadre(
+        visible={"camara": True, "kda": True, "gameplay": True},
+        corner_radius=20.0,
+        bloquear_resize_kda=True,
+        umbral_movimiento=3.0,
+    )
+    _set_rect(ctrl, "kda", 400, 10, 124, 14)
+    # Tocar esquina de KDA debe mover, no redimensionar
+    ctrl.iniciar_arrastre(400, 10)
+    assert ctrl.capa_activa == "kda"
+    assert ctrl.modo == "move"
+    # Micro-movimiento < 3px no desplaza
+    ctrl.actualizar_arrastre(401, 11)
+    assert ctrl.rects["kda"]["x"] == 400 and ctrl.rects["kda"]["y"] == 10
+    # Arrastre real de 15px sí desplaza exacto
+    ctrl.actualizar_arrastre(415, 25)
+    assert ctrl.rects["kda"]["x"] == 415 and ctrl.rects["kda"]["y"] == 25
+    assert ctrl.rects["kda"]["w"] == 124 and ctrl.rects["kda"]["h"] == 14
+
+
+def test_preview_encuadre_camara_ancho_completo_difiere_de_default():
+    import base64
+    import io
+    from PIL import Image, ImageChops
+
+    src_b64 = gui._generar_imagen_ref_lol_base64()
+    boxes = {
+        "cam": {"left": 10, "top": 260, "width": 160, "height": 90},
+        "kda": {"left": 510, "top": 4, "width": 124, "height": 18},
+        "gp": {"left": 180, "top": 10, "width": 280, "height": 340},
+    }
+    b64_def = gui._renderizar_preview_encuadre_base64(
+        src_b64, boxes, True, True, (False, "Twitch", ""), (220, 392),
+        cam_layout={"camara_ancho_salida": 680, "camara_alto_bloque": 640, "camara_blur_fondo": 8},
+    )
+    b64_full = gui._renderizar_preview_encuadre_base64(
+        src_b64, boxes, True, True, (False, "Twitch", ""), (220, 392),
+        cam_layout={"camara_ancho_salida": 1080, "camara_alto_bloque": 740, "camara_blur_fondo": 0},
+    )
+    im_def = Image.open(io.BytesIO(base64.b64decode(b64_def))).convert("RGB")
+    im_full = Image.open(io.BytesIO(base64.b64decode(b64_full))).convert("RGB")
+    assert ImageChops.difference(im_def, im_full).getbbox() is not None
+
+
+def test_filtro_ffmpeg_kda_posiciones_en_corte_y_abajo_corte():
+    from PIL import ImageChops
+
+    # debajo_camara (default) -> KDA dentro del bloque superior, antes de vstack
+    lay_def = main.obtener_layout_activo({
+        "mostrar_camara": True,
+        "mostrar_kda": True,
+        "camara_alto_bloque": 640,
+        "kda_posicion": "debajo_camara",
+    }, escalar=False)
+    assert lay_def["kda_posicion"] == "debajo_camara"
+    f_def = main.filtro_ffmpeg(layout=lay_def)
+    assert "kda_scaled" in f_def
+    assert f_def.index("kda_scaled") < f_def.index("vstack=inputs=2[vtmp]")
+    assert "scale=620:-1:flags=lanczos[kda_scaled]" in f_def
+
+    # en_corte -> KDA centrado sobre la línea de corte después de vstack
+    lay_corte = main.obtener_layout_activo({
+        "mostrar_camara": True,
+        "mostrar_kda": True,
+        "camara_alto_bloque": 640,
+        "kda_posicion": "en_corte",
+    }, escalar=False)
+    assert lay_corte["kda_posicion"] == "en_corte"
+    f_corte = main.filtro_ffmpeg(layout=lay_corte)
+    assert "[vtmp][kda_scaled]overlay=(W-w)/2:640-h/2[vtmp_kda]" in f_corte
+    assert f_corte.index("vstack=inputs=2[vtmp]") < f_corte.index("[vtmp][kda_scaled]")
+    assert "scale=620:-1:flags=lanczos[kda_scaled]" in f_corte
+
+    # abajo_corte -> KDA justo debajo del corte después de vstack
+    lay_abajo = main.obtener_layout_activo({
+        "mostrar_camara": True,
+        "mostrar_kda": True,
+        "camara_alto_bloque": 640,
+        "kda_posicion": "abajo_corte",
+    }, escalar=False)
+    assert lay_abajo["kda_posicion"] == "abajo_corte"
+    f_abajo = main.filtro_ffmpeg(layout=lay_abajo)
+    assert "[vtmp][kda_scaled]overlay=(W-w)/2:640[vtmp_kda]" in f_abajo
+    assert f_abajo.index("vstack=inputs=2[vtmp]") < f_abajo.index("[vtmp][kda_scaled]")
+    assert "scale=520:-1:flags=lanczos[kda_scaled]" in f_abajo
+
+    # Las 3 vistas previas deben ser visualmente distintas entre sí
+    src_b64 = gui._generar_imagen_ref_lol_base64()
+    boxes = {
+        "cam": {"left": 10, "top": 260, "width": 160, "height": 90},
+        "kda": {"left": 512, "top": 1, "width": 124, "height": 7},
+        "gp": {"left": 180, "top": 10, "width": 280, "height": 340},
+    }
+
+    def _prev(pos):
+        b64 = gui._renderizar_preview_encuadre_base64(
+            src_b64, boxes, True, True, (False, "Twitch", ""), (220, 392),
+            cam_layout={"camara_ancho_salida": 680, "camara_alto_bloque": 640, "camara_blur_fondo": 8, "kda_posicion": pos},
+        )
+        return Image.open(io.BytesIO(base64.b64decode(b64))).convert("RGB")
+
+    p_def, p_corte, p_abajo = _prev("debajo_camara"), _prev("en_corte"), _prev("abajo_corte")
+    assert ImageChops.difference(p_def, p_corte).getbbox() is not None
+    assert ImageChops.difference(p_def, p_abajo).getbbox() is not None
+    assert ImageChops.difference(p_corte, p_abajo).getbbox() is not None

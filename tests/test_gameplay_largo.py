@@ -438,3 +438,348 @@ def test_generar_capitulos_youtube_mapea_timeline_y_reglas_oficiales():
     assert "Capítulos:" in desc
     assert "00:00 Inicio / Fase de líneas" in desc
     assert "Aatrox vs Darius" in desc
+
+
+def _crear_splash_sintetico(color_a, color_b, size=(1215, 717)):
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", size, color_a)
+    d = ImageDraw.Draw(img)
+    d.rectangle((size[0] // 2, 0, size[0], size[1]), fill=color_b)
+    d.ellipse((size[0] // 3, size[1] // 4, size[0] * 2 // 3, size[1] * 3 // 4), fill=(240, 200, 90))
+    return img
+
+
+def test_sugerir_textos_pack_dinamico_fallback_tres_angulos_distintos():
+    import generador_miniatura_yt as gmy
+
+    res = gmy.sugerir_textos_pack_dinamico(
+        campeon="Akali",
+        rival="Gwen",
+        kda_str="11/1/3",
+        texto_base="",
+        usar_ia=False,
+    )
+    assert set(res.keys()) == {"A", "B", "C"}
+    assert all(isinstance(v, str) and v and v == v.upper() for v in res.values())
+    assert len(set(res.values())) == 3
+
+    res_sin_rival = gmy.sugerir_textos_pack_dinamico(
+        campeon="Yasuo",
+        rival=None,
+        kda_str="9/2/4",
+        texto_base="NO ME LA CREO",
+        usar_ia=True,  # conftest aísla todas las API keys -> fallback local sin red
+        config={},
+    )
+    assert len(set(res_sin_rival.values())) == 3
+    assert "YASUO" in res_sin_rival["C"]
+
+
+def test_generar_pack_miniaturas_dinamicas_tres_variantes_distintas_y_manifiesto(tmp_path, monkeypatch):
+    from PIL import Image, ImageChops
+    import generador_miniatura_yt as gmy
+
+    splash_a = _crear_splash_sintetico((25, 35, 95), (190, 50, 70))
+    splash_b = _crear_splash_sintetico((15, 95, 70), (40, 200, 180))
+    icono_item = Image.new("RGBA", (64, 64), (220, 160, 40, 255))
+
+    monkeypatch.setattr(
+        gmy,
+        "descargar_splash_campeon",
+        lambda camp, *a, **k: splash_b.copy() if str(camp).lower() == "gwen" else splash_a.copy(),
+    )
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda *a, **k: icono_item.copy())
+
+    reaccion_png = tmp_path / "reaccion.png"
+    reac = Image.new("RGBA", (400, 500), (20, 200, 240, 255))
+    reac.save(reaccion_png)
+
+    out_dir = tmp_path / "pack"
+    items = gmy.generar_pack_miniaturas_dinamicas(
+        out_dir,
+        "01_Akali",
+        campeon="Akali",
+        rival="Gwen",
+        badge_texto="11/1/3",
+        item_ids=[3157, 3089],
+        reaccion_png=reaccion_png,
+        cache_dir=tmp_path / "cache",
+        usar_ia=False,
+    )
+    assert len(items) == 3
+    imgs = {}
+    for it in items:
+        p = Path(it["path"])
+        assert p.is_file()
+        assert it["preview_path"] is not None and Path(it["preview_path"]).is_file()
+        assert it["tamano_bytes"] <= gmy.YOUTUBE_THUMB_MAX_BYTES
+        with Image.open(p) as im:
+            assert im.size == (1280, 720)
+            imgs[it["angulo"]] = im.convert("RGB")
+
+    # Las 3 variantes deben diferir visualmente entre sí
+    for x, y in (("A", "B"), ("B", "C"), ("A", "C")):
+        diff = ImageChops.difference(imgs[x], imgs[y]).getbbox()
+        assert diff is not None, f"Variantes {x} y {y} son idénticas"
+
+    manifiesto = out_dir / "01_Akali_pack_dinamico.json"
+    assert manifiesto.is_file()
+    data = json.loads(manifiesto.read_text(encoding="utf-8"))
+    assert len(data["variantes"]) == 3
+
+
+def test_generar_pack_miniaturas_sin_rival_sigue_diferenciando_angulo_c(tmp_path, monkeypatch):
+    from PIL import Image, ImageChops
+    import generador_miniatura_yt as gmy
+
+    splash = _crear_splash_sintetico((20, 40, 120), (220, 110, 30))
+    monkeypatch.setattr(gmy, "descargar_splash_campeon", lambda *a, **k: splash.copy())
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda *a, **k: Image.new("RGBA", (64, 64), (200, 150, 50, 255)))
+
+    items = gmy.generar_pack_miniaturas_dinamicas(
+        tmp_path / "pack_no_rival",
+        "02_Yasuo",
+        campeon="Yasuo",
+        rival=None,
+        badge_texto="9/2/4",
+        item_ids=[3031],
+        cache_dir=tmp_path / "cache",
+        usar_ia=False,
+    )
+    imgs = {it["angulo"]: Image.open(it["path"]).convert("RGB") for it in items}
+    for x, y in (("A", "B"), ("B", "C"), ("A", "C")):
+        assert ImageChops.difference(imgs[x], imgs[y]).getbbox() is not None
+
+
+def test_generar_variante_miniatura_dinamica_actualiza_una_sola_y_preserva_manifiesto(tmp_path, monkeypatch):
+    from PIL import Image
+    import generador_miniatura_yt as gmy
+
+    splash_a = _crear_splash_sintetico((25, 35, 95), (190, 50, 70))
+    splash_b = _crear_splash_sintetico((15, 95, 70), (40, 200, 180))
+    monkeypatch.setattr(
+        gmy,
+        "descargar_splash_campeon",
+        lambda camp, *a, **k: splash_b.copy() if str(camp).lower() == "gwen" else splash_a.copy(),
+    )
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda *a, **k: Image.new("RGBA", (64, 64), (200, 150, 50, 255)))
+
+    out_dir = tmp_path / "pack_ind"
+    pack = gmy.generar_pack_miniaturas_dinamicas(
+        out_dir,
+        "01_Akali",
+        campeon="Akali",
+        rival="Gwen",
+        badge_texto="12/1/4",
+        item_ids=[3157],
+        textos={"A": "TEXTO A", "B": "TEXTO B", "C": "TEXTO C"},
+        cache_dir=tmp_path / "cache",
+        usar_ia=False,
+    )
+    assert [it["angulo"] for it in pack] == ["A", "B", "C"]
+
+    actualizada = gmy.generar_variante_miniatura_dinamica(
+        out_dir,
+        "01_Akali",
+        "c",
+        campeon="Akali",
+        rival="Gwen",
+        badge_texto="12/1/4",
+        item_ids=[3157],
+        texto="DUELO IMPOSIBLE",
+        cache_dir=tmp_path / "cache",
+    )
+    assert actualizada["angulo"] == "C"
+    assert actualizada["texto"] == "DUELO IMPOSIBLE"
+    assert actualizada["tamano_bytes"] <= gmy.YOUTUBE_THUMB_MAX_BYTES
+
+    manifiesto = json.loads((out_dir / "01_Akali_pack_dinamico.json").read_text(encoding="utf-8"))
+    vars_m = manifiesto["variantes"]
+    assert [v["angulo"] for v in vars_m] == ["A", "B", "C"]
+    assert vars_m[0]["texto"] == "TEXTO A"
+    assert vars_m[1]["texto"] == "TEXTO B"
+    assert vars_m[2]["texto"] == "DUELO IMPOSIBLE"
+
+
+def test_banco_reacciones_favoritas_guardar_listar_y_eliminar(tmp_path):
+    from PIL import Image
+    import generador_miniatura_yt as gmy
+
+    cache = tmp_path / "cache"
+    externo = tmp_path / "no_tocar.png"
+    Image.new("RGBA", (32, 32), (255, 0, 0, 255)).save(externo)
+
+    origen = tmp_path / "mi cara feliz.PNG"
+    Image.new("RGBA", (64, 64), (10, 180, 220, 255)).save(origen)
+
+    guardada = gmy.guardar_reaccion_favorita(origen, cache)
+    assert guardada.is_file()
+    assert guardada.parent == gmy.carpeta_reacciones_favoritas(cache)
+    assert guardada.suffix == ".png"
+
+    favs = gmy.listar_reacciones_favoritas(cache, limite=5)
+    assert [p.name for p in favs] == [guardada.name]
+
+    # Seguridad: no debe borrar archivos fuera de reacciones_favoritas/
+    assert gmy.eliminar_reaccion_favorita(externo, cache) is False
+    assert externo.is_file()
+
+    assert gmy.eliminar_reaccion_favorita(guardada, cache) is True
+    assert not guardada.exists()
+    assert gmy.listar_reacciones_favoritas(cache, limite=5) == []
+
+
+def test_pack_sin_foto_diferencia_a_de_b_y_duelo_c_es_distinto(tmp_path, monkeypatch):
+    from PIL import Image, ImageChops
+    import generador_miniatura_yt as gmy
+
+    splash_a = _crear_splash_sintetico((25, 35, 95), (190, 50, 70))
+    splash_b = _crear_splash_sintetico((15, 95, 70), (40, 200, 180))
+    monkeypatch.setattr(
+        gmy,
+        "descargar_splash_campeon",
+        lambda camp, *a, **k: splash_b.copy() if str(camp).lower() == "gwen" else splash_a.copy(),
+    )
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda *a, **k: Image.new("RGBA", (64, 64), (200, 150, 50, 255)))
+
+    items = gmy.generar_pack_miniaturas_dinamicas(
+        tmp_path / "pack_sin_foto",
+        "03_Akali",
+        campeon="Akali",
+        rival="Gwen",
+        badge_texto="12/1/4",
+        item_ids=[3157, 3089],
+        reaccion_png=None,
+        cache_dir=tmp_path / "cache",
+        usar_ia=False,
+    )
+    assert len(items) == 3
+    imgs = {}
+    for it in items:
+        assert it["tamano_bytes"] <= gmy.YOUTUBE_THUMB_MAX_BYTES
+        with Image.open(it["path"]) as im:
+            assert im.size == (1280, 720)
+            imgs[it["angulo"]] = im.convert("RGB")
+    for x, y in (("A", "B"), ("B", "C"), ("A", "C")):
+        assert ImageChops.difference(imgs[x], imgs[y]).getbbox() is not None
+
+
+def test_sugerir_textos_pack_dinamico_envia_contexto_items_y_badge_sin_mezclar_kda(monkeypatch):
+    import generador_miniatura_yt as gmy
+    import ia_clientes
+
+    capturado: dict[str, str] = {}
+    monkeypatch.setattr(gmy, "_tiene_clave_ia_pack", lambda *a, **k: True)
+
+    def _fake_pedir_json(partes, **_kwargs):
+        capturado["prompt"] = str(partes[0].get("text", "") if isinstance(partes[0], dict) else partes[0])
+        return [{"A": "ME VOLVÍ LOCO", "B": "DAÑO PURO", "C": "¿GANA EL 1V1?"}]
+
+    monkeypatch.setattr(ia_clientes, "_pedir_json_ia", _fake_pedir_json)
+
+    res = gmy.sugerir_textos_pack_dinamico(
+        campeon="Akali",
+        rival="Gwen",
+        kda_str="12/1/4",
+        badge_texto="ES LEGAL?",
+        items_nombres=["Llamasombría", "Sombrero Mortífero de Rabadon"],
+        contexto="Victoria (28 min) | Eventos: 12 kills/participaciones, 2 multikills",
+        usar_ia=True,
+        config={},
+    )
+    assert res == {"A": "ME VOLVÍ LOCO", "B": "DAÑO PURO", "C": "¿GANA EL 1V1?"}
+    prompt = capturado["prompt"]
+    assert "KDA real: 12/1/4" in prompt
+    assert "Llamasombría" in prompt
+    assert "Sombrero Mortífero de Rabadon" in prompt
+    assert 'Recuadro inferior ya visible en B: "ES LEGAL?"' in prompt
+    assert "Victoria (28 min)" in prompt
+    assert "2 multikills" in prompt
+
+
+def test_variante_a_sin_foto_no_extrae_frame_vod(tmp_path, monkeypatch):
+    from PIL import Image
+    import generador_miniatura_yt as gmy
+
+    splash = _crear_splash_sintetico((25, 35, 95), (190, 50, 70))
+    monkeypatch.setattr(gmy, "descargar_splash_campeon", lambda *a, **k: splash.copy())
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda *a, **k: Image.new("RGBA", (64, 64), (200, 150, 50, 255)))
+
+    def _no_llamar(*_a, **_k):
+        raise AssertionError("No debería extraer frame del VOD para la variante A sin foto")
+
+    monkeypatch.setattr(gmy, "extraer_frame_vod", _no_llamar)
+
+    entry = gmy.generar_variante_miniatura_dinamica(
+        tmp_path / "pack_a_limpio",
+        "01_Akali",
+        "A",
+        campeon="Akali",
+        rival="Gwen",
+        badge_texto="12/1/4",
+        vod_path=tmp_path / "vod.mp4",
+        reaccion_png=None,
+        cache_dir=tmp_path / "cache",
+    )
+    assert entry["angulo"] == "A"
+    with Image.open(entry["path"]) as im:
+        assert im.size == (1280, 720)
+
+
+def test_variante_a_con_foto_rectangular_opaca_conserva_campeon_y_no_tapa_todo(tmp_path, monkeypatch):
+    from PIL import Image, ImageChops
+    import generador_miniatura_yt as gmy
+
+    splash = _crear_splash_sintetico((25, 35, 95), (220, 60, 70))
+    monkeypatch.setattr(gmy, "descargar_splash_campeon", lambda *a, **k: splash.copy())
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda *a, **k: Image.new("RGBA", (64, 64), (200, 150, 50, 255)))
+
+    foto_opaca = Image.new("RGBA", (640, 360), (20, 25, 30, 255))
+    assert gmy._tiene_fondo_transparente(foto_opaca) is False
+    foto_path = tmp_path / "webcam.png"
+    foto_opaca.save(foto_path)
+
+    entry = gmy.generar_variante_miniatura_dinamica(
+        tmp_path / "pack_opaca",
+        "01_Akali",
+        "A",
+        campeon="Akali",
+        texto="QUÉ PARTIDA",
+        reaccion_png=foto_path,
+        cache_dir=tmp_path / "cache",
+    )
+    assert entry["tamano_bytes"] <= gmy.YOUTUBE_THUMB_MAX_BYTES
+    with Image.open(entry["path"]) as im:
+        assert im.size == (1280, 720)
+        mitad_der = im.convert("RGB").crop((720, 0, 1280, 720))
+        sola_foto = Image.new("RGB", mitad_der.size, (20, 25, 30))
+        assert ImageChops.difference(mitad_der, sola_foto).getbbox() is not None
+
+
+def test_variante_a_con_png_recortado_transparente_detecta_transparencia_y_renderiza(tmp_path, monkeypatch):
+    from PIL import Image, ImageDraw
+    import generador_miniatura_yt as gmy
+
+    splash = _crear_splash_sintetico((25, 35, 95), (220, 60, 70))
+    monkeypatch.setattr(gmy, "descargar_splash_campeon", lambda *a, **k: splash.copy())
+    monkeypatch.setattr(gmy, "descargar_icono_item", lambda *a, **k: Image.new("RGBA", (64, 64), (200, 150, 50, 255)))
+
+    recorte = Image.new("RGBA", (400, 500), (0, 0, 0, 0))
+    ImageDraw.Draw(recorte).ellipse((110, 80, 290, 440), fill=(240, 200, 170, 255))
+    assert gmy._tiene_fondo_transparente(recorte) is True
+    recorte_path = tmp_path / "recorte.png"
+    recorte.save(recorte_path)
+
+    entry = gmy.generar_variante_miniatura_dinamica(
+        tmp_path / "pack_recorte",
+        "01_Akali",
+        "A",
+        campeon="Akali",
+        texto="QUÉ PARTIDA",
+        reaccion_png=recorte_path,
+        cache_dir=tmp_path / "cache",
+    )
+    assert entry["tamano_bytes"] <= gmy.YOUTUBE_THUMB_MAX_BYTES
+    with Image.open(entry["path"]) as im:
+        assert im.size == (1280, 720)
+

@@ -528,8 +528,36 @@ def obtener_layout_activo(config=None, fuente=None, video_path=None, resolucion=
     kda = {kk: vv for kk, vv in kda.items()}
     gameplay = {kk: vv for kk, vv in gameplay.items()}
 
+    # Ajustes opcionales de cámara en salida 9:16 (retrocompatibles)
+    cam_out_w = 680
+    cam_blur_fondo = 8
+    cam_alto_bloque_cfg = None
+    kda_pos = "debajo_camara"
+    if isinstance(config, dict):
+        try:
+            if config.get("camara_ancho_salida") is not None:
+                cam_out_w = max(540, min(1080, int(round(float(config.get("camara_ancho_salida"))))))
+        except (TypeError, ValueError):
+            cam_out_w = 680
+        try:
+            if config.get("camara_blur_fondo") is not None:
+                cam_blur_fondo = max(0, min(12, int(round(float(config.get("camara_blur_fondo"))))))
+        except (TypeError, ValueError):
+            cam_blur_fondo = 8
+        try:
+            raw_alt = config.get("camara_alto_bloque")
+            if raw_alt is not None and int(round(float(raw_alt))) > 0:
+                cam_alto_bloque_cfg = max(420, min(860, int(round(float(raw_alt)))))
+        except (TypeError, ValueError):
+            cam_alto_bloque_cfg = None
+        _kda_pos_raw = str(config.get("kda_posicion") or "debajo_camara").strip().lower()
+        if _kda_pos_raw in ("debajo_camara", "en_corte", "abajo_corte"):
+            kda_pos = _kda_pos_raw
+
     # Alturas de salida
-    if isinstance(preset_data, dict) and preset_data.get("gameplay_y") is not None:
+    if mostrar_camara and cam_alto_bloque_cfg is not None:
+        upper_h = cam_alto_bloque_cfg
+    elif isinstance(preset_data, dict) and preset_data.get("gameplay_y") is not None:
         try:
             upper_h = int(preset_data.get("gameplay_y"))
         except (TypeError, ValueError):
@@ -573,6 +601,10 @@ def obtener_layout_activo(config=None, fuente=None, video_path=None, resolucion=
         "total_h": OUTPUT_H,
         "output_h": OUTPUT_H,
         "output_w": OUTPUT_W,
+        "camara_ancho_salida": cam_out_w,
+        "camara_alto_bloque": int(upper_h) if mostrar_camara else 0,
+        "camara_blur_fondo": cam_blur_fondo,
+        "kda_posicion": kda_pos,
         "scale": scale,
         "escalado": scale,
         "resolucion_fuente": res,
@@ -1068,23 +1100,65 @@ def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **
         # Una sola salida: no hace falta split (y split=1 no aporta nada).
         partes.append("[base]null[game_src]")
 
+    cam_out_w = 680
+    try:
+        if layout.get("camara_ancho_salida") is not None:
+            cam_out_w = max(540, min(1080, int(round(float(layout.get("camara_ancho_salida"))))))
+    except (TypeError, ValueError):
+        cam_out_w = 680
+    cam_blur_raw = layout.get("camara_blur_fondo")
+    try:
+        cam_blur = 8 if cam_blur_raw is None else max(0, min(12, int(round(float(cam_blur_raw)))))
+    except (TypeError, ValueError):
+        cam_blur = 8
+    _kda_pos_raw = str(layout.get("kda_posicion") or "debajo_camara").strip().lower()
+    kda_pos = _kda_pos_raw if _kda_pos_raw in ("debajo_camara", "en_corte", "abajo_corte") else "debajo_camara"
+    kda_sobre_vstack = bool(mostrar_camara and mostrar_kda and kda_pos in ("en_corte", "abajo_corte"))
+    kda_en_upper = bool(mostrar_kda and not kda_sobre_vstack)
+
     if upper_h > 0:
-        partes.append(
-            f"[bg_src]scale=270:160:force_original_aspect_ratio=increase:flags=fast_bilinear,"
-            f"crop=270:160,boxblur=8:2,scale=1080:{upper_h}:flags=fast_bilinear,setsar=1[upper_bg]"
-        )
+        if cam_blur > 0:
+            partes.append(
+                f"[bg_src]scale=270:160:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+                f"crop=270:160,boxblur={cam_blur}:2,scale=1080:{upper_h}:flags=fast_bilinear,setsar=1[upper_bg]"
+            )
+        else:
+            partes.append(
+                f"[bg_src]scale=1080:{upper_h}:force_original_aspect_ratio=increase:flags=fast_bilinear,"
+                f"crop=1080:{upper_h},eq=brightness=-0.38:saturation=0.45,setsar=1[upper_bg]"
+            )
         actual = "upper_bg"
         if mostrar_camara:
-            partes.append(f"[cam_src]crop={cam_crop},scale=680:-1[cam_scaled]")
-            partes.append(f"[{actual}][cam_scaled]overlay=(W-w)/2:24[cam_block]")
+            if cam_out_w >= 1060:
+                partes.append(
+                    f"[cam_src]crop={cam_crop},scale=1080:{upper_h}:force_original_aspect_ratio=increase,"
+                    f"crop=1080:{upper_h},setsar=1[cam_scaled]"
+                )
+                partes.append(f"[{actual}][cam_scaled]overlay=0:0[cam_block]")
+            elif cam_out_w == 680 and upper_h == int(UPPER_H):
+                partes.append(f"[cam_src]crop={cam_crop},scale=680:-1[cam_scaled]")
+                partes.append(f"[{actual}][cam_scaled]overlay=(W-w)/2:24[cam_block]")
+            else:
+                reservar_kda = kda_en_upper
+                cam_max_h = max(120, upper_h - (84 if reservar_kda else 24))
+                y_off = 64 if reservar_kda else 0
+                partes.append(
+                    f"[cam_src]crop={cam_crop},scale={cam_out_w}:{cam_max_h}:force_original_aspect_ratio=decrease[cam_scaled]"
+                )
+                partes.append(f"[{actual}][cam_scaled]overlay=(W-w)/2:max(12\\,(H-h-{y_off})/2)[cam_block]")
             actual = "cam_block"
             if mostrar_stat:
+                stat_y = min(448, max(24, upper_h - 140))
                 partes.append(f"[stat_src]crop={stat_crop},scale=620:-1[stat_scaled]")
-                partes.append(f"[{actual}][stat_scaled]overlay=(W-w)/2:448[stat_block]")
+                partes.append(f"[{actual}][stat_scaled]overlay=(W-w)/2:{stat_y}[stat_block]")
                 actual = "stat_block"
-        if mostrar_kda:
-            kda_y = (575 if mostrar_stat else 460) if mostrar_camara else 24
-            partes.append(f"[kda_src]crop={kda_crop},scale=620:-1[kda_scaled]")
+        if kda_en_upper:
+            kda_y = (
+                (min(575, max(24, upper_h - 65)) if mostrar_stat else max(20, upper_h - 58))
+                if mostrar_camara
+                else 24
+            )
+            partes.append(f"[kda_src]crop={kda_crop},scale=620:-1:flags=lanczos[kda_scaled]")
             partes.append(f"[{actual}][kda_scaled]overlay=(W-w)/2:{kda_y}[hud_block]")
             actual = "hud_block"
 
@@ -1114,7 +1188,14 @@ def construir_filtro_layout(*a, layout=None, ass_path=None, crop_x_expr=None, **
         )
     if upper_h > 0:
         partes.append(f"[{actual}][game_block]vstack=inputs=2[vtmp]")
-        partes.append("[vtmp]scale=1080:1920,setsar=1[vout]")
+        if kda_sobre_vstack:
+            kda_w_ff = 520 if kda_pos == "abajo_corte" else 620
+            partes.append(f"[kda_src]crop={kda_crop},scale={kda_w_ff}:-1:flags=lanczos[kda_scaled]")
+            kda_y_expr = f"{upper_h}-h/2" if kda_pos == "en_corte" else f"{upper_h}"
+            partes.append(f"[vtmp][kda_scaled]overlay=(W-w)/2:{kda_y_expr}[vtmp_kda]")
+            partes.append("[vtmp_kda]scale=1080:1920,setsar=1[vout]")
+        else:
+            partes.append("[vtmp]scale=1080:1920,setsar=1[vout]")
     else:
         partes.append("[game_block]scale=1080:1920,setsar=1[vout]")
 

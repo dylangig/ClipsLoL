@@ -6,6 +6,7 @@ import gc
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -36,9 +37,15 @@ from gameplay_largo import (
 )
 from generador_miniatura_yt import (
     cargar_catalogo_items,
+    eliminar_reaccion_favorita,
+    generar_pack_miniaturas_dinamicas,
+    generar_variante_miniatura_dinamica,
+    guardar_reaccion_favorita,
     listar_campeones_ddragon,
+    listar_reacciones_favoritas,
     listar_skins_campeon,
     renderizar_miniatura_yt,
+    sugerir_textos_pack_dinamico,
 )
 from subir_video_largo import (
     TOKEN_LARGOS_DEFAULT,
@@ -57,8 +64,10 @@ from ui.tema import (
     SURFACE,
     SURFACE_ALT,
     TEXT,
+    abrir_dialogo,
     badge_estado,
     boton,
+    cerrar_dialogo,
     mostrar_toast,
     subtitulo,
     tarjeta,
@@ -479,6 +488,7 @@ def _construir_panel_subida_yt(
     kda_str: str,
     on_subido_ok: Any,
     descripcion_fn: Any = None,
+    abrir_en_explorador: Any = None,
     embebido: bool = False,
 ) -> ft.Control:
     """Panel aislado para subir únicamente el video largo renderizado a YouTube."""
@@ -621,6 +631,21 @@ def _construir_panel_subida_yt(
         on_click=lambda _e: webbrowser.open(str((ultima_prev or {}).get("url") or "")),
     )
 
+    _vid_id_ini = str((ultima_prev or {}).get("video_id") or "").strip()
+    btn_studio_exp = ft.TextButton(
+        content="Experimentos Studio",
+        icon=ft.Icons.SCIENCE,
+        tooltip="Abre YouTube Studio para cargar las 3 miniaturas en Miniaturas dinámicas / Prueba A/B",
+        visible=bool(_vid_id_ini),
+        on_click=lambda _e, vid=_vid_id_ini: webbrowser.open(f"https://studio.youtube.com/video/{vid}/edit"),
+    )
+    btn_carpeta_mini = ft.TextButton(
+        content="Carpeta miniaturas",
+        icon=ft.Icons.FOLDER_OPEN,
+        visible=callable(abrir_en_explorador),
+        on_click=lambda _e: abrir_en_explorador(carpeta_salida_vod) if callable(abrir_en_explorador) else None,
+    )
+
     btn_subir = boton(
         "Subir solo video largo",
         icono=ft.Icons.CLOUD_UPLOAD,
@@ -721,6 +746,12 @@ def _construir_panel_subida_yt(
                     lbl_estado_subida.color = GREEN
                     btn_ver_yt.visible = bool(url_ok)
                     btn_ver_yt.on_click = lambda _ev, u=url_ok: webbrowser.open(u)
+                    vid_ok = str(reg.get("video_id") or "").strip()
+                    if vid_ok:
+                        btn_studio_exp.visible = True
+                        btn_studio_exp.on_click = lambda _ev, v=vid_ok: webbrowser.open(
+                            f"https://studio.youtube.com/video/{v}/edit"
+                        )
                     on_subido_ok(url_ok)
                     mostrar_toast(f"Video largo subido: {url_ok}", page=page)
                 try:
@@ -836,6 +867,8 @@ def _construir_panel_subida_yt(
                             [
                                 btn_subir,
                                 btn_ver_yt,
+                                btn_studio_exp,
+                                btn_carpeta_mini,
                                 ring_subida,
                                 ft.Container(content=lbl_estado_subida, expand=True),
                             ],
@@ -939,6 +972,14 @@ def _construir_panel_miniatura_partida(
     expandido_inicial: bool = False,
     embebido: bool = False,
     cargar_al_iniciar: bool = True,
+    rival_fn: Any = None,
+    abrir_en_explorador: Any = None,
+    seleccionar_imagen_fn: Any = None,
+    config: dict | None = None,
+    vod_path: Path | None = None,
+    vod_segundo: float = 120.0,
+    url_studio_fn: Any = None,
+    contexto_fn: Any = None,
 ) -> ft.Control:
     """Panel desplegable para armar y exportar la miniatura 1280x720 de una partida o libre (sin VOD)."""
     ruta_cfg = carpeta_salida_vod / f"{indice:02d}_{camp_slug}_miniatura.json"
@@ -1511,6 +1552,832 @@ def _construir_panel_miniatura_partida(
         vertical_alignment=ft.CrossAxisAlignment.START,
     )
 
+    # ---------------------------------------------------------- Pack 3 ángulos (Miniaturas dinámicas / A/B)
+    prefijo_pack = f"{indice:02d}_{camp_slug}"
+    ruta_manifiesto_pack = carpeta_salida_vod / f"{prefijo_pack}_pack_dinamico.json"
+    _rival_ini_pack = str(rival_fn() or "").strip() if callable(rival_fn) else ""
+    _textos_def_pack = sugerir_textos_pack_dinamico(
+        campeon=str(estado_m["campeon"]),
+        rival=_rival_ini_pack or None,
+        kda_str=kda_str,
+        texto_base=str(txt_titulo.value or ""),
+        usar_ia=False,
+    )
+    _vars_pack_prev: dict[str, dict[str, Any]] = {}
+    if ruta_manifiesto_pack.is_file():
+        try:
+            _m_raw = json.loads(ruta_manifiesto_pack.read_text(encoding="utf-8"))
+            if isinstance(_m_raw, dict):
+                for _v in _m_raw.get("variantes") or []:
+                    if isinstance(_v, dict) and _v.get("angulo") in ("A", "B", "C"):
+                        _vars_pack_prev[str(_v["angulo"])] = _v
+        except Exception:
+            pass
+
+    estado_pack: dict[str, Any] = {
+        "generando": False,
+        "sugiriendo": False,
+        "reaccion_png": None,
+        "regenerando_ang": set(),
+    }
+
+    def _crear_campo_angulo(valor: str) -> ft.TextField:
+        return ft.TextField(
+            label="Texto de la portada",
+            value=valor,
+            filled=True,
+            fill_color=SURFACE_ALT,
+            border=ft.OutlineInputBorder(border_radius=8, side=ft.BorderSide(1, BORDER)),
+            border_color=BORDER,
+            focused_border_color=GOLD,
+            border_radius=8,
+            text_size=12,
+            label_style=ft.TextStyle(size=11, color=MUTED),
+            dense=True,
+            expand=True,
+        )
+
+    txt_ang_a = _crear_campo_angulo(
+        str((_vars_pack_prev.get("A") or {}).get("texto") or _textos_def_pack["A"]),
+    )
+    txt_ang_b = _crear_campo_angulo(
+        str((_vars_pack_prev.get("B") or {}).get("texto") or _textos_def_pack["B"]),
+    )
+    txt_ang_c = _crear_campo_angulo(
+        str((_vars_pack_prev.get("C") or {}).get("texto") or _textos_def_pack["C"]),
+    )
+    campos_ang_pack: dict[str, ft.TextField] = {"A": txt_ang_a, "B": txt_ang_b, "C": txt_ang_c}
+
+    def _abrir_studio_pack(_e=None) -> None:
+        url = ""
+        if callable(url_studio_fn):
+            try:
+                url = str(url_studio_fn() or "").strip()
+            except Exception:
+                url = ""
+        webbrowser.open(url or "https://studio.youtube.com")
+
+    lbl_estado_pack = ft.Text("", size=11.5, color=MUTED)
+    ring_pack = ft.ProgressRing(width=14, height=14, stroke_width=2, color=GOLD, visible=False)
+    btn_abrir_studio_pack = ft.TextButton(
+        content="Abrir YouTube Studio",
+        icon=ft.Icons.OPEN_IN_NEW,
+        visible=False,
+        style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=6, vertical=0)),
+        on_click=_abrir_studio_pack,
+    )
+    row_estado_pack = ft.Row(
+        [ring_pack, ft.Container(content=lbl_estado_pack, expand=True), btn_abrir_studio_pack],
+        spacing=8,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        visible=False,
+    )
+
+    def _set_estado_pack(
+        texto: str,
+        color: str = MUTED,
+        cargando: bool = False,
+        mostrar_studio: bool | None = None,
+    ) -> None:
+        lbl_estado_pack.value = texto
+        lbl_estado_pack.color = color
+        ring_pack.visible = cargando
+        if mostrar_studio is not None:
+            btn_abrir_studio_pack.visible = mostrar_studio
+        row_estado_pack.visible = bool(texto) or cargando or bool(btn_abrir_studio_pack.visible)
+
+    def _placeholder_preview_pack() -> ft.Control:
+        return ft.Column(
+            [
+                ft.Icon(ft.Icons.IMAGE_OUTLINED, size=24, color=MUTED),
+                ft.Text("Aún sin generar", size=11, color=MUTED),
+            ],
+            spacing=4,
+            alignment=ft.MainAxisAlignment.CENTER,
+            horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+            tight=True,
+        )
+
+    preview_boxes_pack: dict[str, ft.Container] = {}
+    action_rows_pack: dict[str, ft.Row] = {}
+    ring_card_pack: dict[str, ft.ProgressRing] = {}
+    btn_regen_card_pack: dict[str, ft.IconButton] = {}
+    for _ak in ("A", "B", "C"):
+        preview_boxes_pack[_ak] = ft.Container(
+            aspect_ratio=16 / 9,
+            border_radius=8,
+            bgcolor=CONSOLA_BG,
+            border=ft.Border.all(1, BORDER),
+            clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+            alignment=ft.Alignment.CENTER,
+            ink=True,
+            content=_placeholder_preview_pack(),
+        )
+        action_rows_pack[_ak] = ft.Row(
+            [],
+            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            visible=False,
+        )
+        ring_card_pack[_ak] = ft.ProgressRing(width=13, height=13, stroke_width=2, color=GOLD, visible=False)
+        btn_regen_card_pack[_ak] = ft.IconButton(
+            icon=ft.Icons.REFRESH,
+            icon_size=16,
+            icon_color=MUTED,
+            padding=0,
+            width=26,
+            height=26,
+            tooltip="Regenerar solo esta versión",
+            on_click=lambda _e, ak=_ak: _regenerar_una_variante_click(ak),
+        )
+
+    def _usar_variante_como_principal(origen_jpg: Path, etq: str) -> None:
+        try:
+            dest_principal = (
+                carpeta_salida_vod / f"{_sanitizar_slug(str(dd_campeon.value or campeon), fallback='Campeon')}_miniatura.jpg"
+                if permitir_elegir_campeon
+                else ruta_salida_jpg
+            )
+            dest_principal.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(origen_jpg, dest_principal)
+            prev_src = origen_jpg.with_name(origen_jpg.stem + "_feed336.jpg")
+            if prev_src.is_file():
+                shutil.copy2(prev_src, dest_principal.with_name(dest_principal.stem + "_feed336.jpg"))
+            preview_host.content = ft.Image(
+                src=origen_jpg.read_bytes(),
+                width=368,
+                height=207,
+                fit=ft.BoxFit.CONTAIN,
+            )
+            _set_estado_pack(f"«{etq}» quedó como portada principal ({dest_principal.name}).", GREEN)
+            mostrar_toast(f"Principal actualizada: {etq}", page=page)
+        except Exception as ex_cp:
+            _set_estado_pack(f"Error copiando principal: {ex_cp}", RED)
+            mostrar_toast(f"Error: {ex_cp}", tipo="error", page=page)
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    def _abrir_zoom_variante(img_path: Path, etiqueta: str, texto_v: str, kb: int) -> None:
+        if not img_path.is_file():
+            return
+        try:
+            raw_b = img_path.read_bytes()
+        except OSError:
+            return
+        dlg_ref: dict[str, Any] = {}
+
+        def _usar_y_cerrar(_e=None) -> None:
+            _usar_variante_como_principal(img_path, etiqueta)
+            cerrar_dialogo(dlg_ref.get("dlg"), page=page)
+
+        dlg = ft.AlertDialog(
+            modal=False,
+            bgcolor=SURFACE,
+            title=ft.Column(
+                [
+                    ft.Text(etiqueta, size=15, weight=ft.FontWeight.BOLD, color=TEXT),
+                    ft.Text(
+                        f"1280×720 · {kb} KB · {img_path.name}" + (f" · «{texto_v}»" if texto_v else ""),
+                        size=11.5,
+                        color=MUTED,
+                    ),
+                ],
+                spacing=2,
+                tight=True,
+            ),
+            content=ft.Container(
+                width=820,
+                height=462,
+                bgcolor=CONSOLA_BG,
+                border_radius=10,
+                border=ft.Border.all(1, BORDER),
+                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                alignment=ft.Alignment.CENTER,
+                content=ft.Image(src=raw_b, width=820, height=462, fit=ft.BoxFit.CONTAIN),
+            ),
+            actions=[
+                boton("Usar como principal", icono=ft.Icons.STAR_OUTLINE, primario=True, on_click=_usar_y_cerrar),
+                ft.TextButton(content="Cerrar", on_click=lambda _e: cerrar_dialogo(dlg, page=page)),
+            ],
+            actions_alignment=ft.MainAxisAlignment.END,
+        )
+        dlg_ref["dlg"] = dlg
+        abrir_dialogo(dlg, page=page)
+
+    def _renderizar_tarjetas_pack(items: list[dict[str, Any]]) -> None:
+        etq_default = {
+            "A": "A · Tu cara",
+            "B": "B · Build y partida",
+            "C": "C · Curiosidad",
+        }
+        por_angulo: dict[str, dict[str, Any]] = {
+            str(it.get("angulo") or ""): it for it in items if it.get("angulo") in ("A", "B", "C")
+        }
+        for ang_k in ("A", "B", "C"):
+            box = preview_boxes_pack[ang_k]
+            act_row = action_rows_pack[ang_k]
+            it = por_angulo.get(ang_k)
+            if not it:
+                continue
+            p_img = Path(it["path"])
+            if not p_img.is_file():
+                continue
+            try:
+                raw_p = p_img.read_bytes()
+            except OSError:
+                continue
+            etq = str(it.get("etiqueta") or etq_default[ang_k])
+            txt_it = str(it.get("texto") or "")
+            kb = int(it.get("tamano_bytes") or len(raw_p)) // 1024
+            box.content = ft.Image(src=raw_p, fit=ft.BoxFit.CONTAIN, expand=True)
+            box.tooltip = "Clic para ver en grande (1280×720)"
+            box.on_click = (
+                lambda _e, img_p=p_img, label=etq, tv=txt_it, tam_kb=kb: _abrir_zoom_variante(img_p, label, tv, tam_kb)
+            )
+            act_row.controls = [
+                ft.TextButton(
+                    content="Usar como principal",
+                    icon=ft.Icons.STAR_OUTLINE,
+                    style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=6, vertical=0)),
+                    on_click=lambda _e, orig=p_img, label=etq: _usar_variante_como_principal(orig, label),
+                ),
+                ft.Text(f"{kb} KB", size=10.5, color=MUTED),
+            ]
+            act_row.visible = True
+
+    if _vars_pack_prev:
+        _items_ini = []
+        for _ang_k in ("A", "B", "C"):
+            _v = _vars_pack_prev.get(_ang_k)
+            if _v and _v.get("archivo"):
+                _fp = carpeta_salida_vod / str(_v["archivo"])
+                if _fp.is_file():
+                    _items_ini.append({**_v, "path": _fp})
+        if _items_ini:
+            _renderizar_tarjetas_pack(_items_ini)
+            _set_estado_pack("Listas · subilas en YouTube Studio → Experimentos", MUTED, mostrar_studio=True)
+
+    lbl_chip_reaccion = ft.Text(
+        "",
+        size=11,
+        color=GREEN,
+        max_lines=1,
+        overflow=ft.TextOverflow.ELLIPSIS,
+    )
+    row_favoritas_reaccion = ft.Row(
+        spacing=6,
+        wrap=True,
+        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        visible=False,
+    )
+
+    def _refrescar_favoritas_reaccion() -> None:
+        favs = listar_reacciones_favoritas(cache_dir, limite=5)
+        row_favoritas_reaccion.controls.clear()
+        if not favs:
+            row_favoritas_reaccion.visible = False
+            return
+        act_res: Path | None = None
+        if estado_pack.get("reaccion_png"):
+            try:
+                act_res = Path(estado_pack["reaccion_png"]).resolve()
+            except OSError:
+                act_res = None
+
+        for p_fav in favs:
+            try:
+                raw_f = p_fav.read_bytes()
+                p_res = p_fav.resolve()
+            except OSError:
+                continue
+            es_activa = act_res is not None and p_res == act_res
+
+            def _toggle_fav(_e=None, target=p_fav, activa=es_activa) -> None:
+                if activa:
+                    estado_pack["reaccion_png"] = None
+                    btn_foto_reaccion.visible = callable(seleccionar_imagen_fn)
+                    chip_reaccion_pack.visible = False
+                else:
+                    estado_pack["reaccion_png"] = str(target)
+                    lbl_chip_reaccion.value = target.name
+                    btn_foto_reaccion.visible = False
+                    chip_reaccion_pack.visible = True
+                _refrescar_favoritas_reaccion()
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            def _borrar_fav(_e=None, target=p_fav) -> None:
+                eliminar_reaccion_favorita(target, cache_dir)
+                if estado_pack.get("reaccion_png"):
+                    try:
+                        if Path(estado_pack["reaccion_png"]).resolve() == target.resolve():
+                            estado_pack["reaccion_png"] = None
+                            btn_foto_reaccion.visible = callable(seleccionar_imagen_fn)
+                            chip_reaccion_pack.visible = False
+                    except OSError:
+                        pass
+                _refrescar_favoritas_reaccion()
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            row_favoritas_reaccion.controls.append(
+                ft.Container(
+                    bgcolor=SURFACE_ALT,
+                    border=ft.Border.all(2 if es_activa else 1, GREEN if es_activa else BORDER),
+                    border_radius=8,
+                    padding=ft.Padding.only(left=2, top=2, bottom=2, right=1),
+                    tooltip=f"Usar {p_fav.name}" if not es_activa else f"Quitar selección ({p_fav.name})",
+                    content=ft.Row(
+                        [
+                            ft.Container(
+                                width=28,
+                                height=28,
+                                border_radius=6,
+                                clip_behavior=ft.ClipBehavior.ANTI_ALIAS,
+                                ink=True,
+                                on_click=_toggle_fav,
+                                content=ft.Image(src=raw_f, width=28, height=28, fit=ft.BoxFit.COVER),
+                            ),
+                            ft.IconButton(
+                                icon=ft.Icons.CLOSE,
+                                icon_size=11,
+                                icon_color=MUTED,
+                                padding=0,
+                                width=16,
+                                height=16,
+                                tooltip="Quitar de favoritas",
+                                on_click=_borrar_fav,
+                            ),
+                        ],
+                        spacing=1,
+                        tight=True,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                )
+            )
+        row_favoritas_reaccion.visible = bool(row_favoritas_reaccion.controls)
+
+    def _limpiar_foto_reaccion(_e=None) -> None:
+        estado_pack["reaccion_png"] = None
+        btn_foto_reaccion.visible = callable(seleccionar_imagen_fn)
+        chip_reaccion_pack.visible = False
+        _refrescar_favoritas_reaccion()
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    btn_limpiar_reaccion = ft.IconButton(
+        icon=ft.Icons.CLOSE,
+        icon_size=13,
+        icon_color=MUTED,
+        padding=0,
+        width=20,
+        height=20,
+        tooltip="Quitar foto",
+        on_click=_limpiar_foto_reaccion,
+    )
+
+    chip_reaccion_pack = ft.Container(
+        bgcolor=SURFACE_ALT,
+        border=ft.Border.all(1, ft.Colors.with_opacity(0.45, GREEN)),
+        border_radius=12,
+        padding=ft.Padding.only(left=8, right=2, top=2, bottom=2),
+        visible=False,
+        content=ft.Row(
+            [
+                ft.Icon(ft.Icons.FACE, size=13, color=GREEN),
+                ft.Container(content=lbl_chip_reaccion, expand=True),
+                btn_limpiar_reaccion,
+            ],
+            spacing=4,
+            vertical_alignment=ft.CrossAxisAlignment.CENTER,
+        ),
+    )
+
+    def _elegir_foto_reaccion(_e=None) -> None:
+        if not callable(seleccionar_imagen_fn):
+            return
+        try:
+            ruta = seleccionar_imagen_fn()
+        except Exception:
+            ruta = None
+        if not ruta:
+            return
+        ruta_eff = Path(ruta)
+        try:
+            ruta_eff = guardar_reaccion_favorita(ruta, cache_dir)
+        except Exception:
+            pass
+        estado_pack["reaccion_png"] = str(ruta_eff)
+        lbl_chip_reaccion.value = ruta_eff.name
+        btn_foto_reaccion.visible = False
+        chip_reaccion_pack.visible = True
+        _refrescar_favoritas_reaccion()
+        try:
+            page.update()
+        except Exception:
+            pass
+
+    btn_foto_reaccion = ft.TextButton(
+        content="+ Tu foto (opcional)",
+        icon=ft.Icons.ADD_PHOTO_ALTERNATE_OUTLINED,
+        style=ft.ButtonStyle(padding=ft.Padding.symmetric(horizontal=4, vertical=0)),
+        visible=callable(seleccionar_imagen_fn),
+        on_click=_elegir_foto_reaccion,
+    )
+    _refrescar_favoritas_reaccion()
+
+    footer_card_a: ft.Control = (
+        ft.Container(
+            height=30,
+            alignment=ft.Alignment.CENTER_LEFT,
+            content=ft.Row(
+                [btn_foto_reaccion, ft.Container(content=chip_reaccion_pack, expand=True)],
+                spacing=4,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+        )
+        if callable(seleccionar_imagen_fn)
+        else ft.Container(
+            height=30,
+            alignment=ft.Alignment.CENTER_LEFT,
+            content=ft.Text("Usa encuadre espejado o tu foto", size=11, color=MUTED),
+        )
+    )
+    footer_card_b = ft.Container(
+        height=30,
+        alignment=ft.Alignment.CENTER_LEFT,
+        content=ft.Text("Usa los ítems y recuadro de arriba", size=11, color=MUTED),
+    )
+    footer_card_c = ft.Container(
+        height=30,
+        alignment=ft.Alignment.CENTER_LEFT,
+        content=ft.Text("Duelo VS sin tapar caras", size=11, color=MUTED),
+    )
+
+    def _construir_tarjeta_angulo(
+        *,
+        ang_k: str,
+        badge_texto: str,
+        badge_color: str,
+        subtitulo_card: str,
+        campo_texto: ft.TextField,
+        footer_control: ft.Control,
+        extra_controls: list[ft.Control] | None = None,
+    ) -> ft.Container:
+        def _guardar_en_biblioteca(_e=None) -> None:
+            val = str(campo_texto.value or "").strip()
+            if not val:
+                mostrar_toast("Escribí una frase antes de guardarla en Biblioteca.", tipo="error", page=page)
+                return
+            try:
+                import banco_estilo as _be
+                _be.agregar_miniatura_usuario(val)
+                mostrar_toast("Frase guardada en Biblioteca · Miniaturas", page=page)
+            except Exception as ex_be:
+                mostrar_toast(f"No se pudo guardar en Biblioteca: {ex_be}", tipo="error", page=page)
+
+        btn_guardar_bib = ft.IconButton(
+            icon=ft.Icons.BOOKMARK_ADD_OUTLINED,
+            icon_size=17,
+            icon_color=MUTED,
+            tooltip="Guardar frase en Biblioteca",
+            width=32,
+            height=32,
+            padding=0,
+            on_click=_guardar_en_biblioteca,
+        )
+        controles_card: list[ft.Control] = [
+            ft.Column(
+                [
+                    ft.Row(
+                        [
+                            badge_estado(badge_texto, badge_color),
+                            ft.Row(
+                                [ring_card_pack[ang_k], btn_regen_card_pack[ang_k]],
+                                spacing=4,
+                                tight=True,
+                                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                    ft.Text(subtitulo_card, size=11, color=MUTED, max_lines=1, overflow=ft.TextOverflow.ELLIPSIS),
+                ],
+                spacing=4,
+                tight=True,
+            ),
+            preview_boxes_pack[ang_k],
+            action_rows_pack[ang_k],
+            ft.Row([campo_texto, btn_guardar_bib], spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+            footer_control,
+        ]
+        if extra_controls:
+            controles_card.extend(extra_controls)
+        return ft.Container(
+            bgcolor=SURFACE,
+            border=ft.Border.all(1, BORDER),
+            border_radius=12,
+            padding=12,
+            expand=True,
+            content=ft.Column(
+                controles_card,
+                spacing=8,
+                horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                tight=True,
+            ),
+        )
+
+    def _regenerar_una_variante_click(ang_k: str) -> None:
+        if estado_pack["generando"] or ang_k in estado_pack["regenerando_ang"]:
+            return
+        estado_pack["regenerando_ang"].add(ang_k)
+        btn_regen_card_pack[ang_k].disabled = True
+        ring_card_pack[ang_k].visible = True
+        cfg_actual = _leer_cfg_actual()
+        riv_act = str(rival_fn() or "").strip() if callable(rival_fn) else ""
+        texto_in = str(campos_ang_pack[ang_k].value or "").strip()
+        reac_arg = estado_pack.get("reaccion_png")
+        pref_eff = (
+            _sanitizar_slug(cfg_actual["campeon"], fallback="Campeon")
+            if permitir_elegir_campeon
+            else prefijo_pack
+        )
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_una() -> None:
+            err = ""
+            res_item: dict[str, Any] | None = None
+            try:
+                res_item = generar_variante_miniatura_dinamica(
+                    carpeta_salida_vod,
+                    pref_eff,
+                    ang_k,
+                    campeon=cfg_actual["campeon"],
+                    skin_id=cfg_actual["skin_id"],
+                    rival=riv_act or None,
+                    badge_texto=cfg_actual["badge_texto"] or None,
+                    item_ids=cfg_actual["item_ids"],
+                    texto=texto_in or None,
+                    reaccion_png=reac_arg,
+                    vod_path=vod_path,
+                    vod_segundo=vod_segundo,
+                    cache_dir=cache_dir,
+                    config=config,
+                    guardar_preview_feed=True,
+                )
+                log_fn(f"[MINIATURA PACK] Regenerada variante {ang_k} en {carpeta_salida_vod}")
+            except Exception as ex:
+                err = str(ex)
+
+            def _ui_una() -> None:
+                estado_pack["regenerando_ang"].discard(ang_k)
+                btn_regen_card_pack[ang_k].disabled = False
+                ring_card_pack[ang_k].visible = False
+                if err:
+                    _set_estado_pack(f"Error en versión {ang_k}: {err[:90]}", RED)
+                    mostrar_toast(f"Error en {ang_k}: {err[:75]}", tipo="error", page=page)
+                elif res_item is not None:
+                    _renderizar_tarjetas_pack([res_item])
+                    _set_estado_pack(f"Versión {ang_k} actualizada.", GREEN, mostrar_studio=True)
+                    mostrar_toast(f"Versión {ang_k} actualizada", page=page)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_ui_una)
+
+        threading.Thread(target=_worker_una, daemon=True).start()
+
+    def _sugerir_textos_ia_click(_e=None) -> None:
+        if estado_pack["sugiriendo"]:
+            return
+        estado_pack["sugiriendo"] = True
+        btn_sugerir_pack.disabled = True
+        _set_estado_pack("Buscando 3 ideas de texto...", GOLD, cargando=True)
+        cfg_actual = _leer_cfg_actual()
+        riv_act = str(rival_fn() or "").strip() if callable(rival_fn) else ""
+        items_nom = [
+            str(estado_m["catalogo_items"].get(str(iid), "")).strip()
+            for iid in cfg_actual["item_ids"]
+        ]
+        items_nom = [n for n in items_nom if n]
+        ctx_partida = ""
+        if callable(contexto_fn):
+            try:
+                ctx_partida = str(contexto_fn() or "").strip()
+            except Exception:
+                ctx_partida = ""
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_sug() -> None:
+            res_t = sugerir_textos_pack_dinamico(
+                campeon=cfg_actual["campeon"],
+                rival=riv_act or None,
+                kda_str=kda_str,
+                badge_texto=cfg_actual["badge_texto"],
+                items_nombres=items_nom,
+                texto_base=cfg_actual["texto"],
+                contexto=ctx_partida,
+                usar_ia=True,
+                config=config,
+            )
+
+            def _ui_sug() -> None:
+                estado_pack["sugiriendo"] = False
+                btn_sugerir_pack.disabled = False
+                txt_ang_a.value = res_t["A"]
+                txt_ang_b.value = res_t["B"]
+                txt_ang_c.value = res_t["C"]
+                _set_estado_pack("Ideas listas · revisalas y tocá «Generar las 3».", GREEN)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_ui_sug)
+
+        threading.Thread(target=_worker_sug, daemon=True).start()
+
+    def _generar_pack_click(_e=None) -> None:
+        if estado_pack["generando"]:
+            return
+        estado_pack["generando"] = True
+        btn_generar_pack.disabled = True
+        _set_estado_pack("Generando las 3 portadas...", GOLD, cargando=True)
+        cfg_actual = _leer_cfg_actual()
+        riv_act = str(rival_fn() or "").strip() if callable(rival_fn) else ""
+        textos_in = {
+            "A": str(txt_ang_a.value or "").strip(),
+            "B": str(txt_ang_b.value or "").strip(),
+            "C": str(txt_ang_c.value or "").strip(),
+        }
+        reac_arg = estado_pack.get("reaccion_png")
+        pref_eff = (
+            _sanitizar_slug(cfg_actual["campeon"], fallback="Campeon")
+            if permitir_elegir_campeon
+            else prefijo_pack
+        )
+        try:
+            page.update()
+        except Exception:
+            pass
+
+        def _worker_pack() -> None:
+            err = ""
+            res_items: list[dict[str, Any]] = []
+            try:
+                res_items = generar_pack_miniaturas_dinamicas(
+                    carpeta_salida_vod,
+                    pref_eff,
+                    campeon=cfg_actual["campeon"],
+                    skin_id=cfg_actual["skin_id"],
+                    rival=riv_act or None,
+                    badge_texto=cfg_actual["badge_texto"] or None,
+                    item_ids=cfg_actual["item_ids"],
+                    textos=textos_in,
+                    reaccion_png=reac_arg,
+                    vod_path=vod_path,
+                    vod_segundo=vod_segundo,
+                    cache_dir=cache_dir,
+                    usar_ia=False,
+                    config=config,
+                    guardar_preview_feed=True,
+                )
+                log_fn(f"[MINIATURA PACK] Generadas 3 variantes en {carpeta_salida_vod}")
+            except Exception as ex:
+                err = str(ex)
+
+            def _ui_pack() -> None:
+                estado_pack["generando"] = False
+                btn_generar_pack.disabled = False
+                if err:
+                    _set_estado_pack(f"Error al generar: {err[:100]}", RED)
+                    mostrar_toast(f"Error al generar: {err[:80]}", tipo="error", page=page)
+                else:
+                    _renderizar_tarjetas_pack(res_items)
+                    _set_estado_pack(
+                        "Listas · subilas en YouTube Studio → Experimentos",
+                        GREEN,
+                        mostrar_studio=True,
+                    )
+                    mostrar_toast("Las 3 miniaturas están listas", page=page)
+                try:
+                    page.update()
+                except Exception:
+                    pass
+
+            dispatch_ui_fn(_ui_pack)
+
+        threading.Thread(target=_worker_pack, daemon=True).start()
+
+    btn_sugerir_pack = boton(
+        "Sugerir textos",
+        icono=ft.Icons.AUTO_AWESOME,
+        primario=False,
+        on_click=_sugerir_textos_ia_click,
+    )
+    btn_generar_pack = boton(
+        "Generar las 3",
+        icono=ft.Icons.AUTO_AWESOME_MOTION,
+        primario=True,
+        on_click=_generar_pack_click,
+    )
+    btn_abrir_carpeta_pack = ft.IconButton(
+        icon=ft.Icons.FOLDER_OPEN,
+        icon_size=19,
+        icon_color=MUTED,
+        tooltip="Abrir carpeta de miniaturas",
+        visible=callable(abrir_en_explorador),
+        on_click=lambda _e: abrir_en_explorador(carpeta_salida_vod) if callable(abrir_en_explorador) else None,
+    )
+
+    row_pack_cards = ft.Row(
+        [
+            _construir_tarjeta_angulo(
+                ang_k="A",
+                badge_texto="A · Tu cara",
+                badge_color=CYAN,
+                subtitulo_card="Para quienes ya te conocen",
+                campo_texto=txt_ang_a,
+                footer_control=footer_card_a,
+                extra_controls=[row_favoritas_reaccion],
+            ),
+            _construir_tarjeta_angulo(
+                ang_k="B",
+                badge_texto="B · Build y partida",
+                badge_color=GOLD,
+                subtitulo_card="Ítems y KDA, sin tu cara",
+                campo_texto=txt_ang_b,
+                footer_control=footer_card_b,
+            ),
+            _construir_tarjeta_angulo(
+                ang_k="C",
+                badge_texto="C · Curiosidad",
+                badge_color=AMBER,
+                subtitulo_card="Limpia, para público nuevo",
+                campo_texto=txt_ang_c,
+                footer_control=footer_card_c,
+            ),
+        ],
+        spacing=12,
+        vertical_alignment=ft.CrossAxisAlignment.START,
+    )
+
+    bloque_pack_dinamico = ft.Column(
+        [
+            ft.Divider(height=16, color=BORDER),
+            ft.Row(
+                [
+                    ft.Column(
+                        [
+                            ft.Text(
+                                "Miniaturas dinámicas (3 versiones)",
+                                size=13.5,
+                                weight=ft.FontWeight.BOLD,
+                                color=TEXT,
+                            ),
+                            ft.Text(
+                                "Creá 3 portadas distintas para probar en YouTube cuál trae más visitas.",
+                                size=11.5,
+                                color=MUTED,
+                            ),
+                        ],
+                        spacing=2,
+                        tight=True,
+                        expand=True,
+                    ),
+                    ft.Row(
+                        [btn_sugerir_pack, btn_generar_pack, btn_abrir_carpeta_pack],
+                        spacing=8,
+                        vertical_alignment=ft.CrossAxisAlignment.CENTER,
+                    ),
+                ],
+                spacing=12,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            row_pack_cards,
+            row_estado_pack,
+        ],
+        spacing=10,
+        tight=True,
+    )
+
     if embebido:
         return ft.Container(
             data={"cargar_assets": _cargar_assets_si_falta},
@@ -1518,7 +2385,7 @@ def _construir_panel_miniatura_partida(
             border=ft.Border.all(1, BORDER),
             border_radius=10,
             padding=14,
-            content=cuerpo_miniatura,
+            content=ft.Column([cuerpo_miniatura, bloque_pack_dinamico], spacing=10, tight=True),
         )
 
     return ft.Container(
@@ -1542,7 +2409,7 @@ def _construir_panel_miniatura_partida(
             controls_padding=ft.Padding.only(left=12, right=12, bottom=12),
             icon_color=GOLD,
             collapsed_icon_color=MUTED,
-            controls=[cuerpo_miniatura],
+            controls=[cuerpo_miniatura, bloque_pack_dinamico],
         ),
     )
 
@@ -1550,6 +2417,7 @@ def _construir_panel_miniatura_partida(
 def construir_vista_videos_largos(ctx: dict) -> dict:
     """Construye la pestaña 'Videos Largos' y devuelve su vista y función de refresco."""
     page = ctx["page"]
+    config = ctx.get("config")
     log_fn = ctx["log_fn"]
     dispatch_ui_fn = ctx["dispatch_ui_fn"]
     base_dir_fn = ctx["base_dir_fn"]
@@ -1558,6 +2426,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
     abrir_en_explorador = ctx["abrir_en_explorador"]
     ubicar_binario_fn = ctx["ubicar_binario_edicion"]
     obtener_duracion_fn = ctx["obtener_duracion_video_edicion"]
+    seleccionar_imagen_fn = ctx.get("seleccionar_imagen_nativa_windows")
     SIN_VENTANA = ctx["SIN_VENTANA"]
 
     estado_vl: dict[str, Any] = {
@@ -1627,7 +2496,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
         on_click=lambda e: abrir_en_explorador(_videos_largos_dir()),
     )
 
-    contenedor_partidas = ft.Column(spacing=12, scroll=ft.ScrollMode.AUTO, expand=True)
+    contenedor_partidas = ft.Column(spacing=12, tight=True)
 
     def _placeholder_partidas(titulo_txt: str, detalle_txt: str, icono=ft.Icons.MOVIE_FILTER) -> ft.Container:
         return ft.Container(
@@ -2362,17 +3231,70 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                                 spacing=4,
                                 vertical_alignment=ft.CrossAxisAlignment.CENTER,
                             ),
-                            ft.Container(content=lista_cortes_col, expand=True),
+                            ft.Container(content=lista_cortes_col, height=480),
                         ],
                         spacing=6,
-                        expand=True,
+                        tight=True,
                     ),
                 ),
             ],
             spacing=12,
-            expand=True,
             vertical_alignment=ft.CrossAxisAlignment.START,
         )
+
+        def _url_studio_partida() -> str:
+            ult = obtener_ultima_subida(ruta_plan_especifico)
+            vid = str((ult or {}).get("video_id") or "").strip()
+            return f"https://studio.youtube.com/video/{vid}/edit" if vid else "https://studio.youtube.com"
+
+        def _contexto_partida_ia() -> str:
+            partes: list[str] = []
+            res_es = "Victoria" if resultado == "Win" else ("Derrota" if resultado == "Lose" else str(resultado or "").strip())
+            dur_min = max(1, int(round(max(0.0, fin_vod_s - ini_vod_s) / 60.0)))
+            if res_es:
+                partes.append(f"{res_es} ({dur_min} min)")
+            else:
+                partes.append(f"Duración {dur_min} min")
+
+            conteo_ev: dict[str, int] = {}
+            for ev_it in eventos_partida:
+                nom_ev = str(ev_it.get("EventName") or "").strip()
+                if nom_ev:
+                    conteo_ev[nom_ev] = conteo_ev.get(nom_ev, 0) + 1
+            etiquetas_ev = (
+                ("ChampionKill", "kills/participaciones"),
+                ("Multikill", "multikills"),
+                ("Ace", "aces"),
+                ("FirstBlood", "first blood"),
+                ("BaronKill", "barones"),
+                ("DragonKill", "dragones"),
+            )
+            det_ev = [f"{conteo_ev[clave]} {etiq}" for clave, etiq in etiquetas_ev if conteo_ev.get(clave, 0) > 0]
+            if det_ev:
+                partes.append("Eventos: " + ", ".join(det_ev))
+
+            frases_srt: list[str] = []
+            for seg in estado_p.get("segmentos_srt") or []:
+                try:
+                    t_ini_s = float(seg.get("inicio", -1.0))
+                except (TypeError, ValueError):
+                    continue
+                if ini_vod_s <= t_ini_s <= fin_vod_s:
+                    txt_s = re.sub(r"\s+", " ", str(seg.get("texto") or "")).strip()
+                    if len(txt_s) >= 12:
+                        frases_srt.append(txt_s)
+            if frases_srt:
+                # Priorizar frases con énfasis (!/?) o más informativas
+                frases_ord = sorted(
+                    frases_srt,
+                    key=lambda s: (("!" in s or "?" in s), min(len(s), 90)),
+                    reverse=True,
+                )
+                elegidas = [s[:90] for s in frases_ord[:3]]
+                bloque_srt = " / ".join(elegidas)[:220]
+                partes.append(f"Frases en partida: {bloque_srt}")
+
+            return " | ".join(partes)[:440]
 
         vista_tab_miniatura = _construir_panel_miniatura_partida(
             page=page,
@@ -2386,6 +3308,14 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             kda_str=f"{k_val}/{d_val}/{a_val}",
             embebido=True,
             cargar_al_iniciar=False,
+            rival_fn=lambda: dd_rival.value,
+            abrir_en_explorador=abrir_en_explorador,
+            seleccionar_imagen_fn=seleccionar_imagen_fn,
+            config=config,
+            vod_path=vod_path,
+            vod_segundo=ini_vod_s + min(180.0, max(30.0, (fin_vod_s - ini_vod_s) * 0.35)),
+            url_studio_fn=_url_studio_partida,
+            contexto_fn=_contexto_partida_ia,
         )
 
         def _generar_desc_yt_partida() -> str:
@@ -2414,12 +3344,13 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             kda_str=f"{k_val}/{d_val}/{a_val}",
             on_subido_ok=_marcar_subido_header,
             descripcion_fn=_generar_desc_yt_partida,
+            abrir_en_explorador=abrir_en_explorador,
             embebido=True,
         )
         estado_p["liberar_preview_fn"] = (getattr(vista_tab_subida, "data", None) or {}).get("liberar_preview")
         estado_p["refrescar_caps_fn"] = (getattr(vista_tab_subida, "data", None) or {}).get("refrescar_capitulos")
 
-        panel_tab_activo = ft.Container(content=vista_tab_cortes, expand=True)
+        panel_tab_activo = ft.Container(content=vista_tab_cortes)
         vistas_tabs = [vista_tab_cortes, vista_tab_miniatura, vista_tab_subida]
         botones_subtab: list[ft.Button] = []
 
@@ -2478,7 +3409,6 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
             border=ft.Border.all(1, BORDER),
             border_radius=12,
             padding=14,
-            expand=True,
             content=ft.Column(
                 [
                     ft.Row(
@@ -2504,7 +3434,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                     panel_tab_activo,
                 ],
                 spacing=10,
-                expand=True,
+                tight=True,
             ),
         )
 
@@ -2627,7 +3557,7 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
                         for p_dict in partidas_det
                     ]
                     pills_row = ft.Row(spacing=6, wrap=True, vertical_alignment=ft.CrossAxisAlignment.CENTER)
-                    host_partida_activa = ft.Container(content=tarjetas_det[0], expand=True)
+                    host_partida_activa = ft.Container(content=tarjetas_det[0])
                     botones_partidas: list[ft.Button] = []
 
                     def _activar_partida(idx_p: int) -> None:
@@ -2818,15 +3748,27 @@ def construir_vista_videos_largos(ctx: dict) -> dict:
         titulo_panel="Creador rápido de miniaturas (sin VOD)",
         subtitulo_panel="Probá y exportá miniaturas 1280×720 de cualquier campeón, skin, ítems o texto sin detectar una partida.",
         expandido_inicial=False,
+        abrir_en_explorador=abrir_en_explorador,
+        seleccionar_imagen_fn=seleccionar_imagen_fn,
+        config=config,
     )
 
     vista = ft.Column(
         [
-            panel_selector_vod,
-            panel_miniatura_rapida,
-            ft.Container(content=contenedor_partidas, expand=True),
+            ft.Container(
+                padding=ft.Padding.only(right=12, bottom=16),
+                content=ft.Column(
+                    [
+                        panel_selector_vod,
+                        panel_miniatura_rapida,
+                        contenedor_partidas,
+                    ],
+                    spacing=12,
+                    tight=True,
+                ),
+            ),
         ],
-        spacing=12,
+        scroll=ft.ScrollMode.ALWAYS,
         expand=True,
     )
 
