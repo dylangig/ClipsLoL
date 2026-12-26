@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from PyInstaller.utils.hooks import collect_all, collect_data_files
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 import flet_video
 
 ROOT = Path(SPECPATH).resolve().parent
@@ -14,6 +14,8 @@ flet_desktop_datas, flet_desktop_binaries, flet_desktop_hiddenimports = collect_
 playwright_datas, playwright_binaries, playwright_hiddenimports = collect_all('playwright')
 tzdata_datas = collect_data_files('tzdata')
 fw_datas = collect_data_files('faster_whisper')
+yt_dlp_datas = collect_data_files('yt_dlp')
+yt_dlp_hidden = collect_submodules('yt_dlp')
 
 _COMMON_HIDDEN = [
     'generador_copy', 'generador_portada', 'generador_miniatura_yt',
@@ -24,7 +26,7 @@ _COMMON_HIDDEN = [
     'tzdata', 'zoneinfo',
     'google.oauth2.credentials', 'google_auth_oauthlib.flow',
     'google.auth.transport.requests', 'googleapiclient.discovery', 'googleapiclient.http',
-]
+] + yt_dlp_hidden
 _COMMON_EXCLUDES = ['tkinter', 'matplotlib', 'scipy', 'pandas', 'PyQt5', 'PyQt6', 'IPython']
 
 a = Analysis(
@@ -39,7 +41,7 @@ a = Analysis(
         (str(ASSETS / 'fonts'), 'fuente/assets/fonts'),
         (str(ASSETS / 'kira_logo.png'), 'assets'),
         (str(ASSETS / 'icono.ico'), 'assets'),
-    ] + fw_datas + tzdata_datas + flet_datas + flet_desktop_datas,
+    ] + fw_datas + tzdata_datas + flet_datas + flet_desktop_datas + yt_dlp_datas,
     hiddenimports=_COMMON_HIDDEN + [
         'ui', 'ui.tema', 'ui.procesar', 'ui.galeria', 'ui.publicador', 'ui.videos_largos', 'ui.biblioteca',
         'ui.estadisticas', 'ui.config', 'ui.onboarding',
@@ -77,7 +79,7 @@ a_motor = Analysis(
     [str(SRC / 'main.py')],
     pathex=[str(SRC)],
     binaries=playwright_binaries,
-    datas=playwright_datas + tzdata_datas + fw_datas + [
+    datas=playwright_datas + tzdata_datas + fw_datas + yt_dlp_datas + [
         (str(ASSETS / 'logos'), 'assets/logos'),
         (str(ASSETS / 'logos'), 'fuente/assets/logos'),
         (str(ASSETS / 'fonts'), 'assets/fonts'),

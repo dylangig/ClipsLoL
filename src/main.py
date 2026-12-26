@@ -345,11 +345,33 @@ def obtener_cortes_cohere(transcripcion_txt: str) -> list:
 
 
 # ------------------------------------------------------------------ Descarga, cola y render FFmpeg
+def _resolver_ytdlp_bin() -> str | None:
+    """Busca un ejecutable local de yt-dlp (PATH, BASE_DIR o junto al ejecutable)."""
+    import shutil as _shutil
+
+    en_path = _shutil.which("yt-dlp")
+    if en_path:
+        return en_path
+    candidatos = [
+        Path(BASE_DIR) / "yt-dlp.exe",
+        Path(sys.executable).resolve().parent / "yt-dlp.exe",
+    ]
+    for cand in candidatos:
+        try:
+            if cand.is_file():
+                return str(cand)
+        except OSError:
+            continue
+    return None
+
+
 def _args_ytdlp_js_runtime() -> list[str]:
     """Si node/deno están instalados, los habilita para evitar fallos de extracción en YouTube."""
-    if shutil.which('deno'):
+    import shutil as _shutil
+
+    if _shutil.which('deno'):
         return []
-    if shutil.which('node'):
+    if _shutil.which('node'):
         return ['--js-runtimes', 'node']
     return []
 
@@ -360,22 +382,44 @@ def descargar_vod(url: str, video_path: Path) -> Path:
         return video_path
     os.makedirs(video_path.parent, exist_ok=True)
     print(f'⏳ Descargando VOD con yt-dlp: {url}')
-    cmd = [
-        'yt-dlp',
-        *_args_ytdlp_js_runtime(),
-        '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
-        '--merge-output-format', 'mp4',
-        '--no-playlist',
-        '--write-info-json',
-    ]
+    try:
+        import yt_dlp
+    except ImportError:
+        exe = _resolver_ytdlp_bin()
+        if not exe:
+            raise RuntimeError(
+                "No se encontró 'yt_dlp' integrado ni 'yt-dlp' en el PATH. "
+                "Actualizá Kira Clips o instalá yt-dlp."
+            )
+        cmd = [
+            exe,
+            *_args_ytdlp_js_runtime(),
+            '-f', 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
+            '--merge-output-format', 'mp4',
+            '--no-playlist',
+            '--write-info-json',
+        ]
+        if FFMPEG_PATH:
+            cmd += ['--ffmpeg-location', str(Path(FFMPEG_PATH).parent)]
+        cmd += ['-o', str(video_path), url]
+        subprocess.run(
+            cmd,
+            check=True,
+            creationflags=SUBPROCESS_CREATIONFLAGS,
+        )
+        return video_path
+
+    ydl_opts = {
+        'format': 'bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b',
+        'merge_output_format': 'mp4',
+        'noplaylist': True,
+        'writeinfojson': True,
+        'outtmpl': str(video_path),
+    }
     if FFMPEG_PATH:
-        cmd += ['--ffmpeg-location', str(Path(FFMPEG_PATH).parent)]
-    cmd += ['-o', str(video_path), url]
-    subprocess.run(
-        cmd,
-        check=True,
-        creationflags=SUBPROCESS_CREATIONFLAGS,
-    )
+        ydl_opts['ffmpeg_location'] = str(Path(FFMPEG_PATH).parent)
+    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+        ydl.download([url])
     return video_path
 
 
@@ -393,23 +437,45 @@ def buscar_srt(video_path: Path, srt_propio: Path = None) -> Path | None:
 
 
 def entrada_desde_url(url: str) -> dict:
-    cmd = [
-        'yt-dlp',
-        *_args_ytdlp_js_runtime(),
-        '--print', '%(id)s',
-        '--no-playlist',
-        '--skip-download',
-        url,
-    ]
-    proc = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        creationflags=SUBPROCESS_CREATIONFLAGS,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(f'No se pudo obtener el ID del VOD: {proc.stderr}')
-    vid = proc.stdout.strip().splitlines()[0].strip()
+    vid = ""
+    try:
+        import yt_dlp
+    except ImportError:
+        exe = _resolver_ytdlp_bin()
+        if not exe:
+            raise RuntimeError(
+                "No se encontró 'yt_dlp' integrado ni 'yt-dlp' en el PATH. "
+                "Actualizá Kira Clips o instalá yt-dlp."
+            )
+        cmd = [
+            exe,
+            *_args_ytdlp_js_runtime(),
+            '--print', '%(id)s',
+            '--no-playlist',
+            '--skip-download',
+            url,
+        ]
+        proc = subprocess.run(
+            cmd,
+            capture_output=True,
+            text=True,
+            creationflags=SUBPROCESS_CREATIONFLAGS,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(f'No se pudo obtener el ID del VOD: {proc.stderr}')
+        vid = proc.stdout.strip().splitlines()[0].strip()
+    else:
+        ydl_opts = {
+            'quiet': True,
+            'no_warnings': True,
+            'noplaylist': True,
+            'skip_download': True,
+        }
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+        vid = str((info or {}).get('id') or '').strip()
+        if not vid:
+            raise RuntimeError(f'No se pudo obtener el ID del VOD desde: {url}')
     video_path = VOD_DIR / f'{vid}.mp4'
     srt_path = VOD_DIR / f'{vid}.srt'
     return {'video': video_path, 'srt': srt_path, 'url': url}

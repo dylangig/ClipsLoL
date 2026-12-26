@@ -2,7 +2,7 @@
 
 
 from pathlib import Path
-from PyInstaller.utils.hooks import collect_all, collect_data_files
+from PyInstaller.utils.hooks import collect_all, collect_data_files, collect_submodules
 
 ROOT = Path(SPECPATH).resolve().parent
 SRC = ROOT / 'src'
@@ -15,7 +15,7 @@ a = Analysis(
     [str(SRC / 'main.py')],
     pathex=[str(SRC)],
     binaries=playwright_binaries,
-    datas=playwright_datas + tzdata_datas + collect_data_files('faster_whisper') + [
+    datas=playwright_datas + tzdata_datas + collect_data_files('faster_whisper') + collect_data_files('yt_dlp') + [
         (str(ASSETS / 'logos'), 'assets/logos'),
         (str(ASSETS / 'logos'), 'fuente/assets/logos'),
         (str(ASSETS / 'fonts'), 'assets/fonts'),
@@ -53,7 +53,7 @@ a = Analysis(
         'google.auth.transport.requests',
         'googleapiclient.discovery',
         'googleapiclient.http',
-    ] + playwright_hiddenimports,
+    ] + playwright_hiddenimports + collect_submodules('yt_dlp'),
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],

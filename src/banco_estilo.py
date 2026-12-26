@@ -18,6 +18,7 @@ import json
 import os
 import random
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -959,13 +960,38 @@ def _normalizar_url_canal(canal: str, pestana: str = "shorts") -> str:
     return f"https://www.youtube.com/{c}/{pestana}"
 
 
-def extraer_metadatos_canal_ytdlp(canal: str, max_videos: int = 35) -> list[dict]:
-    """Extrae título, vistas, video_id y thumbnail_url de un canal usando `yt-dlp --flat-playlist` sin descargar."""
-    resultados: list[dict] = []
-    for pestana in ("shorts", "videos"):
-        url = _normalizar_url_canal(canal, pestana)
+def _resolver_ytdlp_bin() -> str | None:
+    """Busca un ejecutable local de yt-dlp (PATH, BASE_DIR o junto al ejecutable)."""
+    en_path = shutil.which("yt-dlp")
+    if en_path:
+        return en_path
+    candidatos = [
+        Path(BASE_DIR) / "yt-dlp.exe",
+        Path(sys.executable).resolve().parent / "yt-dlp.exe",
+    ]
+    for cand in candidatos:
+        try:
+            if cand.is_file():
+                return str(cand)
+        except OSError:
+            continue
+    return None
+
+
+def _extraer_playlist_plana_ytdlp(url: str, max_videos: int, timeout: int = 60) -> list[dict]:
+    """Extrae entradas de una playlist/canal usando `yt_dlp` integrado (con respaldo CLI)."""
+    limite = max(4, int(max_videos))
+    try:
+        import yt_dlp
+    except ImportError:
+        exe = _resolver_ytdlp_bin()
+        if not exe:
+            raise RuntimeError(
+                "No se encontró 'yt_dlp' integrado ni 'yt-dlp' en el PATH. "
+                "Actualizá Kira Clips o instalá yt-dlp."
+            )
         cmd = [
-            "yt-dlp",
+            exe,
             "--flat-playlist",
             "--dump-json",
             "--no-warnings",
@@ -974,7 +1000,7 @@ def extraer_metadatos_canal_ytdlp(canal: str, max_videos: int = 35) -> list[dict
             "--add-header",
             "Accept-Language:es-AR,es;q=0.9",
             "--playlist-end",
-            str(max(5, int(max_videos))),
+            str(limite),
             url,
         ]
         try:
@@ -984,18 +1010,20 @@ def extraer_metadatos_canal_ytdlp(canal: str, max_videos: int = 35) -> list[dict
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=60,
+                timeout=timeout,
                 creationflags=SUBPROCESS_CREATIONFLAGS,
             )
         except FileNotFoundError:
-            raise RuntimeError("No se encontró 'yt-dlp' en el PATH. Instalalo o asegurate de tenerlo disponible.")
+            raise RuntimeError(
+                "No se encontró 'yt_dlp' integrado ni 'yt-dlp' en el PATH. "
+                "Actualizá Kira Clips o instalá yt-dlp."
+            )
         except Exception as e:
             print(f"⚠️ Error consultando {url}: {e}")
-            continue
-
+            return []
         if proc.returncode != 0 and not (proc.stdout or "").strip():
-            continue
-
+            return []
+        entradas: list[dict] = []
         for linea in (proc.stdout or "").splitlines():
             linea = linea.strip()
             if not linea or not linea.startswith("{"):
@@ -1004,6 +1032,43 @@ def extraer_metadatos_canal_ytdlp(canal: str, max_videos: int = 35) -> list[dict
                 d = json.loads(linea)
             except Exception:
                 continue
+            if isinstance(d, dict):
+                entradas.append(d)
+        return entradas
+
+    ydl_opts = {
+        "quiet": True,
+        "no_warnings": True,
+        "ignoreerrors": True,
+        "extract_flat": True,
+        "skip_download": True,
+        "playlistend": limite,
+        "socket_timeout": min(30, int(timeout)),
+        "extractor_args": {"youtube": {"lang": ["es"]}},
+        "http_headers": {"Accept-Language": "es-AR,es;q=0.9"},
+    }
+    try:
+        with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+            info = ydl.extract_info(url, download=False)
+    except Exception as e:
+        print(f"⚠️ Error consultando {url}: {e}")
+        return []
+    if not isinstance(info, dict):
+        return []
+    raw_entries = info.get("entries") or []
+    try:
+        return [e for e in raw_entries if isinstance(e, dict)]
+    except TypeError:
+        return []
+
+
+def extraer_metadatos_canal_ytdlp(canal: str, max_videos: int = 35) -> list[dict]:
+    """Extrae título, vistas, video_id y thumbnail_url de un canal usando `yt_dlp` integrado sin descargar."""
+    resultados: list[dict] = []
+    for pestana in ("shorts", "videos"):
+        url = _normalizar_url_canal(canal, pestana)
+        entradas = _extraer_playlist_plana_ytdlp(url, max_videos=max(5, int(max_videos)), timeout=60)
+        for d in entradas:
             titulo = str(d.get("title") or "").strip()
             if not titulo or titulo.lower() in ("[deleted video]", "[private video]"):
                 continue
@@ -1034,43 +1099,13 @@ def extraer_metadatos_canal_ytdlp(canal: str, max_videos: int = 35) -> list[dict
 def extraer_portadas_videos_ytdlp(canal: str, max_videos: int = 8) -> list[dict]:
     """Consulta videos largos (16:9) de un canal para obtener portadas reales de YouTube."""
     url = _normalizar_url_canal(canal, "videos")
-    cmd = [
-        "yt-dlp",
-        "--flat-playlist",
-        "--dump-json",
-        "--no-warnings",
-        "--extractor-args",
-        "youtube:lang=es",
-        "--add-header",
-        "Accept-Language:es-AR,es;q=0.9",
-        "--playlist-end",
-        str(max(4, int(max_videos))),
-        url,
-    ]
     try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=45,
-            creationflags=SUBPROCESS_CREATIONFLAGS,
-        )
+        entradas = _extraer_playlist_plana_ytdlp(url, max_videos=max(4, int(max_videos)), timeout=45)
     except Exception:
-        return []
-    if proc.returncode != 0 and not (proc.stdout or "").strip():
         return []
 
     items: list[dict] = []
-    for linea in (proc.stdout or "").splitlines():
-        linea = linea.strip()
-        if not linea or not linea.startswith("{"):
-            continue
-        try:
-            d = json.loads(linea)
-        except Exception:
-            continue
+    for d in entradas:
         titulo = str(d.get("title") or "").strip()
         if not titulo or titulo.lower() in ("[deleted video]", "[private video]"):
             continue

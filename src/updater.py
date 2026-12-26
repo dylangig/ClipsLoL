@@ -16,11 +16,18 @@ import zipfile
 from pathlib import Path
 from typing import Callable
 
-APP_VERSION = "4.6.6"
+APP_VERSION = "4.6.7"
 GITHUB_REPO = "dylangig/kira-clips"
 
 # Notas breves y sin tecnicismos que se muestran 1 vez al usuario luego de actualizar.
 NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
+    "4.6.7": (
+        "yt-dlp integrado en la app (chau error de PATH en Biblioteca y VODs)",
+        [
+            "Analizar canales en Biblioteca ahora funciona en cualquier PC con Windows sin tener que instalar yt-dlp aparte ni tocar el PATH.",
+            "Pegar links de YouTube o Twitch para descargar VODs también usa el módulo yt-dlp integrado dentro de Kira Clips.",
+        ],
+    ),
     "4.6.6": (
         "Editor de Encuadre renovado, miniaturas dinámicas y nueva Biblioteca",
         [
@@ -86,6 +93,21 @@ NOVEDADES_VERSION: dict[str, tuple[str, list[str]]] = {
 
 # Notas estructuradas estilo patch notes (se muestran en el modal "Novedades" en español).
 NOTAS_VERSION: dict[str, dict] = {
+    "4.6.7": {
+        "fecha": "26 de diciembre de 2026",
+        "nuevas": [
+            (
+                "Módulo yt-dlp integrado en Kira Clips.",
+                "La app ahora incluye yt-dlp empaquetado internamente para analizar canales en Biblioteca y descargar VODs desde links sin instalaciones externas.",
+            ),
+        ],
+        "corregido": [
+            (
+                "Corregido el error \"No se encontró 'yt-dlp' en el PATH\" en Biblioteca.",
+                "Tanto la extracción de títulos y portadas de canales referentes como la lectura/descarga de URLs usan la librería Python yt_dlp integrada con respaldo CLI.",
+            ),
+        ],
+    },
     "4.6.6": {
         "fecha": "26 de diciembre de 2026",
         "nuevas": [

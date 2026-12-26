@@ -251,3 +251,92 @@ def test_construir_vista_biblioteca_y_cargar_ui_smoke(tmp_path, monkeypatch):
         if callable(getattr(bt, "on_click", None)):
             bt.on_click(None)
             _assert_sin_expand_en_wrap(vista, f"tab_vacio_{bt.content}")
+
+
+def test_extraer_metadatos_y_portadas_usa_yt_dlp_integrado(monkeypatch):
+    import subprocess
+    import sys
+    import types
+    import banco_estilo
+
+    def _no_subprocess(*_a, **_kw):
+        raise FileNotFoundError("yt-dlp no deberia ejecutarse por subprocess")
+
+    monkeypatch.setattr(subprocess, "run", _no_subprocess)
+
+    class _FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def extract_info(self, url, download=False):
+            assert download is False
+            return {
+                "entries": [
+                    {
+                        "id": "vid1",
+                        "title": "El dive mas ilegal del parche",
+                        "view_count": 50000,
+                        "thumbnails": [{"url": "https://i.ytimg.com/vi/vid1/hqdefault.jpg"}],
+                    },
+                    {
+                        "id": "vid2",
+                        "title": "No podes perder esta lane",
+                        "view_count": 90000,
+                        "thumbnails": [{"url": "https://i.ytimg.com/vi/vid2/hqdefault.jpg"}],
+                    },
+                ]
+            }
+
+    fake_yt = types.ModuleType("yt_dlp")
+    fake_yt.YoutubeDL = _FakeYDL
+    monkeypatch.setitem(sys.modules, "yt_dlp", fake_yt)
+
+    metas = banco_estilo.extraer_metadatos_canal_ytdlp("@Werlyb", max_videos=5)
+    assert len(metas) == 2
+    assert metas[0]["video_id"] == "vid2"
+    assert metas[0]["vistas"] == 90000
+
+    portadas = banco_estilo.extraer_portadas_videos_ytdlp("@Werlyb", max_videos=5)
+    assert len(portadas) == 2
+    assert portadas[0]["video_id"] == "vid2"
+    assert "vid2" in portadas[0]["thumbnail_url"]
+
+
+def test_main_entrada_desde_url_usa_yt_dlp_integrado(monkeypatch):
+    import subprocess
+    import sys
+    import types
+    import main
+
+    def _no_subprocess(*_a, **_kw):
+        raise FileNotFoundError("yt-dlp no deberia ejecutarse por subprocess")
+
+    monkeypatch.setattr(subprocess, "run", _no_subprocess)
+
+    class _FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def extract_info(self, url, download=False):
+            assert download is False
+            return {"id": "abc123XYZ"}
+
+    fake_yt = types.ModuleType("yt_dlp")
+    fake_yt.YoutubeDL = _FakeYDL
+    monkeypatch.setitem(sys.modules, "yt_dlp", fake_yt)
+
+    entrada = main.entrada_desde_url("https://www.youtube.com/watch?v=abc123XYZ")
+    assert entrada["video"].name == "abc123XYZ.mp4"
+    assert entrada["srt"].name == "abc123XYZ.srt"
